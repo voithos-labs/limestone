@@ -683,7 +683,7 @@
 			face.config.order = order;
 		};
 		const manual = isManualSort(face);
-		if (!manual && to.col === d.home) return;
+		if (!manual && to.col === d.home) return rows.offerManualSort(ids);
 		history.group(view.id, () => {
 			if (manual) {
 				history.push(view.id, {

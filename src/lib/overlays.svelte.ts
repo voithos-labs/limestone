@@ -297,6 +297,26 @@ class AddSourceRequest {
 
 export const addSourceRequest = new AddSourceRequest();
 
+class ManualSortPrompt {
+	current: { sortedBy: string | null; apply: () => void } | null = $state(null);
+	private last: { face: string; at: number } | null = null;
+
+	blocked(face: string, sortedBy: string | null, apply: () => void): void {
+		const now = Date.now();
+		const again = this.last?.face === face && now - this.last.at < 10_000;
+		this.last = again ? null : { face, at: now };
+		if (again) this.current = { sortedBy, apply };
+	}
+
+	answer(ok: boolean): void {
+		const asked = this.current;
+		this.current = null;
+		if (ok) asked?.apply();
+	}
+}
+
+export const manualSortPrompt = new ManualSortPrompt();
+
 export interface MenuItem {
 	value: string;
 	label: string;

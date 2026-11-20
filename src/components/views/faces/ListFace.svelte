@@ -604,7 +604,7 @@
 		const prevIds = rows.rows.map((r) => r.id);
 		const prevOrder = face.config.order ? [...(face.config.order as string[])] : undefined;
 		const manual = isManualSort(face);
-		if (!manual && target === d.group) return;
+		if (!manual && target === d.group) return rows.offerManualSort(ids);
 		history.group(view.id, () => {
 			if (manual) {
 				pushOrder(prevIds, prevOrder, ids);

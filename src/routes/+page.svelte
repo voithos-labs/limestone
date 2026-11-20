@@ -10,6 +10,7 @@
 	import Pane from '../components/shell/Pane.svelte';
 	import Palette from '../components/overlays/Palette.svelte';
 	import MoveConflictDialog from '../components/dialogs/MoveConflictDialog.svelte';
+	import ManualSortDialog from '../components/dialogs/ManualSortDialog.svelte';
 	import WelcomeDialog from '../components/dialogs/WelcomeDialog.svelte';
 	import { addSourceRequest } from '#lib/overlays.svelte.js';
 	import ContextMenu from '../components/overlays/ContextMenu.svelte';
@@ -292,6 +293,7 @@
 	<ContextMenu />
 	<Palette {session} onAddSource={addSource} />
 	<MoveConflictDialog {session} />
+	<ManualSortDialog />
 	<WelcomeDialog {session} />
 {/if}
 

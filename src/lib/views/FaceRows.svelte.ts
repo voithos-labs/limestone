@@ -1,4 +1,11 @@
-import { reportError, addSourceRequest, toasts, mark, undoHint } from '#lib/overlays.svelte.js';
+import {
+	reportError,
+	addSourceRequest,
+	toasts,
+	mark,
+	undoHint,
+	manualSortPrompt
+} from '#lib/overlays.svelte.js';
 import { lastHistoryText } from '#lib/services/history.js';
 import View, {
 	type FilterNode,
@@ -10,6 +17,7 @@ import View, {
 	isLeafActive,
 	isManualSort,
 	isStatusField,
+	MANUAL_SORT,
 	TODO_DONE,
 	ViewFace,
 	type FilterLeaf
@@ -21,7 +29,8 @@ import {
 	firstStatus,
 	statusIsDone,
 	statusOf,
-	listInlineByDefault
+	listInlineByDefault,
+	fieldLabel
 } from '#lib/views/fieldValue.js';
 import { select } from '#lib/services/db.js';
 import { searchDocuments, type SearchResult } from '#lib/services/search.js';
@@ -352,6 +361,30 @@ export class FaceRows {
 	reorder(ids: string[]): void {
 		const byId = new Map(this.rows.map((r) => [r.id, r]));
 		this.rows = ids.map((id) => byId.get(id)).filter((r): r is MemberRow => !!r);
+	}
+
+	offerManualSort(ids: string[]): void {
+		if (ids.every((id, i) => id === this.rows[i]?.id)) return;
+		const view = this.view();
+		const face = this.face();
+		const field = view.fields.find((f) => f.id === face.sort[0]?.field_id);
+		manualSortPrompt.blocked(face.id, field ? fieldLabel(field) : null, () => {
+			const prevIds = this.rows.map((r) => r.id);
+			const prevOrder = face.config.order as string[] | undefined;
+			const prevSort = face.sort.map((k) => ({ ...k }));
+			const apply = async (list: string[], order: string[] | undefined, sort: SortKey[]) => {
+				this.reorder(list);
+				face.config.order = order;
+				face.sort = sort;
+			};
+			const manual: SortKey[] = [{ field_id: MANUAL_SORT, direction: 'asc' }];
+			history.push(view.id, {
+				back: () => apply(prevIds, prevOrder, prevSort),
+				forward: () => apply(ids, ids, manual),
+				label: 'Switched to manual order'
+			});
+			apply(ids, ids, manual);
+		});
 	}
 
 	patchRow(id: string, patch: Partial<MemberRow>): void {
