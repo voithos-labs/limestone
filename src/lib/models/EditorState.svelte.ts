@@ -527,7 +527,7 @@ class EditorState {
 		const id = TabState.idOf(content);
 		const open = this.tabs.find((t) => !t.detail && TabState.idOf(t.content) === id);
 		if (open) return this.focusTab({ kind: 'tab', id: open.id });
-		let tab = this.tabs.find((t) => t.detail);
+		let tab = this.tabs.find((t) => t.detail === origin);
 		if (!tab) {
 			tab = new TabState(content, TabState.recall(content), false, uuidv4());
 			this.openTab(tab);
