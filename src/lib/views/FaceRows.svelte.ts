@@ -19,6 +19,7 @@ import View, {
 	isStatusField,
 	MANUAL_SORT,
 	TODO_DONE,
+	TODO_STATUS,
 	ViewFace,
 	type FilterLeaf
 } from '#lib/models/View.svelte.js';
@@ -350,17 +351,23 @@ export class FaceRows {
 
 	// ── Mutations ────────────────────────────────────────────────────────────
 	// a field the view filters on changes membership: the row may be leaving
+	private readers(fieldId: string): string[] {
+		return fieldId === TODO_DONE ? [fieldId, TODO_STATUS] : [fieldId];
+	}
+
 	fieldFiltersView(fieldId: string): boolean {
+		const ids = this.readers(fieldId);
 		const hit = (n: FilterNode): boolean =>
 			'children' in n
 				? n.children.some(hit)
-				: n.field_id === fieldId && isLeafActive(n.op, n.value);
+				: ids.includes(n.field_id) && isLeafActive(n.op, n.value);
 		return hit(this.view().filter) || hit(this.face().additive_filter);
 	}
 
 	// a field the view filters or sorts on changes membership or order, so reload after
 	fieldAffectsView(fieldId: string): boolean {
-		return this.fieldFiltersView(fieldId) || this.face().sort.some((s) => s.field_id === fieldId);
+		const ids = this.readers(fieldId);
+		return this.fieldFiltersView(fieldId) || this.face().sort.some((s) => ids.includes(s.field_id));
 	}
 
 	// the rows as the reader dragged them; the face's owner persists the order
