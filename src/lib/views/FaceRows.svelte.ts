@@ -33,6 +33,12 @@ import {
 	fieldLabel
 } from '#lib/views/fieldValue.js';
 import { select } from '#lib/services/db.js';
+import {
+	deleteSourceAsset,
+	importSourceAssetBytes,
+	MIME_EXTS,
+	encodeDestination
+} from '#lib/services/assets.js';
 import { searchDocuments, type SearchResult } from '#lib/services/search.js';
 import {
 	getDefaultSourceId,
@@ -650,26 +656,44 @@ export class FaceRows {
 		return MarkdownHandle.pathTaken(source, rel).catch(() => false);
 	}
 
-	async create(title = '', values: Record<string, unknown> = {}): Promise<string | null> {
+	async create(
+		title = '',
+		values: Record<string, unknown> = {},
+		images: Blob[] = []
+	): Promise<string | null> {
 		const source = this.creationSource();
 		if (!source) {
 			addSourceRequest.open();
 			return null;
 		}
+		const imported: string[] = [];
+		let created = false;
 		try {
+			for (const image of images) {
+				imported.push(
+					await importSourceAssetBytes(
+						source.id,
+						await image.arrayBuffer(),
+						MIME_EXTS[image.type] ?? 'png'
+					)
+				);
+			}
+			const body = imported.map((p) => `![](${encodeDestination(p)})`).join('\n\n');
 			const ctx = this.createCtx;
 			const status = this.view().fields.find((f) => isStatusField(f));
 			if (status && status.name in values && statusIsDone(status, String(values[status.name])))
 				values = { ...values, done: true };
 			ctx.fieldValues = { ...ctx.fieldValues, ...values };
-			const doc = await createFromContext(this.view(), ctx, source, title);
+			const doc = await createFromContext(this.view(), ctx, source, title, body);
+			created = true;
 			await this.load(true);
 			return doc.id;
 		} catch (e) {
+			if (!created) for (const p of imported) void deleteSourceAsset(source.id, p).catch(() => {});
 			reportError(
 				e,
 				title ? `${mark('note', title)} couldn't be created.` : "The new note couldn't be created.",
-				() => this.create(title, values)
+				() => this.create(title, values, images)
 			);
 			return null;
 		}
@@ -695,10 +719,12 @@ async function createFromContext(
 	view: View,
 	ctx: CreateContext,
 	source: Source,
-	title: string
+	title: string,
+	body = ''
 ): Promise<MarkdownHandle> {
 	const doc = await MarkdownHandle.createFromTitle(source, {
 		title: title.trim() || 'Untitled',
+		body,
 		dir: ctx.folderGroupId ? folderPath(ctx.folderGroupId) : '',
 		groupIds: [...ctx.tagGroupIds],
 		properties: seedProperties(view.fields, ctx.fieldValues)
@@ -727,6 +753,38 @@ export async function createInView(view: View, todo = false): Promise<string | n
 	const source = sourceFor(ctx, sources, folders, defaultSourceId);
 	if (!source) return null;
 	return (await createFromContext(view, ctx, source, '')).id;
+}
+
+export class PastedImages {
+	items: { blob: Blob; url: string }[] = $state.raw([]);
+
+	get blobs(): Blob[] {
+		return this.items.map((i) => i.blob);
+	}
+
+	take(e: ClipboardEvent): void {
+		const data = e.clipboardData;
+		if (!data || data.types.includes('text/plain')) return;
+		const images = [...data.files].filter((f) => f.type in MIME_EXTS);
+		if (images.length === 0) return;
+		e.preventDefault();
+		this.items = [
+			...this.items,
+			...images.map((blob) => ({ blob, url: URL.createObjectURL(blob) }))
+		];
+	}
+
+	remove(index: number): void {
+		const gone = this.items[index];
+		if (!gone) return;
+		URL.revokeObjectURL(gone.url);
+		this.items = this.items.filter((_, i) => i !== index);
+	}
+
+	clear(): void {
+		for (const i of this.items) URL.revokeObjectURL(i.url);
+		this.items = [];
+	}
 }
 
 export interface CreateContext {

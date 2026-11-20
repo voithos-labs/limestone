@@ -52,7 +52,12 @@
 	import DocHistory, { type HistoryVersion } from '#lib/models/DocHistory.svelte.js';
 	import type { SettingsState } from '#lib/models/Settings.svelte.js';
 	import { onDocChanged, onSourceReconciled, sourceName } from '#lib/models/Source.js';
-	import { deleteSourceAsset, importSourceAssetBytes } from '#lib/services/assets.js';
+	import {
+		deleteSourceAsset,
+		importSourceAssetBytes,
+		MIME_EXTS,
+		encodeDestination
+	} from '#lib/services/assets.js';
 	import { lastHistoryText } from '#lib/services/history.js';
 	import { joinRel } from '#lib/services/links.svelte.js';
 	import { registerFlush } from '#lib/services/platform.js';
@@ -135,15 +140,6 @@
 		focus: { path: [0], offset: 0 }
 	};
 	const HAS_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
-	const MIME_EXTS: Record<string, string> = {
-		'image/png': 'png',
-		'image/jpeg': 'jpg',
-		'image/gif': 'gif',
-		'image/webp': 'webp',
-		'image/svg+xml': 'svg',
-		'image/bmp': 'bmp',
-		'image/avif': 'avif'
-	};
 
 	// the editor and its elements
 	let instance = $state<EditorInstance>();
@@ -987,16 +983,6 @@
 	/* -------------------------------------------------------------------------- */
 	/*                              Links and images                              */
 	/* -------------------------------------------------------------------------- */
-
-	// %XX-escapes what would break a link's destination. the editor keeps these escapes as
-	// written when it rewrites a link (a width drag, say), so a path limestone wrote still reads
-	// back as the same URL
-	function encodeDestination(url: string): string {
-		return url.replace(
-			/[ \t\r\n()"'\\]/g,
-			(c) => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')
-		);
-	}
 
 	function decodeDestination(url: string): string {
 		try {

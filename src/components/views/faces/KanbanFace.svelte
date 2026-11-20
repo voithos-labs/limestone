@@ -6,7 +6,7 @@
 	import { statusOf } from '#lib/views/fieldValue.js';
 	import { history, PreviewCache, type Preview } from '#lib/views/FaceRows.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
-	import { FaceRows } from '#lib/views/FaceRows.svelte.js';
+	import { FaceRows, PastedImages } from '#lib/views/FaceRows.svelte.js';
 	import {
 		rawStatefulValue,
 		statefulValue,
@@ -327,6 +327,7 @@
 	let newTitle = $state('');
 	let newEl: HTMLInputElement | null = $state(null);
 	let creating = false;
+	const pasted = new PastedImages();
 
 	function seedFor(col: Col): Record<string, unknown> {
 		const f = colField;
@@ -346,9 +347,10 @@
 		if (creating) return;
 		creating = true;
 		try {
-			const id = await rows.create(title, values);
+			const id = await rows.create(title, values, open ? [] : pasted.blobs);
 			if (!id) return;
 			newTitle = '';
+			if (!open) pasted.clear();
 			if (open) onOpenRow?.(id);
 			else {
 				await tick();
@@ -380,7 +382,10 @@
 			if (newTitle.trim()) createCard(newTitle, false, values);
 		} else if (e.key === 'Escape') {
 			newTitle = '';
+			pasted.clear();
 			(e.currentTarget as HTMLInputElement).blur();
+		} else if (e.key === 'Backspace' && !newTitle) {
+			pasted.remove(pasted.items.length - 1);
 		}
 	}
 
@@ -1134,11 +1139,29 @@
 														bind:this={newEl}
 														use:nameGuard
 														onkeydown={(e) => onNewKey(e, values)}
+														onpaste={(e) => pasted.take(e)}
 														onblur={() => {
-															if (!newTitle.trim()) summoned = null;
+															if (!newTitle.trim() && !pasted.items.length) summoned = null;
 														}}
 													/>
 												</span>
+												{#if pasted.items.length}
+													<span class="new-pics">
+														{#each pasted.items as pic, i (pic.url)}
+															<button
+																class="new-pic"
+																type="button"
+																tabindex="-1"
+																title="Remove image"
+																aria-label="Remove image"
+																onmousedown={(e) => e.preventDefault()}
+																onclick={() => pasted.remove(i)}
+															>
+																<img src={pic.url} alt="" />
+															</button>
+														{/each}
+													</span>
+												{/if}
 												{#if newTitle.trim() && !titleTaken}
 													<span class="new-hint">
 														<CornerDownLeft size={12} strokeWidth={1.75} />
@@ -1576,6 +1599,35 @@
 		text-decoration: underline;
 		text-decoration-color: var(--error-fg);
 		text-underline-offset: 3px;
+	}
+
+	.new-pics {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		flex-shrink: 0;
+	}
+
+	.new-pic {
+		width: 20px;
+		height: 20px;
+		padding: 0;
+		border: 1px solid var(--color-border);
+		border-radius: 4px;
+		background: var(--chip-bg);
+		overflow: hidden;
+		cursor: pointer;
+	}
+
+	.new-pic img {
+		display: block;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+
+	.new-pic:hover img {
+		opacity: 0.5;
 	}
 
 	.new-hint {
