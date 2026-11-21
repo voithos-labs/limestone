@@ -2619,7 +2619,7 @@
 	.top-bar :global(.side-head) {
 		width: calc(100% - 48px);
 		margin: 0 auto;
-		padding: 9px 0;
+		padding: 15px 0;
 		border-radius: 0;
 		background: transparent;
 	}

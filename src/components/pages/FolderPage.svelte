@@ -815,7 +815,7 @@
 		position: sticky;
 		top: 0;
 		z-index: 10;
-		padding: 12px 24px;
+		padding: 11px 24px;
 		background: var(--color-surface);
 		border-bottom: 1px solid var(--color-bg);
 	}
@@ -896,8 +896,9 @@
 		align-items: center;
 		gap: 7px;
 		height: 32px;
-		flex: 0 1 320px;
+		flex: 1;
 		min-width: 120px;
+		max-width: 720px;
 		margin-left: auto;
 		padding: 0 13px;
 		background: var(--chip-bg);

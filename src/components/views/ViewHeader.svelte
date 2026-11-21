@@ -532,7 +532,7 @@
 				else fieldsOpen = !fieldsOpen;
 			}}
 		>
-			<Columns3Cog size={15} strokeWidth={1.75} />
+			<Columns3Cog size={16} strokeWidth={1.75} />
 		</button>
 		<ViewManageMenu
 			bind:open={fieldsOpen}
@@ -557,7 +557,7 @@
 		bind:this={filtersEl}
 		onclick={() => (filtersOpen = !filtersOpen)}
 	>
-		<Funnel size={15} strokeWidth={1.75} />
+		<Funnel size={16} strokeWidth={1.75} />
 	</button>
 
 	{#if filtersOpen}
@@ -662,9 +662,9 @@
 			onclick={() => (groupOpen = !groupOpen)}
 		>
 			{#if groupTarget.type === 'kanban'}
-				<BetweenVerticalEnd size={15} strokeWidth={1.75} />
+				<BetweenVerticalEnd size={16} strokeWidth={1.75} />
 			{:else}
-				<BetweenHorizontalStart size={15} strokeWidth={1.75} />
+				<BetweenHorizontalStart size={16} strokeWidth={1.75} />
 			{/if}
 		</button>
 		<Menu
@@ -1028,7 +1028,10 @@
 
 	.collapse-toggle.on {
 		background: var(--chip-bg);
-		color: var(--color-text-primary);
+	}
+
+	.collapse-toggle.on:hover {
+		background: var(--chip-bg-hover);
 	}
 
 	.sort-head {
@@ -1189,6 +1192,10 @@
 			color 120ms ease;
 	}
 
+	.filter-bar .more-btn {
+		margin-left: 0;
+	}
+
 	.more-btn:hover {
 		color: var(--color-text-primary);
 		background: var(--chip-bg);
@@ -1240,6 +1247,8 @@
 		padding: 0 13px;
 		flex: 1;
 		min-width: 80px;
+		max-width: 720px;
+		margin-left: auto;
 		background: var(--chip-bg);
 		border-radius: 999px;
 		color: var(--color-ui-muted);

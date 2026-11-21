@@ -981,7 +981,7 @@
 		top: 0;
 		z-index: 10;
 		flex-shrink: 0;
-		padding: 12px 24px;
+		padding: 11px 24px;
 		background: var(--color-surface);
 		border-bottom: 1px solid var(--color-bg);
 	}
