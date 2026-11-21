@@ -78,6 +78,10 @@
 	import { createPasteImportLedger } from './paste-imports';
 	import { historyDecorations } from './history-decorations';
 	import { backPlace, forwardPlace, openFolder } from './tabPlaces.js';
+	import { ChevronRight, EllipsisVertical } from '@lucide/svelte';
+	import Menu from '../ui/Menu.svelte';
+	import { projectMenuItems, pendingProjectAction } from '#lib/views/project.svelte.js';
+	import BarCover from '../views/BarCover.svelte';
 
 	// components
 	import GonePage from '../pages/GonePage.svelte';
@@ -556,6 +560,33 @@
 		openFolder(editor, tab, unitId, name, newTab);
 	const back = $derived(backPlace(editor, tab));
 	const forward = $derived(forwardPlace(editor, tab));
+	const crumbView = $derived(
+		!flow && tab.back?.content.type === 'view' ? tab.back.content.view : undefined
+	);
+	const crumb = $derived(crumbView ? back : undefined);
+
+	const crumbHasMenu = $derived(
+		!!crumbView &&
+			!crumbView.builtin &&
+			!(crumbView.temporary && (!crumbView.unit || crumbView.unit.startsWith('folder:')))
+	);
+	let crumbMenuOpen = $state(false);
+	let crumbMenuEl: HTMLButtonElement | null = $state(null);
+	let crumbConfirm = $state(false);
+	$effect(() => {
+		if (!crumbMenuOpen) crumbConfirm = false;
+	});
+
+	function onCrumbMenu(value: string) {
+		if (value === 'delete') {
+			crumbConfirm = true;
+			return;
+		}
+		crumbMenuOpen = false;
+		if (!crumbView || !crumb) return;
+		pendingProjectAction.set(crumbView.id, value);
+		crumb.go();
+	}
 
 	// Persisted on the tab, so a doc reopens with its properties panel as you left it
 	let propsOpen = $state(untrack(() => tab.state.props_open ?? true));
@@ -1186,7 +1217,7 @@
 			onFrontmatterFix={fixFrontmatter}
 			bind:propsOpen
 			bind:historyOpen
-			{back}
+			back={crumb ? undefined : back}
 			{forward}
 			{onOpenFolder}
 			{showOpenFolder}
@@ -1222,6 +1253,39 @@
 	onkeydowncapture={onKeydown}
 	role="presentation"
 >
+	{#if crumb && crumbView && handle}
+		<div class="crumb-bar">
+			<BarCover view={crumbView} />
+			<button class="crumb-root" type="button" onclick={crumb.go}>
+				<span class="crumb-mark">
+					{#if crumb.emoji}{crumb.emoji}{:else}<crumb.icon size={16} strokeWidth={1.75} />{/if}
+				</span>
+				<span class="crumb-text">{crumb.label}</span>
+			</button>
+			<span class="crumbs">
+				<ChevronRight size={15} strokeWidth={2} />
+				<span class="crumb-text current">{handle.title}</span>
+			</span>
+			{#if crumbHasMenu}
+				<button
+					class="crumb-more"
+					type="button"
+					aria-label="More"
+					bind:this={crumbMenuEl}
+					onclick={() => (crumbMenuOpen = !crumbMenuOpen)}
+				>
+					<EllipsisVertical size={16} />
+				</button>
+				<Menu
+					bind:open={crumbMenuOpen}
+					anchor={crumbMenuEl}
+					items={projectMenuItems(crumbView, crumbConfirm)}
+					onSelect={onCrumbMenu}
+					minWidth={170}
+				/>
+			{/if}
+		</div>
+	{/if}
 	{#if flow && handle}
 		<DocumentHero
 			{handle}
@@ -1354,6 +1418,112 @@
 		height: auto;
 	}
 
+	.crumb-bar {
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		flex-shrink: 0;
+		box-sizing: content-box;
+		height: 32px;
+		padding: 11px 24px;
+		background: var(--color-surface);
+		border-bottom: 1px solid var(--color-bg);
+		font-family: var(--font-ui);
+		white-space: nowrap;
+	}
+
+	.crumb-root,
+	.crumbs,
+	.crumb-more {
+		position: relative;
+	}
+
+	.crumb-more {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		flex-shrink: 0;
+		width: 32px;
+		height: 32px;
+		margin-left: auto;
+		padding: 0;
+		border: none;
+		border-radius: 8px;
+		background: transparent;
+		color: var(--color-ui-muted);
+		cursor: pointer;
+		transition:
+			background-color 120ms ease,
+			color 120ms ease;
+	}
+
+	.crumb-more:hover {
+		background: var(--chip-bg);
+		color: var(--color-text-primary);
+	}
+
+	.crumb-root {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		min-width: 0;
+		margin-left: -5px;
+		padding: 0;
+		border: none;
+		background: transparent;
+		color: var(--color-ui-muted);
+		cursor: pointer;
+	}
+
+	.crumb-root:hover {
+		color: var(--color-text-primary);
+	}
+
+	.crumb-mark {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		flex-shrink: 0;
+		width: 24px;
+		height: 24px;
+		font-size: 16px;
+		line-height: 1;
+		color: var(--color-text-primary);
+	}
+
+	.crumb-mark :global(svg) {
+		color: var(--color-ui-dulled);
+	}
+
+	.crumb-text {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		font-family: var(--font-ui);
+		font-size: 16px;
+		font-weight: 600;
+		line-height: 1.2;
+		letter-spacing: -0.01em;
+	}
+
+	.crumbs {
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		min-width: 0;
+		overflow: hidden;
+	}
+
+	.crumbs :global(svg) {
+		flex-shrink: 0;
+		color: var(--color-ui-dulled);
+	}
+
+	.crumb-text.current {
+		padding: 0 3px;
+		color: var(--color-text-primary);
+	}
+
 	/* In flow the host spaces entries itself, so the hero drops its top room and sits a step
 	   tighter below. Dropped, not pulled up: the hero is positioned, so an overhang would sit
 	   on the host's header and take its clicks. A back card keeps the room for its row. */
@@ -1381,6 +1551,11 @@
 
 	.doc-editor :global(.editor::-webkit-scrollbar) {
 		display: none;
+	}
+
+	.doc-editor :global(.search-bar:not(.invalid):focus-within) {
+		border-color: var(--color-border);
+		box-shadow: var(--menu-shadow);
 	}
 
 	/* -------------------- History: the dock and its marks --------------------- */

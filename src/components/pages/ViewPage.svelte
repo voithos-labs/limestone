@@ -14,7 +14,7 @@
 	import { mark } from '#lib/overlays.svelte.js';
 	import { addSourceRequest } from '#lib/overlays.svelte.js';
 	import { folderNameProblem } from '#lib/util/paths.js';
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, tick } from 'svelte';
 	import { v4 as uuidv4 } from 'uuid';
 	import View from '#lib/models/View.svelte.js';
 	import type { ViewFace, FilterLeaf, FilterNode } from '#lib/models/View.svelte.js';
@@ -35,6 +35,7 @@
 	import SourceDialog from '../dialogs/SourceDialog.svelte';
 	import Doc from '#lib/models/Doc.js';
 	import ViewHeader from '../views/ViewHeader.svelte';
+	import QuickFilterBar from '../views/QuickFilterBar.svelte';
 	import JournalFace from '../views/faces/JournalFace.svelte';
 	import ListFace from '../views/faces/ListFace.svelte';
 	import MasonryFace from '../views/faces/MasonryFace.svelte';
@@ -49,24 +50,8 @@
 	import Menu from '../ui/Menu.svelte';
 	import CoverSourceDialog from '../dialogs/CoverSourceDialog.svelte';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
-	import type { MenuEntry } from '#lib/overlays.svelte.js';
-	import {
-		Crop,
-		X,
-		Check,
-		Trash2,
-		ImageUp,
-		Copy,
-		FilePlus,
-		FolderPlus,
-		Pencil,
-		ExternalLink,
-		Bookmark,
-		Settings,
-		SquareCheck,
-		Eye,
-		EyeOff
-	} from '@lucide/svelte';
+	import { projectMenuItems, pendingProjectAction } from '#lib/views/project.svelte.js';
+	import { X, Check, FilePlus, FolderPlus, Settings, SquareCheck } from '@lucide/svelte';
 	import NewFab from '../views/NewFab.svelte';
 	import { createInView } from '#lib/views/FaceRows.svelte.js';
 
@@ -568,71 +553,7 @@
 		else if (value === 'new-folder') newFolderOpen = true;
 	}
 
-	const moreItems = $derived.by(() => {
-		const items: MenuEntry[] = [];
-		const cover: MenuEntry[] = !view.cover
-			? [{ value: 'add-cover', label: 'Add cover', icon: ImageUp }]
-			: view.coverHidden
-				? [{ value: 'show-cover', label: 'Show cover', icon: Eye }]
-				: [
-						{ value: 'crop-cover', label: 'Adjust cover', icon: Crop },
-						{ value: 'add-cover', label: 'Replace cover', icon: ImageUp },
-						{ value: 'hide-cover', label: 'Hide cover', icon: EyeOff },
-						{ value: 'remove-cover', label: 'Remove cover', icon: X }
-					];
-		if (unitKind) {
-			// making things is the fab's job; in a project this menu holds the place underneath
-			// and the project on top of it, so the place gets named
-			items.push({
-				kind: 'divider',
-				section: unitIsRoot ? 'Source' : unitKind === 'folder' ? 'Folder' : 'Tag'
-			});
-			if (unitIsRoot) {
-				items.push({ value: 'configure', label: 'Configure source', icon: Settings });
-			} else {
-				items.push({ value: 'rename', label: 'Rename', icon: Pencil });
-			}
-			if (unitKind === 'folder') {
-				items.push({ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink });
-			}
-			items.push({ kind: 'divider' });
-			items.push(...cover);
-			items.push(
-				view.temporary
-					? { value: 'project', label: 'Turn into project', icon: Bookmark }
-					: { value: 'unproject', label: 'Stop being a project', icon: Bookmark }
-			);
-			items.push({ kind: 'divider' });
-			{
-				const what = unitIsRoot ? 'source' : unitKind === 'folder' ? 'folder' : 'tag';
-				const verb = unitIsRoot ? 'remove' : 'delete';
-				items.push(
-					confirmingDelete
-						? {
-								value: 'confirm-delete',
-								label: `Confirm ${verb}`,
-								icon: Trash2,
-								danger: true
-							}
-						: {
-								value: 'delete',
-								label: `${verb[0].toUpperCase()}${verb.slice(1)} ${what}`,
-								icon: Trash2,
-								keepOpen: true
-							}
-				);
-			}
-			return items;
-		}
-		items.push(...cover);
-		items.push({ value: 'duplicate', label: 'Duplicate view', icon: Copy });
-		items.push(
-			confirmingDelete
-				? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
-				: { value: 'delete', label: 'Delete view', icon: Trash2, keepOpen: true }
-		);
-		return items;
-	});
+	const moreItems = $derived(projectMenuItems(view, confirmingDelete));
 
 	async function createFolder(name: string) {
 		if (!view.unit) return;
@@ -724,6 +645,13 @@
 			console.error('delete view failed', e);
 		}
 	}
+
+	onMount(async () => {
+		const pending = pendingProjectAction.take(view.id);
+		if (!pending) return;
+		await tick();
+		onMoreSelect(pending);
+	});
 
 	function onMoreSelect(value: string) {
 		if (value === 'delete') {
@@ -836,6 +764,12 @@
 					}}
 				/>
 			</div>
+
+			{#if quickField && activeFace && activeFace.type !== 'journal' && activeFace.type !== 'doc'}
+				<div class="quick">
+					<QuickFilterBar {view} face={activeFace} field={quickField} />
+				</div>
+			{/if}
 
 			<div class="view-inner" class:board={activeFace?.type === 'kanban'}>
 				{#if activeFace?.type === 'journal'}
@@ -965,15 +899,20 @@
 		padding: 16px 24px 72px;
 	}
 
-	/* No size of its own: the bar hangs off this corner, and an empty box would otherwise sit
+	/* No height of its own: the bar hangs off its right end, and an empty box would otherwise sit
        over the page swallowing clicks. Clear of the scroll thumb's 14px rail on the right. */
 	.find-bar-anchor {
 		position: absolute;
-		top: 0;
+		top: 55px;
+		left: 8px;
 		right: 8px;
 		z-index: 5;
-		width: 0;
 		height: 0;
+	}
+
+	.find-bar-anchor :global(.search-bar:not(.invalid):focus-within) {
+		border-color: var(--color-border);
+		box-shadow: var(--menu-shadow);
 	}
 
 	.view-chrome {
@@ -1021,9 +960,8 @@
 		gap: 10px;
 	}
 
-	.view-chrome :global(.quick) {
-		position: relative;
-		margin-top: 8px;
+	.quick {
+		padding: 12px 24px 0;
 	}
 
 	.view-inner.board {
