@@ -11,6 +11,7 @@
 		allowTime = true,
 		clearable = true,
 		relative = false,
+		title,
 		onChange
 	}: {
 		open: boolean;
@@ -19,6 +20,7 @@
 		mode?: 'date' | 'datetime';
 		allowTime?: boolean;
 		clearable?: boolean;
+		title?: string;
 		relative?: boolean; // keep "today", "tomorrow" etc. as tokens instead of resolving them
 		onChange: (value: string | null) => void;
 	} = $props();
@@ -548,6 +550,7 @@
 		style:left="{pos.left}px"
 		role="dialog"
 	>
+		{#if title}<div class="pop-title">{title}</div>{/if}
 		<input
 			class="date-text"
 			class:invalid={textInvalid}
@@ -686,6 +689,15 @@
 		font-family: var(--font-ui);
 		color: var(--color-text-primary);
 		user-select: none;
+	}
+
+	.pop-title {
+		padding: 0 4px 6px;
+		font-size: 10px;
+		font-weight: 600;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		color: var(--color-ui-dulled);
 	}
 
 	.date-text {

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type View from '#lib/models/View.svelte.js';
-	import type { FilterNode, ViewFace } from '#lib/models/View.svelte.js';
+	import type { FilterNode, MemberRow, ViewFace } from '#lib/models/View.svelte.js';
 	import type EditorState from '#lib/models/EditorState.svelte.js';
 	import type { SettingsState } from '#lib/models/Settings.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
@@ -55,6 +55,27 @@
 		return p;
 	}
 
+	let order: string[] = [];
+	let cards: MemberRow[] = $state([]);
+	$effect(() => {
+		const fresh = rows.rows;
+		const byId = new Map(fresh.map((r) => [r.id, r]));
+		const next = order.filter((id) => byId.has(id));
+		const placed = new Set(next);
+		let after = -1;
+		for (const r of fresh) {
+			if (placed.has(r.id)) {
+				after = next.indexOf(r.id);
+				continue;
+			}
+			next.splice(after + 1, 0, r.id);
+			placed.add(r.id);
+			after++;
+		}
+		order = next;
+		cards = next.map((id) => byId.get(id)!);
+	});
+
 	let reloadTimer: ReturnType<typeof setTimeout> | null = null;
 	let lastSig: string | null = null;
 	$effect(() => {
@@ -65,6 +86,7 @@
 		}
 		if (sig === lastSig) return;
 		lastSig = sig;
+		order = [];
 		if (reloadTimer) clearTimeout(reloadTimer);
 		reloadTimer = setTimeout(() => rows.load(true), 100);
 	});
@@ -89,7 +111,7 @@
 {/if}
 
 <div class="feed-face" onkeydown={onKey} role="presentation">
-	{#each rows.rows as row, i (row.id)}
+	{#each cards as row, i (row.id)}
 		<FeedCard
 			{row}
 			warm={warmFor(row.id, i)}

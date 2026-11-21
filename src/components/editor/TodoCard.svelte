@@ -1,15 +1,24 @@
 <script lang="ts">
 	import { reportError } from '#lib/overlays.svelte.js';
-	import { Check, X, Calendar, CalendarClock } from '@lucide/svelte';
+	import {
+		Check,
+		Calendar,
+		CalendarClock,
+		CalendarX,
+		CircleDashed,
+		SquareMinus
+	} from '@lucide/svelte';
 	import View from '#lib/models/View.svelte.js';
 	import type { MemberRow, ViewField } from '#lib/models/View.svelte.js';
 	import { describeBulkFailure } from '#lib/models/View.svelte.js';
 	import type Doc from '#lib/models/Doc.js';
 	import { rawStatefulValue, withStatefulValue } from '#lib/views/fieldValue.js';
 	import { formatDateCompact } from '#lib/views/dateFormat.js';
-	import { dueState } from '#lib/views/fieldValue.js';
-	import { toasts, mark } from '#lib/overlays.svelte.js';
+	import { dueState, statusIsDone, statusOf, statusOptions } from '#lib/views/fieldValue.js';
+	import { isoDay, addDays, startOfDay } from '#lib/views/journalDays.svelte.js';
+	import { toasts, mark, ctxMenu, type CtxEntry } from '#lib/overlays.svelte.js';
 	import CellEditor from '../views/editors/CellEditor.svelte';
+	import { tagIcon } from '#lib/views/filterDisplay.js';
 
 	// A note that is a todo wears its todo-ness as one card in the meta row: the checkbox,
 	// its dates, and the way out. The registry defines the fields; this only draws them
@@ -66,6 +75,76 @@
 		}
 	}
 
+	const statusField = $derived(view?.fields.find((f) => f.id === `${TODO}/status`) ?? null);
+
+	async function setStatus(value: string) {
+		if (!statusField) return;
+		await write(statusField, value);
+		const want = statusIsDone(statusField, value);
+		if (doneField && want !== done) await write(doneField, want);
+	}
+
+	function menu(): CtxEntry[] {
+		const items: CtxEntry[] = [];
+		const today = startOfDay(new Date());
+		if (doneField)
+			items.push({
+				label: done ? 'Mark not done' : 'Mark done',
+				icon: Check,
+				action: () => write(doneField, !done)
+			});
+		if (statusField && row) {
+			const current = statusOf(row, statusField);
+			items.push({
+				label: 'Set status',
+				icon: CircleDashed,
+				children: statusOptions(statusField).map((o) => ({
+					label: o.value,
+					pill: o.color,
+					checked: o.value === current,
+					action: () => setStatus(o.value)
+				}))
+			});
+		}
+		if (dueField || schedField) items.push({ divider: true });
+		if (schedField && !dateOf(schedField))
+			items.push({
+				label: 'Schedule',
+				icon: CalendarClock,
+				action: () => {
+					editing = schedField;
+					editAnchor = chipEl;
+					editOpen = true;
+				}
+			});
+		if (dueField) {
+			items.push({
+				label: 'Due today',
+				icon: Calendar,
+				action: () => write(dueField, isoDay(today))
+			});
+			items.push({
+				label: 'Due tomorrow',
+				icon: Calendar,
+				action: () => write(dueField, isoDay(addDays(today, 1)))
+			});
+		}
+		if ((schedField && dateOf(schedField)) || (dueField && dateOf(dueField)))
+			items.push({ divider: true });
+		if (schedField && dateOf(schedField))
+			items.push({
+				label: 'Clear scheduled date',
+				icon: CalendarX,
+				action: () => write(schedField, null)
+			});
+		if (dueField && dateOf(dueField))
+			items.push({ label: 'Clear due date', icon: CalendarX, action: () => write(dueField, null) });
+		items.push({ divider: true });
+		items.push({ label: 'Remove from #todo', icon: SquareMinus, action: () => onRemove?.() });
+		return items;
+	}
+
+	let chipEl: HTMLElement | null = $state(null);
 	let editing: ViewField | null = $state(null);
 	let editAnchor: HTMLElement | null = $state(null);
 	let editOpen = $state(false);
@@ -79,30 +158,23 @@
 </script>
 
 {#if view && row}
-	<div class="todo" class:done>
-		<button
-			class="check"
-			type="button"
-			role="checkbox"
-			aria-checked={done}
-			aria-label={done ? 'Mark not done' : 'Mark done'}
-			onclick={() => doneField && write(doneField, !done)}
-		>
-			<span class="box"><Check size={11} strokeWidth={3} /></span>
-			<span class="name">todo</span>
-		</button>
-		<span class="sep"></span>
-		<button
-			class="date"
-			class:set={!!dateOf(schedField)}
-			type="button"
-			title="Scheduled"
-			aria-label={dateOf(schedField) ? `Scheduled ${dateOf(schedField)}` : 'Scheduled'}
-			onclick={(e) => edit(e, schedField)}
-		>
-			<CalendarClock size={12} strokeWidth={1.75} />
-			{#if dateOf(schedField)}<span class="date-value">{dateOf(schedField)}</span>{/if}
-		</button>
+	{@const TodoIcon = tagIcon(TODO)}
+	<div class="todo" class:done bind:this={chipEl} use:ctxMenu={menu}>
+		<span class="label"><TodoIcon size={12} strokeWidth={1.75} />todo</span>
+		{#if dateOf(schedField)}
+			<span class="sep"></span>
+			<button
+				class="date"
+				class:set={!!dateOf(schedField)}
+				type="button"
+				title="Scheduled"
+				aria-label={dateOf(schedField) ? `Scheduled ${dateOf(schedField)}` : 'Scheduled'}
+				onclick={(e) => edit(e, schedField)}
+			>
+				<CalendarClock size={12} strokeWidth={1.75} />
+				{#if dateOf(schedField)}<span class="date-value">{dateOf(schedField)}</span>{/if}
+			</button>
+		{/if}
 		<span class="sep"></span>
 		<button
 			class="date"
@@ -110,21 +182,24 @@
 			class:today={due === 'today'}
 			class:overdue={due === 'overdue'}
 			type="button"
+			title="Due"
+			aria-label={dateOf(dueField) ? `Due ${dateOf(dueField)}` : 'Due'}
 			onclick={(e) => edit(e, dueField)}
 		>
 			<Calendar size={12} strokeWidth={1.75} />
-			<span class="date-label">Due</span>
 			{#if dateOf(dueField)}<span class="date-value">{dateOf(dueField)}</span>{/if}
 		</button>
 		<span class="sep"></span>
 		<button
-			class="remove"
+			class="check"
 			type="button"
-			title="Remove from todo"
-			aria-label="Remove from todo"
-			onclick={onRemove}
+			role="checkbox"
+			aria-checked={done}
+			aria-label={done ? 'Mark not done' : 'Mark done'}
+			title={done ? 'Todo: done' : 'Todo: not done'}
+			onclick={() => doneField && write(doneField, !done)}
 		>
-			<X size={12} strokeWidth={2} />
+			<span class="box"><Check size={8} strokeWidth={3.5} /></span>
 		</button>
 	</div>
 	{#if editing}
@@ -134,6 +209,7 @@
 			field={editing}
 			value={rawStatefulValue(row, editing)}
 			sourceId={handle.source.id}
+			title={editing.id === schedField?.id ? 'Scheduled' : 'Due'}
 			onChange={(v) => editing && write(editing, v)}
 		/>
 	{/if}
@@ -153,12 +229,32 @@
 		color: var(--color-text-primary);
 	}
 
+	.label {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		height: 24px;
+		padding: 0 8px;
+		color: var(--color-ui-muted);
+		font-weight: 600;
+	}
+
+	.todo.done .label {
+		text-decoration: line-through;
+		color: var(--color-ui-dulled);
+	}
+
+	.label :global(svg) {
+		flex-shrink: 0;
+		color: var(--color-ui-dulled);
+	}
+
 	.check {
 		display: inline-flex;
 		align-items: center;
 		gap: 5px;
 		height: 24px;
-		padding: 0 8px 0 6px;
+		padding: 0 10px 0 6px;
 		border: none;
 		border-radius: 6px;
 		background: transparent;
@@ -169,11 +265,8 @@
 		transition: background-color 80ms ease;
 	}
 
-	.check:hover {
-		background: var(--chip-bg-hover);
-	}
-
 	.box {
+		box-sizing: border-box;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
@@ -183,9 +276,13 @@
 		border-radius: 4px;
 		color: transparent;
 		transition:
-			background-color 80ms ease,
-			border-color 80ms ease,
-			color 80ms ease;
+			background-color 100ms ease,
+			border-color 100ms ease,
+			color 100ms ease;
+	}
+
+	.check:hover .box {
+		border-color: var(--color-text-secondary);
 	}
 
 	.todo.done .box {
@@ -220,29 +317,23 @@
 		color: var(--color-ui-muted);
 	}
 
-	.date-label {
-		color: var(--color-ui-muted);
-	}
-
 	.date-value {
 		font-weight: 500;
 	}
 
 	.date:not(.set) {
+		padding: 0 6px;
 		color: var(--color-ui-dulled);
 	}
 
-	.date:not(.set) .date-label,
 	.date:not(.set) :global(svg) {
 		color: var(--color-ui-dulled);
 	}
 
 	/* due today or overdue: the error colour on its wash, so the state reads at a glance */
 	.date.today,
-	.date.today .date-label,
 	.date.today :global(svg),
 	.date.overdue,
-	.date.overdue .date-label,
 	.date.overdue :global(svg) {
 		color: var(--error-fg);
 	}
@@ -261,25 +352,5 @@
 	.date.today:hover,
 	.date.overdue:hover {
 		filter: brightness(0.96) saturate(1.2);
-	}
-
-	.remove {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 24px;
-		height: 24px;
-		margin-left: 0;
-		padding: 0;
-		border: none;
-		border-radius: 6px;
-		background: transparent;
-		color: var(--color-ui-dulled);
-		cursor: pointer;
-	}
-
-	.remove:hover {
-		background: var(--chip-bg-hover);
-		color: var(--color-text-primary);
 	}
 </style>
