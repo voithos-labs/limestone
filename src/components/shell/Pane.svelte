@@ -12,6 +12,7 @@
 	import DocumentEditor from '../editor/DocumentEditor.svelte';
 	import PdfViewer from '../pdf/PdfViewer.svelte';
 	import UndoHint from '../overlays/UndoHint.svelte';
+	import ManualSortDialog from '../dialogs/ManualSortDialog.svelte';
 
 	let {
 		editor,
@@ -29,6 +30,19 @@
 	let el: HTMLElement | undefined = $state();
 	let docEditor: DocumentEditor | undefined = $state();
 	let focusSeen = 0;
+
+	$effect(() => {
+		const node = el;
+		if (!node) return;
+		const observer = new ResizeObserver(() => {
+			const r = node.getBoundingClientRect();
+			node.style.setProperty('--pane-left', `${r.left}px`);
+			node.style.setProperty('--pane-width', `${r.width}px`);
+			node.style.setProperty('--pane-height', `${r.height}px`);
+		});
+		observer.observe(node);
+		return () => observer.disconnect();
+	});
 
 	$effect(() => {
 		const signal = session.focusSignal;
@@ -73,6 +87,7 @@
 	{/if}
 	{#if active}
 		<UndoHint settings={session.settings} />
+		<ManualSortDialog />
 	{/if}
 </main>
 
@@ -81,8 +96,9 @@
 		position: relative;
 		min-width: 0;
 		margin: 0 3px 12px;
+		--pane-radius: 8px;
 		background: var(--color-surface);
-		border-radius: 8px;
+		border-radius: var(--pane-radius);
 		overflow: hidden;
 	}
 
@@ -95,7 +111,7 @@
 	}
 
 	.content-area.flush {
-		border-top-left-radius: 0;
+		--pane-radius: 0 8px 8px 8px;
 	}
 
 	.panel-placeholder {

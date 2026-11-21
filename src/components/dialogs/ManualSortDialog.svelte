@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { manualSortPrompt } from '#lib/overlays.svelte.js';
+	import { clickAway, manualSortPrompt } from '#lib/overlays.svelte.js';
 
 	const asked = $derived(manualSortPrompt.current);
 
@@ -14,8 +14,8 @@
 
 {#if asked}
 	<div
-		class="overlay"
-		onclick={() => manualSortPrompt.answer(false)}
+		class="overlay dialog-layer"
+		onclick={clickAway(() => manualSortPrompt.answer(false))}
 		onkeydown={onKey}
 		role="presentation"
 	>
@@ -58,36 +58,9 @@
 {/if}
 
 <style>
-	.overlay {
-		position: fixed;
-		inset: var(--nav-bar-height) 0 0;
-		z-index: 1500;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		background: rgba(0, 0, 0, 0.4);
-	}
-
-	.overlay::before {
-		content: '';
-		position: absolute;
-		left: 0;
-		right: 0;
-		top: calc(-1 * var(--nav-bar-height));
-		height: var(--nav-bar-height);
-		background: inherit;
-		pointer-events: none;
-	}
-
 	.dialog {
-		width: 400px;
-		max-width: calc(100vw - 32px);
+		--w: min(400px, 100vw - 32px);
 		padding: 20px;
-		background: var(--color-bg);
-		border: 1px solid var(--color-border);
-		border-radius: 12px;
-		box-shadow: var(--menu-shadow);
-		font-family: var(--font-ui);
 	}
 
 	.title {

@@ -317,6 +317,17 @@ class ManualSortPrompt {
 
 export const manualSortPrompt = new ManualSortPrompt();
 
+export function clickAway(close: () => void): (e: MouseEvent) => void {
+	return (e) => {
+		close();
+		const layer = e.currentTarget as Node;
+		const pane = document
+			.elementsFromPoint(e.clientX, e.clientY)
+			.find((el) => el.matches('.content-area'));
+		if (pane && !pane.contains(layer)) pane.dispatchEvent(new PointerEvent('pointerdown'));
+	};
+}
+
 export interface MenuItem {
 	value: string;
 	label: string;

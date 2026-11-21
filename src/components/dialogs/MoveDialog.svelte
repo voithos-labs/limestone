@@ -16,7 +16,7 @@
 	import FolderChips from '../views/FolderChips.svelte';
 	import { isMove, readMove, movingNow, canMoveInto, moveInto } from '#lib/views/move.svelte.js';
 	import { folderNameProblem, nameGuard } from '#lib/util/paths.js';
-	import { mark } from '#lib/overlays.svelte.js';
+	import { clickAway, mark } from '#lib/overlays.svelte.js';
 
 	type Place = { id: string; slug: string; repo?: boolean };
 
@@ -242,7 +242,7 @@
 <svelte:window onkeydown={open ? onKey : undefined} />
 
 {#if open}
-	<div class="overlay" role="presentation" onclick={() => (open = false)}>
+	<div class="overlay dialog-layer" role="presentation" onclick={clickAway(() => (open = false))}>
 		<div
 			class="dialog"
 			role="dialog"
@@ -384,39 +384,16 @@
 
 <style>
 	.overlay {
-		position: fixed;
-		inset: var(--nav-bar-height) 0 0;
 		z-index: 900;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		background: rgba(0, 0, 0, 0.4);
-	}
-
-	.overlay::before {
-		content: '';
-		position: absolute;
-		left: 0;
-		right: 0;
-		top: calc(-1 * var(--nav-bar-height));
-		height: var(--nav-bar-height);
-		background: inherit;
-		pointer-events: none;
 	}
 
 	.dialog {
 		display: flex;
 		flex-direction: column;
-		width: 720px;
+		--w: min(720px, 100vw - 32px);
 		height: 480px;
-		max-width: calc(100vw - 32px);
 		max-height: calc(100vh - 64px);
 		padding: 24px 20px 20px;
-		background: var(--color-bg);
-		border: 1px solid var(--color-border);
-		border-radius: 12px;
-		box-shadow: var(--menu-shadow);
-		font-family: var(--font-ui);
 		font-size: 13px;
 		color: var(--color-text-primary);
 		outline: none;
