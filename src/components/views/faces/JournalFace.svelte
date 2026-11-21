@@ -1,4 +1,5 @@
 <script lang="ts">
+	import catAsleep from '#assets/art/cat-asleep.txt?raw';
 	import { tick, untrack } from 'svelte';
 	import type View from '#lib/models/View.svelte.js';
 	import { ViewFace, type FilterNode } from '#lib/models/View.svelte.js';
@@ -319,7 +320,8 @@
 	const docLabels = $derived({
 		newTitle: `${isoDay(selected)} ${selected.toLocaleDateString(undefined, { weekday: 'long' })}`,
 		empty: 'No entry for this day',
-		create: 'Create entry'
+		create: 'Create entry',
+		art: catAsleep
 	});
 </script>
 

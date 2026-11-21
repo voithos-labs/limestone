@@ -104,6 +104,7 @@
 		findBarAnchor,
 		dockTarget,
 		showOpenFolder = true,
+		autofocus = false,
 		barHeader = false,
 		findBar = true
 	}: {
@@ -118,6 +119,7 @@
 		/** Where a flow host wants mode bars docked: an element in its pane's positioning context. */
 		dockTarget?: HTMLElement | null;
 		showOpenFolder?: boolean;
+		autofocus?: boolean;
 		barHeader?: boolean;
 		findBar?: boolean;
 	} = $props();
@@ -974,7 +976,7 @@
 		// reader switching day would be yanked to wherever that document's caret last was. The
 		// remembered caret stays on the tab for when it's opened on its own.
 		const inactivePane = !!editor?.session && editor.session.active !== editor;
-		if (!typingElsewhere() && !flow && !inactivePane) await focusCaret();
+		if (!typingElsewhere() && (!flow || autofocus) && !inactivePane) await focusCaret();
 		if (typeof tab.state.scrollTopBlocks === 'number' && scrollEl) {
 			blocksTop = measureBlocksTop(scrollEl);
 			scrollEl.scrollTop = tab.state.scrollTopBlocks + blocksTop;
