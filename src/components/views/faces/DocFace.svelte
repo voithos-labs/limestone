@@ -98,6 +98,21 @@
 
 	$effect(() => onSourceReconciled(() => load()));
 
+	function dropRow(id: string | undefined) {
+		if (!id) return;
+		loadGen++;
+		rows = rows.filter((r) => r.id !== id);
+		if (headId === id) headId = null;
+		if (picker?.activeId === id) picker.activeId = rows[0]?.id ?? null;
+	}
+
+	async function bringBack(id: string) {
+		await load();
+		if (!picker) return;
+		pickPinned = !rows.some((r) => r.id === id);
+		picker.activeId = id;
+	}
+
 	// Compiling the scope up front is also how this subscribes: it reads the view filter,
 	// the face filter and the scope, and face.sort orders the list.
 	$effect(() => {
@@ -328,6 +343,8 @@
 					{dockTarget}
 					showOpenFolder={false}
 					autofocus={docTab.id === createdId}
+					onDeleted={() => dropRow(docTab?.id)}
+					onRestored={(d) => bringBack(d.id)}
 				/>
 			{/if}
 		{/key}

@@ -106,7 +106,9 @@
 		showOpenFolder = true,
 		autofocus = false,
 		barHeader = false,
-		findBar = true
+		findBar = true,
+		onDeleted,
+		onRestored
 	}: {
 		tab: TabState;
 		settings: SettingsState;
@@ -122,6 +124,8 @@
 		autofocus?: boolean;
 		barHeader?: boolean;
 		findBar?: boolean;
+		onDeleted?: () => void;
+		onRestored?: (doc: MarkdownHandle) => void;
 	} = $props();
 
 	// types
@@ -1116,6 +1120,7 @@
 		const h = handle;
 		const ed = editor;
 		const go = back;
+		const reopen = onRestored;
 		const body = instance?.getSource() ?? editorText.text;
 		if (saveTimer) {
 			clearTimeout(saveTimer);
@@ -1127,23 +1132,30 @@
 		deleted = true;
 		try {
 			const kept = await h.delete(body);
-			if (go) {
+			if (onDeleted) onDeleted();
+			else if (go) {
 				go.go();
 				tab.forward.length = 0;
 			} else ed?.closeTab(tab.id, false);
-			if (kept) undoHint.show('Deleted', () => undoDelete(h, ed, body));
+			if (kept) undoHint.show('Deleted', () => undoDelete(h, ed, body, reopen));
 		} catch (e) {
 			deleted = false;
 			reportProblem(e, "This note couldn't be deleted.", deleteDoc);
 		}
 	}
 
-	async function undoDelete(h: MarkdownHandle, ed: EditorStateModel | undefined, body: string) {
+	async function undoDelete(
+		h: MarkdownHandle,
+		ed: EditorStateModel | undefined,
+		body: string,
+		reopen?: (doc: MarkdownHandle) => void
+	) {
 		try {
 			await h.restore(body, false);
-			ed?.openDoc(h);
+			if (reopen) reopen(h);
+			else ed?.openDoc(h);
 		} catch (e) {
-			reportError(e, "This note couldn't be restored.", () => undoDelete(h, ed, body));
+			reportError(e, "This note couldn't be restored.", () => undoDelete(h, ed, body, reopen));
 		}
 	}
 

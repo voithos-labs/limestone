@@ -118,6 +118,16 @@
 		});
 	});
 
+	function closeDeletedDoc() {
+		const id = openDocId;
+		stepping = true;
+		openDocId = null;
+		steps = {
+			back: steps.back.filter((st) => st.doc !== id),
+			forward: steps.forward.filter((st) => st.doc !== id)
+		};
+	}
+
 	function titled(step: Step): Step {
 		return step.doc ? { ...step, title: docTitles.get(step.doc) ?? step.title } : step;
 	}
@@ -951,7 +961,16 @@
 				<div class="view-doc">
 					{#if docTab}
 						{#key docTab.id}
-							<DocumentEditor tab={docTab} {editor} {settings} flow {findBarAnchor} {dockTarget} />
+							<DocumentEditor
+								tab={docTab}
+								{editor}
+								{settings}
+								flow
+								{findBarAnchor}
+								{dockTarget}
+								onDeleted={closeDeletedDoc}
+								onRestored={(d) => (openDocId = d.id)}
+							/>
 						{/key}
 					{/if}
 				</div>
