@@ -103,7 +103,8 @@
 		readOnly = false,
 		findBarAnchor,
 		dockTarget,
-		showOpenFolder = true
+		showOpenFolder = true,
+		barHeader = false
 	}: {
 		tab: TabState;
 		settings: SettingsState;
@@ -116,6 +117,7 @@
 		/** Where a flow host wants mode bars docked: an element in its pane's positioning context. */
 		dockTarget?: HTMLElement | null;
 		showOpenFolder?: boolean;
+		barHeader?: boolean;
 	} = $props();
 
 	// types
@@ -1185,6 +1187,7 @@
 			onFrontmatterFix={fixFrontmatter}
 			bind:propsOpen
 			bind:historyOpen
+			bar={barHeader}
 			{back}
 			{forward}
 			{onOpenFolder}
@@ -1231,6 +1234,7 @@
 			onFrontmatterFix={fixFrontmatter}
 			bind:propsOpen
 			bind:historyOpen
+			bar={barHeader}
 			{back}
 			{forward}
 			{onOpenFolder}

@@ -65,7 +65,8 @@
 		onUntag,
 		onEnter,
 		onError = reportError,
-		extra
+		extra,
+		bar = false
 	}: {
 		handle: AnyDoc;
 		onDelete?: () => void;
@@ -89,6 +90,7 @@
 		onError?: ReportError;
 		/** extra items for the end of the meta row, like a pdf's edition chip */
 		extra?: Snippet;
+		bar?: boolean;
 	} = $props();
 
 	const isNote = $derived(handle instanceof MarkdownHandle);
@@ -421,7 +423,12 @@
 		if (actionsMeasured > 0) actionsWidth = actionsMeasured;
 	});
 	const showProps = $derived(propCount > 0 && !frontmatterError);
-	const actionsInMenu = $derived(lineWidth > 0 && titleWidth + 12 + actionsWidth > lineWidth - 30);
+	let rowWidth = $state(0);
+	const actionsInMenu = $derived(
+		bar
+			? rowWidth > 0 && rowWidth < 760
+			: lineWidth > 0 && titleWidth + 12 + actionsWidth > lineWidth - 30
+	);
 
 	const menuItems: MenuEntry[] = $derived([
 		...(actionsInMenu
@@ -563,7 +570,7 @@
 <div class="doc-hero">
 	<div class="hero-inner" bind:this={innerEl} bind:clientWidth={innerWidth}>
 		{#if back || forward}{@render backCard()}{/if}
-		<div class="head-row">
+		<div class="head-row" class:bar bind:clientWidth={rowWidth}>
 			<div class="title-line" bind:clientWidth={lineWidth}>
 				<span class="title-left">
 					<span class="title-field">
@@ -821,6 +828,57 @@
 		display: flex;
 		align-items: center;
 		gap: 12px;
+	}
+
+	.head-row.bar {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-width: 0;
+	}
+
+	.head-row.bar .title-line {
+		display: contents;
+	}
+
+	.head-row.bar .title-left {
+		flex: 0 1 auto;
+		max-width: 45%;
+	}
+
+	.head-row.bar .title-ghost,
+	.head-row.bar .title-input {
+		font-size: 15px;
+	}
+
+	.head-row.bar .meta-row {
+		order: 1;
+		flex: 1 1 0;
+		flex-wrap: nowrap;
+		margin-top: 0;
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+
+	.head-row.bar .meta-row::-webkit-scrollbar {
+		display: none;
+	}
+
+	.head-row.bar .meta-row::before {
+		content: '';
+		flex-shrink: 0;
+		width: 1px;
+		height: 16px;
+		margin-right: 4px;
+		background: var(--color-border);
+	}
+
+	.head-row.bar .top-actions {
+		order: 2;
+	}
+
+	.head-row.bar .kebab {
+		order: 3;
 	}
 
 	.title-left {

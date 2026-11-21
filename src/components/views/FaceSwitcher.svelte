@@ -14,6 +14,7 @@
 		NotebookText,
 		FileText,
 		LayoutDashboard,
+		GalleryVertical,
 		LayoutGrid,
 		LayoutPanelTop,
 		CalendarClock,
@@ -138,6 +139,7 @@
 		{ value: 'list', label: 'List', icon: List },
 		{ value: 'grid', label: 'Grid', icon: LayoutGrid },
 		{ value: 'masonry', label: 'Masonry', icon: LayoutDashboard },
+		{ value: 'feed', label: 'Feed', icon: GalleryVertical },
 		{ value: 'kanban', label: 'Board', icon: Columns3 },
 		{ value: 'doc', label: 'Document', icon: FileText },
 		{ value: 'journal', label: 'Journal', icon: NotebookText }

@@ -54,6 +54,7 @@
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import { projectMenuItems } from '#lib/views/project.svelte.js';
 	import DocumentEditor from '../editor/DocumentEditor.svelte';
+	import FeedFace from '../views/faces/FeedFace.svelte';
 	import { X, Check, FilePlus, FolderPlus, Settings, SquareCheck } from '@lucide/svelte';
 	import NewFab from '../views/NewFab.svelte';
 	import { createInView } from '#lib/views/FaceRows.svelte.js';
@@ -976,6 +977,8 @@
 						<ListFace {view} face={activeFace} scope={quickScope} {onOpenRow} />
 					{:else if activeFace?.type === 'masonry'}
 						<MasonryFace {view} face={activeFace} scope={quickScope} {onOpenRow} />
+					{:else if activeFace?.type === 'feed'}
+						<FeedFace {view} face={activeFace} scope={quickScope} {onOpenRow} {editor} {settings} />
 					{:else if activeFace?.type === 'kanban'}
 						<KanbanFace {view} face={activeFace} scope={quickScope} {onOpenRow} />
 					{:else if activeFace?.type === 'dashboard'}

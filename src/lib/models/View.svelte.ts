@@ -68,7 +68,7 @@ import { resolveRelativeDate, wallClockToMs } from '#lib/views/dateFormat.js';
 import { appSettings, foldersHidden } from '#lib/models/Settings.svelte.js';
 
 export type ViewFaceType =
-	'list' | 'masonry' | 'dashboard' | 'doc' | 'kanban' | 'calendar' | 'pinned' | 'journal';
+	'list' | 'masonry' | 'feed' | 'dashboard' | 'doc' | 'kanban' | 'calendar' | 'pinned' | 'journal';
 
 interface ViewFaceJSON {
 	id: string;
@@ -84,6 +84,7 @@ interface ViewFaceJSON {
 const FACE_TYPE_LABEL: Record<ViewFaceType, string> = {
 	list: 'List',
 	masonry: 'Masonry',
+	feed: 'Feed',
 	dashboard: 'Dashboard',
 	doc: 'Document',
 	kanban: 'Board',
