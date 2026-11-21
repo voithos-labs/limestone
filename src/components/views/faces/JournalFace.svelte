@@ -512,16 +512,6 @@
 	}
 
 	.body-face.doc {
-		margin: 12px -24px 0;
-		padding-top: 24px;
-		border-top: 1px solid var(--color-border);
-		border-image: linear-gradient(
-				to right,
-				transparent 24px,
-				var(--color-border) 24px,
-				var(--color-border) calc(100% - 24px),
-				transparent calc(100% - 24px)
-			)
-			1;
+		margin: 40px -24px 0;
 	}
 </style>

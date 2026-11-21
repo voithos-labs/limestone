@@ -433,7 +433,6 @@
 	// ── Fit: the board fills what's left of the page, and its columns scroll ────
 	let boardEl: HTMLDivElement | null = $state(null);
 	let boardH = $state(0);
-	let wide = $state(false);
 	let avail = $state(Infinity);
 	const need = $derived(columns.reduce((w, c) => w + (collapsed.has(c.key) ? 36 : 220) + 12, -12));
 	const tight = $derived(need > avail);
@@ -492,7 +491,6 @@
 		const box = boardEl.parentElement;
 		const column = box?.parentElement?.parentElement;
 		if (box && column) {
-			wide = box.getBoundingClientRect().left < column.getBoundingClientRect().left + 47;
 			const max = parseFloat(getComputedStyle(column).maxWidth) || column.clientWidth;
 			avail = column.clientWidth - 96 + 2 * Math.max(0, (s.clientWidth - max) / 2 + 24);
 		}
@@ -994,9 +992,6 @@
 
 <div class="board-wrap" class:tight>
 	<div class="board-box">
-		{#if wide}
-			<div class="rule"></div>
-		{/if}
 		<div
 			class="board"
 			class:dragging={!!dragId || !!colDragKey}
@@ -1241,12 +1236,6 @@
 		min-width: calc(100% - 2 * var(--ext));
 		max-width: 100%;
 		margin: 0 auto;
-	}
-
-	.rule {
-		height: 1px;
-		margin: 4px 0 20px;
-		background: var(--chip-divider);
 	}
 
 	/* native bars are hidden; each column and the board's bottom edge draw a hairline thumb */

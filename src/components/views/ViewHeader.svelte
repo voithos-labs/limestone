@@ -791,7 +791,7 @@
 
 	.title-inline .title-ghost,
 	.title-inline .title-input {
-		font-size: 18px;
+		font-size: 16px;
 	}
 
 	.title-inline .title-field {
@@ -821,7 +821,7 @@
 		border: none;
 		border-radius: 6px;
 		background: transparent;
-		font-size: 18px;
+		font-size: 16px;
 		line-height: 1;
 		color: var(--color-text-primary);
 		cursor: pointer;
@@ -873,7 +873,7 @@
 	.title-ghost,
 	.title-input {
 		font-family: var(--font-ui);
-		font-size: 18px;
+		font-size: 16px;
 		font-weight: 600;
 		line-height: 1.2;
 		letter-spacing: -0.01em;
@@ -931,7 +931,7 @@
 		border-radius: 5px;
 		background: transparent;
 		font-family: var(--font-ui);
-		font-size: 18px;
+		font-size: 16px;
 		font-weight: 600;
 		line-height: 1.2;
 		letter-spacing: -0.01em;

@@ -264,11 +264,12 @@
 		display: flex;
 		align-items: center;
 		gap: 2px;
-		flex: 0 1 220px;
+		flex: 0.35 1 220px;
+		max-width: 300px;
 		min-width: 160px;
 		height: 32px;
 		padding: 0 3px;
-		border-radius: 10px;
+		border-radius: 8px;
 		background: var(--chip-bg);
 	}
 
@@ -281,7 +282,7 @@
 		height: 26px;
 		padding: 0;
 		border: none;
-		border-radius: 7px;
+		border-radius: 5px;
 		background: transparent;
 		color: var(--color-ui-muted);
 		cursor: pointer;
@@ -297,7 +298,7 @@
 		z-index: 1;
 		width: 30px;
 		height: 100%;
-		border-radius: 0 10px 10px 0;
+		border-radius: 0 8px 8px 0;
 	}
 
 	.pill-btn:hover {
@@ -350,7 +351,7 @@
 		height: 26px;
 		padding: 0 6px;
 		border: none;
-		border-radius: 7px;
+		border-radius: 5px;
 		background: transparent;
 		color: var(--color-text-secondary);
 		font-family: var(--font-ui);

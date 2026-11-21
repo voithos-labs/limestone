@@ -54,7 +54,6 @@
 		Crop,
 		X,
 		Check,
-		EllipsisVertical,
 		Trash2,
 		ImageUp,
 		Copy,
@@ -575,7 +574,12 @@
 			? [{ value: 'add-cover', label: 'Add cover', icon: ImageUp }]
 			: view.coverHidden
 				? [{ value: 'show-cover', label: 'Show cover', icon: Eye }]
-				: [];
+				: [
+						{ value: 'crop-cover', label: 'Adjust cover', icon: Crop },
+						{ value: 'add-cover', label: 'Replace cover', icon: ImageUp },
+						{ value: 'hide-cover', label: 'Hide cover', icon: EyeOff },
+						{ value: 'remove-cover', label: 'Remove cover', icon: X }
+					];
 		if (unitKind) {
 			// making things is the fab's job; in a project this menu holds the place underneath
 			// and the project on top of it, so the place gets named
@@ -695,11 +699,6 @@
 		}
 	}
 
-	function openMore(e: MouseEvent) {
-		moreAnchor = e.currentTarget as HTMLElement;
-		moreOpen = true;
-	}
-
 	async function duplicateView() {
 		try {
 			const json = JSON.parse(JSON.stringify(view.toJSON()));
@@ -734,6 +733,9 @@
 		moreOpen = false;
 		if (value === 'add-cover') pickCover();
 		if (value === 'show-cover') view.coverHidden = false;
+		if (value === 'crop-cover') startCrop();
+		if (value === 'hide-cover') view.coverHidden = true;
+		if (value === 'remove-cover') removeCover();
 		if (value === 'duplicate') duplicateView();
 		if (value === 'confirm-delete') unitKind ? deleteUnit() : deleteView();
 		if (value === 'new-note') newNote();
@@ -789,81 +791,50 @@
 			bind:this={bodyEl}
 			onscroll={bodyScroll}
 		>
-			<div class="view-top">
-				{#if view.cover && !view.coverHidden}
+			<div class="view-chrome">
+				{#if view.cover && !view.coverHidden && coverReady}
 					<div
-						class="view-cover"
+						class="bar-cover"
 						class:cropping
 						role="presentation"
+						title={cropping ? 'Drag to move, scroll to zoom' : undefined}
 						onpointerdown={cropPointerDown}
 						onpointermove={cropPointerMove}
 						onpointerup={cropPointerUp}
 						onpointerleave={cropPointerUp}
 						onwheel={cropWheel}
+						style:background-image="url('{coverUrl}')"
+						style:background-position="{geo.x}% {geo.y}%"
+						style:background-size="{geo.z * 100}%"
 					>
-						<div
-							class="cover-img"
-							class:ready={coverReady}
-							style:background-image={coverReady ? `url('${coverUrl}')` : undefined}
-							style:background-position="{geo.x}% {geo.y}%"
-							style:background-size="{geo.z * 100}%"
-						></div>
 						{#if cropping}
-							<div class="crop-frame">
-								<span class="cc tl"></span>
-								<span class="cc tr"></span>
-								<span class="cc bl"></span>
-								<span class="cc br"></span>
-							</div>
-						{:else}
-							<div class="cover-actions top">
-								<button class="cover-btn" type="button" title="More" onclick={openMore}>
-									<EllipsisVertical size={14} />
-								</button>
-							</div>
-						{/if}
-						<div class="cover-actions">
-							{#if cropping}
-								<button class="cover-btn" type="button" title="Confirm" onclick={confirmCrop}>
-									<Check size={14} />
-								</button>
-							{:else}
-								<button class="cover-btn" type="button" title="Crop" onclick={startCrop}>
-									<Crop size={14} />
-								</button>
-								<button class="cover-btn" type="button" title="Replace" onclick={pickCover}>
-									<ImageUp size={14} />
-								</button>
+							<div class="cover-actions">
 								<button
 									class="cover-btn"
 									type="button"
-									title="Hide on this page"
-									onclick={() => (view.coverHidden = true)}
+									title="Cancel"
+									onclick={() => (cropping = false)}
 								>
-									<EyeOff size={14} />
-								</button>
-								<button class="cover-btn" type="button" title="Remove" onclick={removeCover}>
 									<X size={14} />
 								</button>
-							{/if}
-						</div>
+								<button class="cover-btn" type="button" title="Confirm" onclick={confirmCrop}>
+									<Check size={14} />
+								</button>
+							</div>
+						{/if}
 					</div>
 				{/if}
-
-				<div class="view-chrome" class:has-cover={!!view.cover && !view.coverHidden}>
-					<ViewHeader
-						bind:this={header}
-						{view}
-						{titleProblem}
-						hasCover={!!view.cover && !view.coverHidden}
-						{docPicker}
-						onOpenNewTab={(id, name) => onOpenUnit(id, name, true)}
-						onMore={(anchor) => {
-							moreAnchor = anchor;
-							moreOpen = true;
-						}}
-					/>
-				</div>
+				<ViewHeader
+					bind:this={header}
+					{view}
+					{titleProblem}
+					{docPicker}
+					onOpenNewTab={(id, name) => onOpenUnit(id, name, true)}
+					onMore={(anchor) => {
+						moreAnchor = anchor;
+						moreOpen = true;
+					}}
+				/>
 			</div>
 
 			<div class="view-inner" class:board={activeFace?.type === 'kanban'}>
@@ -960,8 +931,8 @@
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
-		margin: 2px;
-		border-radius: 6px;
+		margin: 0 0 2px;
+		border-radius: 0 0 6px 6px;
 	}
 
 	.view-body:not(.flow) {
@@ -971,6 +942,7 @@
 	/* a face that wants more than the column (the board) measures the pane through this */
 	.view-body {
 		container-type: inline-size;
+		--view-max-width: 100cqw;
 	}
 
 	.view-body.restoring {
@@ -989,18 +961,8 @@
 		display: none;
 	}
 
-	/* a project page's column: the cover, header and faces share it; a document inside keeps
-       its own reading width */
-	.view-top {
-		max-width: var(--view-max-width, 1000px);
-		margin: 0 auto;
-		padding: 16px 24px 0;
-	}
-
 	.view-inner {
-		max-width: var(--view-max-width, 1000px);
-		margin: 0 auto;
-		padding: 0 24px 72px;
+		padding: 16px 24px 72px;
 	}
 
 	/* No size of its own: the bar hangs off this corner, and an empty box would otherwise sit
@@ -1015,12 +977,53 @@
 	}
 
 	.view-chrome {
+		position: sticky;
+		top: 0;
+		z-index: 10;
 		flex-shrink: 0;
-		padding: 29px 0 0 24px;
+		padding: 12px 24px;
+		background: var(--color-surface);
+		border-bottom: 1px solid var(--color-bg);
 	}
 
-	.view-chrome.has-cover {
-		padding-top: 0;
+	.bar-cover {
+		position: absolute;
+		inset: 0 0 0 auto;
+		width: min(55%, 640px);
+		background-repeat: no-repeat;
+		opacity: 0.5;
+		pointer-events: none;
+		-webkit-mask-image: linear-gradient(to right, transparent, #000 85%);
+		mask-image: linear-gradient(to right, transparent, #000 85%);
+	}
+
+	:global(:root[data-theme-type='light']) .bar-cover:not(.cropping) {
+		opacity: 0.85;
+		mix-blend-mode: multiply;
+		filter: saturate(0.8);
+	}
+
+	.bar-cover.cropping {
+		z-index: 2;
+		opacity: 1;
+		pointer-events: auto;
+		cursor: grab;
+	}
+
+	.bar-cover.cropping:active {
+		cursor: grabbing;
+	}
+
+	.view-chrome :global(.filter-bar) {
+		position: relative;
+		margin-right: 0;
+		margin-bottom: 0;
+		gap: 10px;
+	}
+
+	.view-chrome :global(.quick) {
+		position: relative;
+		margin-top: 8px;
 	}
 
 	.view-inner.board {
@@ -1031,107 +1034,13 @@
 		padding-top: 6px;
 	}
 
-	.view-cover {
-		position: relative;
-		flex-shrink: 0;
-		box-sizing: border-box;
-		height: 180px;
-		margin: 6px 24px 0 18px;
-		border-radius: 10px 10px 0 0;
-		overflow: hidden;
-		background: var(--chip-bg);
-	}
-
-	.cover-img {
-		position: absolute;
-		inset: 0;
-		background-repeat: no-repeat;
-		opacity: 0;
-		transition: opacity 50ms ease;
-		pointer-events: none;
-	}
-
-	.cover-img.ready {
-		opacity: 1;
-	}
-
-	.view-cover.cropping {
-		cursor: grab;
-	}
-
-	.view-cover.cropping:active {
-		cursor: grabbing;
-	}
-
-	.crop-frame {
-		position: absolute;
-		inset: 0;
-		pointer-events: none;
-	}
-
-	.cc {
-		position: absolute;
-		width: 18px;
-		height: 18px;
-		border: 2px solid rgba(255, 255, 255, 0.9);
-	}
-
-	.cc.tl {
-		top: 10px;
-		left: 10px;
-		border-right: none;
-		border-bottom: none;
-	}
-
-	.cc.tr {
-		top: 10px;
-		right: 10px;
-		border-left: none;
-		border-bottom: none;
-	}
-
-	.cc.bl {
-		bottom: 10px;
-		left: 10px;
-		border-right: none;
-		border-top: none;
-	}
-
-	.cc.br {
-		bottom: 10px;
-		right: 10px;
-		border-left: none;
-		border-top: none;
-	}
-
 	.cover-actions {
 		position: absolute;
-		bottom: 10px;
-		right: 14px;
+		top: 50%;
+		right: 24px;
 		display: flex;
 		gap: 6px;
-		opacity: 0;
-		transition: opacity 120ms ease;
-	}
-
-	.cover-actions.top {
-		top: 10px;
-		bottom: auto;
-		opacity: 1;
-	}
-
-	.cover-actions.top .cover-btn {
-		width: 26px;
-		height: 26px;
-		background: transparent;
-		box-shadow: none;
-		color: #fff;
-		filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
-	}
-
-	.view-cover:hover .cover-actions,
-	.view-cover.cropping .cover-actions {
-		opacity: 1;
+		transform: translateY(-50%);
 	}
 
 	.cover-btn {
