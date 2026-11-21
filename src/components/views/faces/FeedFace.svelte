@@ -6,6 +6,7 @@
 	import { onSourceReconciled } from '#lib/models/Source.js';
 	import { FaceRows } from '#lib/views/FaceRows.svelte.js';
 	import FeedCard from '../FeedCard.svelte';
+	import Doc, { type AnyDoc } from '#lib/models/Doc.js';
 	import { onMount } from 'svelte';
 
 	let {
@@ -41,6 +42,19 @@
 
 	let activeId: string | null = $state(null);
 
+	const WARM = 6;
+	const warm = new Map<string, Promise<AnyDoc>>();
+	function warmFor(id: string, index: number): Promise<AnyDoc> | undefined {
+		if (index >= WARM) return warm.get(id);
+		let p = warm.get(id);
+		if (!p) {
+			p = Doc.load(id);
+			p.catch(() => {});
+			warm.set(id, p);
+		}
+		return p;
+	}
+
 	let reloadTimer: ReturnType<typeof setTimeout> | null = null;
 	let lastSig: string | null = null;
 	$effect(() => {
@@ -75,9 +89,10 @@
 {/if}
 
 <div class="feed-face" onkeydown={onKey} role="presentation">
-	{#each rows.rows as row (row.id)}
+	{#each rows.rows as row, i (row.id)}
 		<FeedCard
 			{row}
+			warm={warmFor(row.id, i)}
 			{editor}
 			{settings}
 			active={activeId === row.id}

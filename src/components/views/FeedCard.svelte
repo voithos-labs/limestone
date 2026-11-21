@@ -3,15 +3,17 @@
 	import { TabState } from '#lib/models/EditorState.svelte.js';
 	import type EditorState from '#lib/models/EditorState.svelte.js';
 	import type { SettingsState } from '#lib/models/Settings.svelte.js';
-	import Doc from '#lib/models/Doc.js';
+	import Doc, { type AnyDoc } from '#lib/models/Doc.js';
 	import DocumentEditor from '../editor/DocumentEditor.svelte';
 	import { ArrowUpRight } from '@lucide/svelte';
+	import { tick, untrack } from 'svelte';
 
 	let {
 		row,
 		editor,
 		settings,
 		active,
+		warm,
 		onActivate,
 		onOpen
 	}: {
@@ -19,16 +21,36 @@
 		editor: EditorState;
 		settings: SettingsState;
 		active: boolean;
+		warm?: Promise<AnyDoc>;
 		onActivate: () => void;
 		onOpen?: (rowId: string, newTab?: boolean | 'side') => void;
 	} = $props();
 
 	let el: HTMLElement | null = $state(null);
-	let near = $state(false);
+	let near = $state(untrack(() => !!warm));
 	let innerH = $state(0);
 	let expanded = $state(false);
 	const CLAMP = 420;
 	const tall = $derived(innerH > CLAMP + 80);
+	let bodyEl: HTMLElement | null = $state(null);
+
+	async function setExpanded(next: boolean) {
+		const node = bodyEl;
+		if (next === expanded) return;
+		const from = node?.offsetHeight ?? 0;
+		expanded = next;
+		if (!node || !tall) return;
+		await tick();
+		const to = node.offsetHeight;
+		if (from === to) return;
+		node.animate(
+			[
+				{ maxHeight: `${from}px`, overflow: 'hidden' },
+				{ maxHeight: `${to}px`, overflow: 'hidden' }
+			],
+			{ duration: 50, easing: 'ease-out' }
+		);
+	}
 	let tab: TabState | null = $state(null);
 	let failed = $state(false);
 
@@ -52,7 +74,7 @@
 	$effect(() => {
 		if (!mounted || tab || failed) return;
 		let cancelled = false;
-		Doc.load(row.id)
+		(warm ?? Doc.load(row.id))
 			.then((h) => {
 				if (!cancelled) tab = new TabState(TabState.docContent(h), {});
 			})
@@ -72,13 +94,14 @@
 	bind:this={el}
 	onpointerdowncapture={(e) => {
 		if (active || !isNote || (e.target as HTMLElement).closest('.toggle')) return;
-		expanded = true;
+		void setExpanded(true);
 		onActivate();
 	}}
 >
 	{#if mounted && tab && isNote}
 		<div
 			class="body"
+			bind:this={bodyEl}
 			class:clamped={tall && !expanded}
 			style:max-height={tall && !expanded ? `${CLAMP}px` : null}
 		>
@@ -89,13 +112,14 @@
 					{settings}
 					flow
 					barHeader
+					findBar={false}
 					readOnly={!active}
 					showOpenFolder={false}
 				/>
 			</div>
 		</div>
 		{#if tall}
-			<button class="toggle" type="button" onclick={() => (expanded = !expanded)}>
+			<button class="toggle" type="button" onclick={() => setExpanded(!expanded)}>
 				{expanded ? 'Collapse' : 'Expand'}
 			</button>
 		{/if}
@@ -104,8 +128,6 @@
 			<span class="plain-title">{row.title}</span>
 			<ArrowUpRight size={14} strokeWidth={1.75} />
 		</button>
-	{:else}
-		<div class="waiting">{row.title}</div>
 	{/if}
 </article>
 
@@ -120,8 +142,18 @@
 		background: var(--card-bg);
 	}
 
+	:global(:root[data-theme-type='light']) .feed-card {
+		background: rgba(255, 255, 255, 0.36);
+	}
+
 	.body {
 		padding: 24px 0 0;
+		opacity: 0;
+	}
+
+	.body:has(:global(.editor)) {
+		opacity: 1;
+		transition: opacity 90ms ease;
 	}
 
 	.body :global(.doc-editor.flow > .editor > .editor-tail) {
@@ -156,7 +188,6 @@
 		color: var(--color-text-primary);
 	}
 
-	.waiting,
 	.plain {
 		display: flex;
 		align-items: center;

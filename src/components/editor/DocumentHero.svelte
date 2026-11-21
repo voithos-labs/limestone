@@ -1,3 +1,19 @@
+<script module lang="ts">
+	import { listSources as allSources, type Source as SourceRow } from '#lib/models/Source.js';
+	import FolderModel from '#lib/models/Folder.js';
+
+	let pendingLists: Promise<[FolderModel[], SourceRow[]]> | null = null;
+
+	function sharedLists(): Promise<[FolderModel[], SourceRow[]]> {
+		if (!pendingLists) {
+			pendingLists = Promise.all([FolderModel.list(), allSources()]);
+			const clear = () => setTimeout(() => (pendingLists = null), 1000);
+			pendingLists.then(clear, clear);
+		}
+		return pendingLists;
+	}
+</script>
+
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
 	import { reportError, type ReportError } from '#lib/overlays.svelte.js';
@@ -516,11 +532,11 @@
 			titleInput?.focus();
 			titleInput?.select();
 		}
-		Folder.list()
-			.then((fs) => (folderList = fs))
-			.catch(() => {});
-		listSources()
-			.then((ss) => (sources = ss))
+		sharedLists()
+			.then(([fs, ss]) => {
+				folderList = fs;
+				sources = ss;
+			})
 			.catch(() => {});
 		// the handle this hero mounted with: by teardown the prop may have moved on, and it is
 		// this document's opening that wants recording

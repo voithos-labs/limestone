@@ -113,18 +113,26 @@
 	});
 
 	let persistTimer: ReturnType<typeof setTimeout> | null = null;
+	let persistWake = $state(0);
+	let persistQuiet = true;
 	$effect(() => {
 		if (!session) return;
-		$state.snapshot(session.toJSON());
-		if (persistTimer) clearTimeout(persistTimer);
-		persistTimer = setTimeout(
-			() =>
-				session!.persist().catch((e) => {
-					console.error('persist failed', e);
-					toasts.push("Your open tabs couldn't be saved, so they may not reopen next time.");
-				}),
-			200
-		);
+		void persistWake;
+		if (persistQuiet) {
+			persistQuiet = false;
+			$state.snapshot(session.toJSON());
+			return;
+		}
+		if (persistTimer) return;
+		persistTimer = setTimeout(() => {
+			persistTimer = null;
+			session!.persist().catch((e) => {
+				console.error('persist failed', e);
+				toasts.push("Your open tabs couldn't be saved, so they may not reopen next time.");
+			});
+			persistQuiet = true;
+			persistWake++;
+		}, 1000);
 	});
 
 	// todo: start collecting launch actionables here

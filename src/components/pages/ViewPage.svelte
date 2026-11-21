@@ -288,9 +288,21 @@
 		if (tab) tab.state.scrollTop = 0;
 	});
 
+	let scrollSaveTimer: ReturnType<typeof setTimeout> | null = null;
+	let scrollState: Record<string, any> | null = null;
+	let scrollSeen = 0;
+
+	function saveScroll() {
+		scrollSaveTimer = null;
+		if (scrollState) scrollState.scrollTop = scrollSeen;
+	}
+
 	function bodyScroll() {
-		if (restoreTarget !== null) return;
-		if (tab && bodyEl) tab.state.scrollTop = bodyEl.scrollTop;
+		if (restoreTarget !== null || !tab || !bodyEl) return;
+		scrollSeen = bodyEl.scrollTop;
+		if (scrollSaveTimer) return;
+		scrollState = tab.state;
+		scrollSaveTimer = setTimeout(saveScroll, 250);
 	}
 
 	let didRestoreScroll = false;
@@ -328,7 +340,7 @@
 		for (const child of el.children) restoreRO.observe(child);
 		el.addEventListener('wheel', endScrollRestore, { passive: true });
 		el.addEventListener('pointerdown', endScrollRestore);
-		restoreTimer = setTimeout(endScrollRestore, 1500);
+		restoreTimer = setTimeout(endScrollRestore, 600);
 	});
 
 	// a journal's card body makes the note itself, so it lands on the day being read
@@ -414,6 +426,10 @@
 	});
 
 	onDestroy(() => {
+		if (scrollSaveTimer) {
+			clearTimeout(scrollSaveTimer);
+			saveScroll();
+		}
 		endScrollRestore();
 		if (saveTimer && !view.temporary)
 			view.save().catch((e) => reportError(e, "This view's changes couldn't be saved."));
@@ -996,7 +1012,7 @@
 		<!-- Where a document on this page docks its mode bars (history), in the page's own frame. -->
 		<div bind:this={dockTarget}></div>
 
-		<ScrollThumb scroller={bodyEl} top={20} />
+		<ScrollThumb scroller={bodyEl} top={63} />
 
 		{#if showNewFab && !docked && fabItems.length}
 			<NewFab items={fabItems} onSelect={onFabSelect} bind:el={fabEl} />
@@ -1057,7 +1073,7 @@
 		--view-max-width: 100cqw;
 	}
 
-	.view-body.restoring {
+	.view-body.restoring > :global(:not(.view-chrome)) {
 		opacity: 0;
 	}
 

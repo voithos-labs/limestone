@@ -104,7 +104,8 @@
 		findBarAnchor,
 		dockTarget,
 		showOpenFolder = true,
-		barHeader = false
+		barHeader = false,
+		findBar = true
 	}: {
 		tab: TabState;
 		settings: SettingsState;
@@ -118,6 +119,7 @@
 		dockTarget?: HTMLElement | null;
 		showOpenFolder?: boolean;
 		barHeader?: boolean;
+		findBar?: boolean;
 	} = $props();
 
 	// types
@@ -181,14 +183,22 @@
 		return swaps;
 	}
 
+	let engaged = untrack(() => !readOnly);
+	$effect(() => {
+		const h = handle;
+		if (readOnly || engaged || !loaded || !h) return;
+		engaged = true;
+		void h.engage(untrack(() => instance?.getSource() ?? editorText.text)).catch(() => {});
+	});
+
 	async function open(h: MarkdownHandle) {
 		let c = '';
 		try {
-			c = await h.loadContent().catch(async (e) => {
+			c = await h.loadContent(!engaged).catch(async (e) => {
 				const moved =
 					readErrorKind(e) === 'not_found' && (await h.refreshPath().catch(() => false));
 				if (!moved) throw e;
-				return h.loadContent();
+				return h.loadContent(!engaged);
 			});
 		} catch (e) {
 			const kind = readErrorKind(e);
@@ -237,7 +247,7 @@
 		await h.refreshPath().catch(() => false);
 		let c: string;
 		try {
-			c = await h.loadContent();
+			c = await h.loadContent(!engaged);
 		} catch (e) {
 			if (h !== handle || !unavailable) return;
 			const settling = settle && !unavailable.settled && unavailable.held !== null;
@@ -508,7 +518,7 @@
 		if (deleted || liveBody !== null || hasUnsavedEdits()) return;
 		let fromDisk: string;
 		try {
-			fromDisk = await h.loadContent();
+			fromDisk = await h.loadContent(!engaged);
 		} catch (e) {
 			if (deleted || h !== handle || !instance) return;
 			const held = instance.getSource();
@@ -1271,6 +1281,7 @@
 			presentationMode={mode}
 			linkClick="plain"
 			selectionToolbar={mode === 'live'}
+			searchBar={findBar}
 			blockDragHandles={true}
 			searchBarAnchor={flow ? findBarAnchor : undefined}
 			plugins={EDITOR_PLUGINS}

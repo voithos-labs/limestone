@@ -751,7 +751,7 @@
 			</div>
 		</div>
 
-		<ScrollThumb scroller={bodyEl} top={20} />
+		<ScrollThumb scroller={bodyEl} top={63} />
 
 		<NewFab items={fabItems} onSelect={onFabSelect} bind:el={fabEl} />
 	{/if}
