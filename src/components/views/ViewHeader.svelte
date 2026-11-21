@@ -45,6 +45,7 @@
 	import { ctxMenu } from '#lib/overlays.svelte.js';
 	import { nameGuard, type NameKind } from '#lib/util/paths.js';
 	import QuickFilterBar from './QuickFilterBar.svelte';
+	import JournalDays from './JournalDays.svelte';
 
 	let {
 		view,
@@ -66,6 +67,7 @@
 		view.faces.find((f) => f.id === view.state.active_face_id) ?? view.faces[0]
 	);
 	const quickField = $derived(view.quickFilterField(activeFace));
+	let barW = $state(0);
 
 	// ── Fields (columns shown in the active face; a journal's body is the face) ───
 	const fieldTarget = $derived(
@@ -504,7 +506,7 @@
 
 <EmojiPicker bind:open={emojiOpen} anchor={emojiAnchor} onPick={setEmoji} />
 
-<div class="filter-bar" class:covered={hasCover}>
+<div class="filter-bar" class:covered={hasCover} bind:clientWidth={barW}>
 	{#if !hasCover}
 		<div class="title-inline">
 			{@render titleBlock()}
@@ -513,6 +515,10 @@
 	{/if}
 
 	<FaceSwitcher {view} face={activeFace} />
+
+	{#if activeFace?.type === 'journal'}
+		<JournalDays face={activeFace} collapsed={barW > 0 && barW < 760} />
+	{/if}
 
 	{#if fieldTarget}
 		<button

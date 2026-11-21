@@ -790,8 +790,9 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: var(--cell);
-		height: var(--cell);
+		width: calc(var(--cell) - 2px);
+		height: calc(var(--cell) - 2px);
+		margin: 1px;
 		padding: 0;
 		border: 0;
 		border-radius: 7px;
