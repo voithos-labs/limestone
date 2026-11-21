@@ -236,20 +236,3 @@ export function projectMenuItems(view: View, confirmingDelete: boolean): MenuEnt
 	);
 	return items;
 }
-
-class PendingProjectAction {
-	private held: { viewId: string; value: string } | null = null;
-
-	set(viewId: string, value: string): void {
-		this.held = { viewId, value };
-	}
-
-	take(viewId: string): string | null {
-		const held = this.held;
-		if (held?.viewId !== viewId) return null;
-		this.held = null;
-		return held.value;
-	}
-}
-
-export const pendingProjectAction = new PendingProjectAction();
