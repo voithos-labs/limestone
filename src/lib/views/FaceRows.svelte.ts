@@ -666,7 +666,8 @@ export class FaceRows {
 	async create(
 		title = '',
 		values: Record<string, unknown> = {},
-		images: Blob[] = []
+		images: Blob[] = [],
+		text = ''
 	): Promise<string | null> {
 		const source = this.creationSource();
 		if (!source) {
@@ -685,7 +686,9 @@ export class FaceRows {
 					)
 				);
 			}
-			const body = imported.map((p) => `![](${encodeDestination(p)})`).join('\n\n');
+			const body = [text, ...imported.map((p) => `![](${encodeDestination(p)})`)]
+				.filter(Boolean)
+				.join('\n\n');
 			const ctx = this.createCtx;
 			const status = this.view().fields.find((f) => isStatusField(f));
 			if (status && status.name in values && statusIsDone(status, String(values[status.name])))
@@ -700,7 +703,7 @@ export class FaceRows {
 			reportError(
 				e,
 				title ? `${mark('note', title)} couldn't be created.` : "The new note couldn't be created.",
-				() => this.create(title, values, images)
+				() => this.create(title, values, images, text)
 			);
 			return null;
 		}

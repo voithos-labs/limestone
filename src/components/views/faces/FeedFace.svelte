@@ -57,13 +57,16 @@
 
 	let order: string[] = [];
 	let cards: MemberRow[] = $state([]);
+	let pinTop: string | null = $state(null);
+	let pinned: string | null = null;
 	$effect(() => {
-		const fresh = rows.rows;
-		const byId = new Map(fresh.map((r) => [r.id, r]));
-		const next = order.filter((id) => byId.has(id));
+		const loaded = rows.rows;
+		const pin = pinTop;
+		const byId = new Map(loaded.map((r) => [r.id, r]));
+		let next = order.filter((id) => byId.has(id));
 		const placed = new Set(next);
 		let after = -1;
-		for (const r of fresh) {
+		for (const r of loaded) {
 			if (placed.has(r.id)) {
 				after = next.indexOf(r.id);
 				continue;
@@ -71,6 +74,10 @@
 			next.splice(after + 1, 0, r.id);
 			placed.add(r.id);
 			after++;
+		}
+		if (pin && pin !== pinned && byId.has(pin)) {
+			next = [pin, ...next.filter((id) => id !== pin)];
+			pinned = pin;
 		}
 		order = next;
 		cards = next.map((id) => byId.get(id)!);
@@ -101,6 +108,55 @@
 		};
 	});
 
+	const makesTodo = $derived(rows.createCtx.tagGroupIds.includes('tag:todo'));
+	let saving = $state(false);
+	let draft = $state('');
+	let draftEl: HTMLTextAreaElement | null = $state(null);
+	let fresh: string | null = $state(null);
+
+	function stampTitle(): string {
+		const d = new Date();
+		const two = (n: number) => String(n).padStart(2, '0');
+		return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}`;
+	}
+
+	function fitDraft() {
+		if (!draftEl) return;
+		draftEl.style.height = 'auto';
+		if (draft) draftEl.style.height = `${draftEl.scrollHeight}px`;
+	}
+
+	function discardDraft() {
+		draft = '';
+		draftEl?.blur();
+		requestAnimationFrame(fitDraft);
+	}
+
+	async function saveDraft() {
+		const text = draft.trim();
+		if (saving || !text) return;
+		saving = true;
+		try {
+			const id = await rows.create(stampTitle(), {}, [], text);
+			if (!id) return;
+			draft = '';
+			requestAnimationFrame(fitDraft);
+			if (!rows.rows.some((r) => r.id === id)) return;
+			fresh = id;
+			pinTop = id;
+			activeId = id;
+		} finally {
+			saving = false;
+		}
+	}
+
+	function onDraftKey(e: KeyboardEvent) {
+		if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+			e.preventDefault();
+			void saveDraft();
+		} else if (e.key === 'Escape') draftEl?.blur();
+	}
+
 	function onKey(e: KeyboardEvent) {
 		if (e.key === 'Escape' && activeId) activeId = null;
 	}
@@ -111,6 +167,21 @@
 {/if}
 
 <div class="feed-face" onkeydown={onKey} role="presentation">
+	<div class="composer">
+		<textarea
+			bind:this={draftEl}
+			bind:value={draft}
+			placeholder={makesTodo ? 'Write a todo…' : 'Write something…'}
+			readonly={saving}
+			oninput={fitDraft}
+			onkeydown={onDraftKey}></textarea>
+		<div class="draft-foot" class:on={!!draft.trim()} inert={!draft.trim()}>
+			<span class="hint">Ctrl+Enter to save</span>
+			<button class="quiet" type="button" onclick={discardDraft}>Discard</button>
+			<button class="save" type="button" disabled={saving} onclick={saveDraft}>Save</button>
+		</div>
+	</div>
+
 	{#each cards as row, i (row.id)}
 		<FeedCard
 			{row}
@@ -118,6 +189,7 @@
 			{editor}
 			{settings}
 			active={activeId === row.id}
+			autofocus={fresh === row.id && activeId === row.id ? 'title' : false}
 			onActivate={() => (activeId = row.id)}
 			onOpen={onOpenRow}
 		/>
@@ -140,6 +212,106 @@
 		flex-direction: column;
 		gap: 12px;
 		padding-top: 20px;
+	}
+
+	.composer {
+		position: relative;
+		flex-shrink: 0;
+		box-sizing: border-box;
+		width: 100%;
+		max-width: var(--page-max-width, 1200px);
+		margin: 0 auto;
+		border-radius: 12px;
+		background: var(--card-bg);
+	}
+
+	:global(:root[data-theme-type='light']) .composer {
+		background: rgba(255, 255, 255, 0.36);
+	}
+
+	.composer textarea {
+		display: block;
+		box-sizing: border-box;
+		width: 100%;
+		min-height: 110px;
+		padding: 21px 24px 52px;
+		border: none;
+		border-radius: 12px;
+		outline: none;
+		background: transparent;
+		resize: none;
+		overflow: hidden;
+		font-family: var(--font-ui);
+		font-size: 15px;
+		line-height: 1.5;
+		color: var(--color-text-primary);
+	}
+
+	.composer textarea::placeholder {
+		color: var(--color-ui-muted);
+	}
+
+	.draft-foot {
+		position: absolute;
+		right: 12px;
+		bottom: 12px;
+		left: 24px;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-family: var(--font-ui);
+		opacity: 0;
+		transform: translateY(4px);
+		pointer-events: none;
+		transition:
+			opacity 110ms ease,
+			transform 110ms ease;
+	}
+
+	.draft-foot.on {
+		opacity: 1;
+		transform: none;
+	}
+
+	.draft-foot.on button {
+		pointer-events: auto;
+	}
+
+	.hint {
+		margin-right: auto;
+		font-size: 12px;
+		color: var(--color-ui-dulled);
+	}
+
+	.quiet,
+	.save {
+		height: 28px;
+		padding: 0 14px;
+		border: none;
+		border-radius: 8px;
+		font-family: var(--font-ui);
+		font-size: 13px;
+		cursor: pointer;
+	}
+
+	.quiet {
+		background: transparent;
+		color: var(--color-text-secondary);
+	}
+
+	.quiet:hover {
+		background: var(--chip-bg);
+		color: var(--color-text-primary);
+	}
+
+	.save {
+		background: var(--color-accent);
+		color: var(--color-accent-contrast);
+		font-weight: 600;
+	}
+
+	.save:hover {
+		filter: brightness(1.08);
 	}
 
 	.error {

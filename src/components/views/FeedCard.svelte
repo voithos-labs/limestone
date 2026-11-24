@@ -13,6 +13,7 @@
 		editor,
 		settings,
 		active,
+		autofocus = false,
 		warm,
 		onActivate,
 		onOpen
@@ -21,6 +22,7 @@
 		editor: EditorState;
 		settings: SettingsState;
 		active: boolean;
+		autofocus?: boolean | 'title';
 		warm?: Promise<AnyDoc>;
 		onActivate: () => void;
 		onOpen?: (rowId: string, newTab?: boolean | 'side') => void;
@@ -113,6 +115,7 @@
 					flow
 					barHeader
 					findBar={false}
+					{autofocus}
 					readOnly={!active}
 					showOpenFolder={false}
 				/>

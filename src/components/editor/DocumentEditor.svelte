@@ -121,7 +121,7 @@
 		/** Where a flow host wants mode bars docked: an element in its pane's positioning context. */
 		dockTarget?: HTMLElement | null;
 		showOpenFolder?: boolean;
-		autofocus?: boolean;
+		autofocus?: boolean | 'title';
 		barHeader?: boolean;
 		findBar?: boolean;
 		onDeleted?: () => void;
@@ -957,7 +957,7 @@
 		// field) keeps their field, and the remembered caret stays on the tab for the next open
 
 		// A fresh note wants its name first: the title takes focus, not the body
-		if (handle?.isNew && !flow) {
+		if ((handle?.isNew && !flow) || autofocus === 'title') {
 			const title = wrapperEl?.querySelector<HTMLInputElement>('.title-input');
 			if (title) {
 				title.focus();
