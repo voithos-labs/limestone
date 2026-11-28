@@ -491,8 +491,11 @@
 	const unitIsRoot = $derived(unitKind === 'folder' && isSourceRoot(view.unit!));
 	const subject = $derived(mark(unitKind === 'tag' ? 'tag' : 'project', view.slug));
 
+	// new folders go into the folder being shown
+	const folderHere = $derived(view.subfolder ?? view.unit);
+
 	let unitSiblings = $state<Set<string>>(new Set());
-	let unitChildren = $state<Set<string>>(new Set());
+	let hereChildren = $state<Set<string>>(new Set());
 
 	async function loadNeighbours() {
 		const unit = view.unit;
@@ -509,11 +512,11 @@
 		const all = await Folder.list();
 		const slugs = (f: Folder) => f.slug.toLowerCase();
 		unitSiblings = new Set(all.filter((f) => f.parentId === parent && f.id !== unit).map(slugs));
-		unitChildren = new Set(all.filter((f) => f.parentId === unit).map(slugs));
+		hereChildren = new Set(all.filter((f) => f.parentId === folderHere).map(slugs));
 	}
 
 	$effect(() => {
-		void view.unit;
+		void folderHere;
 		void loadNeighbours();
 	});
 	$effect(() => onSourceReconciled(() => void loadNeighbours()));
@@ -631,14 +634,14 @@
 	});
 
 	async function createFolder(name: string) {
-		if (!view.unit) return;
+		const parent = folderHere;
+		if (!parent) return;
 		try {
-			const sourceId = folderIdSource(view.unit);
-			const path = folderIdPath(view.unit);
+			const path = folderIdPath(parent);
 			const created = await Folder.create(
 				name,
-				sourceId,
-				path ? { id: view.unit, path } : undefined
+				folderIdSource(parent),
+				path ? { id: parent, path } : undefined
 			);
 			const next = await View.forUnit(created.id, created.slug);
 			if (tab) editor.showViewInTab(tab, next);
@@ -931,7 +934,7 @@
 <NewFolderDialog
 	bind:open={newFolderOpen}
 	onCreate={createFolder}
-	problem={(v) => folderNameProblem(v, unitChildren.has(v.trim().toLowerCase()))}
+	problem={(v) => folderNameProblem(v, hereChildren.has(v.trim().toLowerCase()))}
 />
 <SourceDialog bind:open={sourceDialogOpen} mode="edit" source={dialogSource} onSaved={() => {}} />
 <CoverSourceDialog
