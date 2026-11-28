@@ -519,6 +519,7 @@
 						{scope}
 						autoFocus={false}
 						reorderable={false}
+						moveable
 						limit={LIMIT}
 						onTotal={(n) => (todoTotal = n)}
 					/>
@@ -530,6 +531,7 @@
 						{scope}
 						autoFocus={false}
 						reorderable={false}
+						moveable
 						limit={LIMIT}
 						onTotal={(n) => (notesTotal = n)}
 					/>

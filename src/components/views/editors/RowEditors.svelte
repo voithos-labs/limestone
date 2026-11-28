@@ -2,6 +2,7 @@
 	import {
 		ArrowUpRight,
 		Columns2,
+		FolderInput,
 		RotateCcw,
 		SquareArrowOutUpRight,
 		SquareCheck,
@@ -12,11 +13,14 @@
 	import type { MemberRow, ViewField } from '#lib/models/View.svelte.js';
 	import type Tag from '#lib/models/Tag.js';
 	import type { FaceRows, RowTag } from '#lib/views/FaceRows.svelte.js';
-	import { rawStatefulValue } from '#lib/views/fieldValue.js';
+	import { folderDir, rawStatefulValue } from '#lib/views/fieldValue.js';
+	import { folderId } from '#lib/models/Folder.js';
+	import { moveInto } from '#lib/views/move.svelte.js';
 	import CellEditor from './CellEditor.svelte';
 	import CellTextEditor from './CellTextEditor.svelte';
 	import TagMenu from './TagMenu.svelte';
 	import Menu from '../../ui/Menu.svelte';
+	import MoveDialog from '../../dialogs/MoveDialog.svelte';
 
 	// The popovers a face needs once, whatever it draws its rows as: the value editor, the tag
 	// menu, and the row menu (from a button, or at the pointer on right-click)
@@ -131,6 +135,7 @@
 					{ kind: 'divider' as const },
 					...(menuRow
 						? [
+								{ value: 'move', label: 'Move to…', icon: FolderInput },
 								menuIsTodo
 									? { value: 'untodo', label: 'Remove from #todo', icon: SquareMinus }
 									: { value: 'todo', label: 'Add to #todo', icon: SquareCheck },
@@ -169,11 +174,22 @@
 		if (value === 'open') onOpen?.(rowId);
 		else if (value === 'open-tab') onOpen?.(rowId, true);
 		else if (value === 'open-side') onOpen?.(rowId, 'side');
-		else if (value === 'todo') await rows.setTag(rowId, 'todo', true);
+		else if (value === 'move') {
+			moving = rows.rows.find((r) => r.id === rowId) ?? null;
+			moveOpen = !!moving;
+		} else if (value === 'todo') await rows.setTag(rowId, 'todo', true);
 		else if (value === 'untodo') await rows.setTag(rowId, 'todo', false);
 		else if (value === 'confirm-delete') await rows.delete(rowId);
 		else if (value === 'restore') await rows.restoreRow(rowId);
 		else if (value === 'confirm-purge') await rows.purge(rowId);
+	}
+
+	// ── Move: kept apart, a reload can drop the row ────────────────────────────
+	let moving: MemberRow | null = $state(null);
+	let moveOpen = $state(false);
+
+	async function moveTo(target: string) {
+		if (moving) await moveInto(target, { kind: 'doc', id: moving.id });
 	}
 
 	// a reload can drop the row a popover was opened on
@@ -216,6 +232,15 @@
 	onCreate={createTag}
 	onMutated={() => rows.load(true)}
 />
+
+{#if moving}
+	<MoveDialog
+		bind:open={moveOpen}
+		value={folderId(moving.source_id, folderDir(moving.rel_path))}
+		name={moving.title}
+		onMove={moveTo}
+	/>
+{/if}
 
 <span class="ctx-anchor" bind:this={ctxEl} style:top="{ctxPos.y}px" style:left="{ctxPos.x}px"
 ></span>
