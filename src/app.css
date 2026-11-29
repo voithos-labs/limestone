@@ -245,3 +245,32 @@ body {
 	--tag-h: 330;
 	--tag-s: 62%;
 }
+
+/* list-row drag image (startMove); no shadow, the snapshot would clip it */
+.drag-pill {
+	position: fixed;
+	top: -100px;
+	left: 0;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	max-width: 240px;
+	padding: 5px 10px;
+	border: 1px solid var(--color-border);
+	border-radius: 8px;
+	background: var(--color-bg);
+	font: 13px/1.4 var(--font-ui);
+	color: var(--color-text-primary);
+	white-space: nowrap;
+}
+
+.drag-pill svg {
+	flex-shrink: 0;
+	color: var(--color-ui-muted);
+}
+
+.drag-pill span {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}

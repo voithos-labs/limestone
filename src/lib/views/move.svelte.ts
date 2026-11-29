@@ -16,12 +16,30 @@ export type MovePayload = { kind: 'doc' | 'folder'; id: string };
 
 let current: MovePayload | null = null;
 
-export function startMove(e: DragEvent, p: MovePayload) {
+// `pill`: drag a small titled pill instead of the element itself (for wide list rows)
+export function startMove(e: DragEvent, p: MovePayload, pill?: string) {
 	if (!e.dataTransfer) return;
 	e.dataTransfer.setData(MOVE_MIME, JSON.stringify(p));
 	e.dataTransfer.effectAllowed = 'move';
+	if (pill !== undefined) setPillImage(e.dataTransfer, pill);
 	current = p;
 	startEdgeScroll();
+}
+
+const FILE_ICON =
+	'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>';
+
+// the pill only needs to exist through dragstart
+function setPillImage(dt: DataTransfer, title: string) {
+	const pill = document.createElement('div');
+	pill.className = 'drag-pill';
+	pill.innerHTML = FILE_ICON;
+	const label = document.createElement('span');
+	label.textContent = title;
+	pill.append(label);
+	document.body.append(pill);
+	dt.setDragImage(pill, 12, 12);
+	requestAnimationFrame(() => pill.remove());
 }
 
 export function endMove() {
