@@ -223,10 +223,11 @@
 		margin: 0 auto;
 		border-radius: 12px;
 		background: var(--card-bg);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 7%, transparent);
 	}
 
 	:global(:root[data-theme-type='light']) .composer {
-		background: rgba(255, 255, 255, 0.36);
+		background: color-mix(in srgb, var(--color-text-primary) 2.5%, transparent);
 	}
 
 	.composer textarea {

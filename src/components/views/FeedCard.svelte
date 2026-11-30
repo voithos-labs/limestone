@@ -5,7 +5,7 @@
 	import type { SettingsState } from '#lib/models/Settings.svelte.js';
 	import Doc, { type AnyDoc } from '#lib/models/Doc.js';
 	import DocumentEditor from '../editor/DocumentEditor.svelte';
-	import { ArrowUpRight } from '@lucide/svelte';
+	import { ArrowUpRight, PanelRight, SquareArrowOutUpRight, TextCursor } from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
 
 	let {
@@ -32,7 +32,7 @@
 	let near = $state(untrack(() => !!warm));
 	let innerH = $state(0);
 	let expanded = $state(false);
-	const CLAMP = 420;
+	const CLAMP = 840;
 	const tall = $derived(innerH > CLAMP + 80);
 	let bodyEl: HTMLElement | null = $state(null);
 
@@ -88,6 +88,21 @@
 		};
 	});
 
+	$effect(() => {
+		void innerH;
+		const hide = !active;
+		const list = bodyEl?.querySelector('.doc-editor > .editor > .block-list');
+		if (!list) return;
+		let trailing = hide;
+		for (const host of [...list.querySelectorAll<HTMLElement>(':scope > .block-host')].reverse()) {
+			trailing &&=
+				host.dataset.blockKind === 'paragraph' &&
+				!host.querySelector('img, video, iframe, canvas') &&
+				(host.textContent ?? '').replace(/[\s\u200b]/g, '') === '';
+			host.toggleAttribute('data-feed-trail', trailing);
+		}
+	});
+
 	const isNote = $derived((tab as TabState | null)?.content.type === 'markdown');
 </script>
 
@@ -95,7 +110,7 @@
 	class="feed-card"
 	bind:this={el}
 	onpointerdowncapture={(e) => {
-		if (active || !isNote || (e.target as HTMLElement).closest('.toggle')) return;
+		if (active || !isNote || (e.target as HTMLElement).closest('.toggle, .actions')) return;
 		void setExpanded(true);
 		onActivate();
 	}}
@@ -126,6 +141,27 @@
 				{expanded ? 'Collapse' : 'Expand'}
 			</button>
 		{/if}
+		<div class="actions">
+			<button
+				type="button"
+				title="Open to the side"
+				aria-label="Open to the side"
+				onclick={() => onOpen?.(row.id, 'side')}
+			>
+				<PanelRight size={14} strokeWidth={1.75} />
+			</button>
+			<button
+				type="button"
+				title="Open in new tab"
+				aria-label="Open in new tab"
+				onclick={() => onOpen?.(row.id, true)}
+			>
+				<SquareArrowOutUpRight size={14} strokeWidth={1.75} />
+			</button>
+			<button type="button" title="Open" aria-label="Open" onclick={() => onOpen?.(row.id)}>
+				<TextCursor size={14} strokeWidth={1.75} />
+			</button>
+		</div>
 	{:else if mounted && (tab || failed)}
 		<button class="plain" type="button" onclick={() => onOpen?.(row.id)}>
 			<span class="plain-title">{row.title}</span>
@@ -136,6 +172,7 @@
 
 <style>
 	.feed-card {
+		position: relative;
 		box-sizing: border-box;
 		width: 100%;
 		max-width: var(--page-max-width, 1200px);
@@ -143,10 +180,11 @@
 		min-height: 96px;
 		border-radius: 12px;
 		background: var(--card-bg);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 7%, transparent);
 	}
 
 	:global(:root[data-theme-type='light']) .feed-card {
-		background: rgba(255, 255, 255, 0.36);
+		background: color-mix(in srgb, var(--color-text-primary) 2.5%, transparent);
 	}
 
 	.body {
@@ -167,10 +205,47 @@
 		padding-bottom: 36px;
 	}
 
+	.body :global(.block-host[data-feed-trail]) {
+		display: none;
+	}
+
 	.body.clamped {
 		overflow: hidden;
 		-webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 72px), transparent);
 		mask-image: linear-gradient(to bottom, #000 calc(100% - 72px), transparent);
+	}
+
+	.actions {
+		position: absolute;
+		right: 10px;
+		bottom: 10px;
+		display: flex;
+		gap: 2px;
+		opacity: 0;
+		transition: opacity 90ms ease;
+	}
+
+	.feed-card:hover .actions,
+	.feed-card:focus-within .actions {
+		opacity: 1;
+	}
+
+	.actions button {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 26px;
+		height: 26px;
+		border: none;
+		border-radius: 6px;
+		background: transparent;
+		color: var(--color-ui-muted);
+		cursor: pointer;
+	}
+
+	.actions button:hover {
+		background: var(--chip-bg-hover);
+		color: var(--color-text-primary);
 	}
 
 	.toggle {

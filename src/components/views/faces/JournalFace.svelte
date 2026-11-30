@@ -13,6 +13,7 @@
 	import ListFace from './ListFace.svelte';
 	import MasonryFace from './MasonryFace.svelte';
 	import { onSourceReconciled } from '#lib/models/Source.js';
+	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
 	import {
 		DayClock,
 		WINDOW_DAYS,
@@ -64,6 +65,11 @@
 
 	function selectDay(d: Date) {
 		face.config.selected_day = isoDay(d);
+	}
+
+	function stepLabel(d: Date): string {
+		if (sameDay(d, today)) return 'Today';
+		return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' });
 	}
 
 	let rows = $state<any[]>([]);
@@ -371,6 +377,23 @@
 		{/if}
 
 		<div class="entry">
+			{#if bodyFace?.type === 'doc'}
+				<div class="day-steps">
+					{#each [-1, 1] as dir (dir)}
+						{@const day = addDays(selected, dir)}
+						{@const Icon = dir < 0 ? ChevronLeft : ChevronRight}
+						<button
+							class="day-step"
+							type="button"
+							aria-label={fullDate(day)}
+							onclick={() => selectDay(day)}
+						>
+							<Icon size={18} strokeWidth={1.75} />
+							<span class="step-label">{stepLabel(day)}</span>
+						</button>
+					{/each}
+				</div>
+			{/if}
 			{#if bodyFace}
 				<div class="body-face" class:doc={bodyFace.type === 'doc'}>
 					{#key bodyFace.id}
@@ -501,6 +524,68 @@
 
 	.entry {
 		position: relative;
+	}
+
+	.journal.flow .entry:has(> .day-steps) {
+		min-height: calc(100vh - 260px);
+	}
+
+	.day-steps {
+		position: sticky;
+		top: 50%;
+		z-index: 2;
+		display: flex;
+		justify-content: space-between;
+		height: 0;
+		margin: 0 -24px;
+		padding: 0 12px;
+		pointer-events: none;
+	}
+
+	.day-step {
+		position: relative;
+		flex: none;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: clamp(0px, ((100% - var(--page-max-width, 1200px)) / 2 - 32px) * 999, 32px);
+		height: 56px;
+		padding: 0;
+		border: none;
+		border-radius: 8px;
+		background: transparent;
+		overflow: hidden;
+		transform: translateY(-50%);
+		color: var(--color-ui-dulled);
+		cursor: pointer;
+		pointer-events: auto;
+		transition:
+			color 90ms ease,
+			background-color 90ms ease;
+	}
+
+	.day-step:hover {
+		overflow: visible;
+		background: var(--chip-bg);
+		color: var(--color-text-primary);
+	}
+
+	.step-label {
+		position: absolute;
+		top: calc(100% + 4px);
+		left: 50%;
+		transform: translateX(-50%);
+		font-family: var(--font-ui);
+		font-size: 11px;
+		white-space: nowrap;
+		color: var(--color-ui-muted);
+		opacity: 0;
+		transition: opacity 90ms ease;
+		pointer-events: none;
+	}
+
+	.day-step:hover .step-label {
+		opacity: 1;
 	}
 
 	/* Body faces bring their own 24px gutter; cancel the journal's so it isn't doubled */

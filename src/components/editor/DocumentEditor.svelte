@@ -51,7 +51,7 @@
 	import MarkdownHandle, { readErrorKind, type ReadErrorKind } from '#lib/models/MarkdownHandle.js';
 	import DocHistory, { type HistoryVersion } from '#lib/models/DocHistory.svelte.js';
 	import type { SettingsState } from '#lib/models/Settings.svelte.js';
-	import { onDocChanged, onSourceReconciled, sourceName } from '#lib/models/Source.js';
+	import { onDocChanged, onSelfWrite, onSourceReconciled, sourceName } from '#lib/models/Source.js';
 	import {
 		deleteSourceAsset,
 		importSourceAssetBytes,
@@ -510,7 +510,15 @@
 	$effect(() => {
 		const h = handle;
 		if (!h) return;
-		return onDocChanged(h, () => void (unavailable ? retry(h) : reloadFromDisk(h)));
+		const reload = () => void (unavailable ? retry(h) : reloadFromDisk(h));
+		const offDisk = onDocChanged(h, reload);
+		const offSelf = onSelfWrite((sourceId, relPath) => {
+			if (sourceId === h.source.id && relPath === h.relPath) reload();
+		});
+		return () => {
+			offDisk();
+			offSelf();
+		};
 	});
 
 	/** Whether an edit here is still on its way to disk, so nothing from disk may replace it. */
