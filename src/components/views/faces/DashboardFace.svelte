@@ -306,6 +306,11 @@
 		})
 	);
 
+	// rows drag only when a folder chip or path crumb can take them
+	const dropTarget = $derived(
+		!!view.subfolder || visible.some((s) => s.id === 'folders' && !s.collapsed)
+	);
+
 	function patch(id: string, p: Partial<DashSection>) {
 		face.config.sections = sections.map((s) => (s.id === id ? { ...s, ...p } : s));
 	}
@@ -519,7 +524,7 @@
 						{scope}
 						autoFocus={false}
 						reorderable={false}
-						moveable
+						moveable={dropTarget}
 						limit={LIMIT}
 						onTotal={(n) => (todoTotal = n)}
 					/>
@@ -531,7 +536,7 @@
 						{scope}
 						autoFocus={false}
 						reorderable={false}
-						moveable
+						moveable={dropTarget}
 						limit={LIMIT}
 						onTotal={(n) => (notesTotal = n)}
 					/>
