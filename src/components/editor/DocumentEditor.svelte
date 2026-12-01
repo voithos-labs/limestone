@@ -51,8 +51,13 @@
 	import MarkdownHandle, { readErrorKind, type ReadErrorKind } from '#lib/models/MarkdownHandle.js';
 	import DocHistory, { type HistoryVersion } from '#lib/models/DocHistory.svelte.js';
 	import type { SettingsState } from '#lib/models/Settings.svelte.js';
-	import { onDocChanged, onSourceReconciled, sourceName } from '#lib/models/Source.js';
-	import { deleteSourceAsset, importSourceAssetBytes } from '#lib/services/assets.js';
+	import { onDocChanged, onSelfWrite, onSourceReconciled, sourceName } from '#lib/models/Source.js';
+	import {
+		deleteSourceAsset,
+		importSourceAssetBytes,
+		MIME_EXTS,
+		encodeDestination
+	} from '#lib/services/assets.js';
 	import { lastHistoryText } from '#lib/services/history.js';
 	import { joinRel } from '#lib/services/links.svelte.js';
 	import { registerFlush } from '#lib/services/platform.js';
@@ -98,7 +103,12 @@
 		readOnly = false,
 		findBarAnchor,
 		dockTarget,
-		showOpenFolder = true
+		showOpenFolder = true,
+		autofocus = false,
+		barHeader = false,
+		findBar = true,
+		onDeleted,
+		onRestored
 	}: {
 		tab: TabState;
 		settings: SettingsState;
@@ -111,6 +121,11 @@
 		/** Where a flow host wants mode bars docked: an element in its pane's positioning context. */
 		dockTarget?: HTMLElement | null;
 		showOpenFolder?: boolean;
+		autofocus?: boolean | 'title';
+		barHeader?: boolean;
+		findBar?: boolean;
+		onDeleted?: () => void;
+		onRestored?: (doc: MarkdownHandle) => void;
 	} = $props();
 
 	// types
@@ -135,15 +150,6 @@
 		focus: { path: [0], offset: 0 }
 	};
 	const HAS_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
-	const MIME_EXTS: Record<string, string> = {
-		'image/png': 'png',
-		'image/jpeg': 'jpg',
-		'image/gif': 'gif',
-		'image/webp': 'webp',
-		'image/svg+xml': 'svg',
-		'image/bmp': 'bmp',
-		'image/avif': 'avif'
-	};
 
 	// the editor and its elements
 	let instance = $state<EditorInstance>();
@@ -183,14 +189,22 @@
 		return swaps;
 	}
 
+	let engaged = untrack(() => !readOnly);
+	$effect(() => {
+		const h = handle;
+		if (readOnly || engaged || !loaded || !h) return;
+		engaged = true;
+		void h.engage(untrack(() => instance?.getSource() ?? editorText.text)).catch(() => {});
+	});
+
 	async function open(h: MarkdownHandle) {
 		let c = '';
 		try {
-			c = await h.loadContent().catch(async (e) => {
+			c = await h.loadContent(!engaged).catch(async (e) => {
 				const moved =
 					readErrorKind(e) === 'not_found' && (await h.refreshPath().catch(() => false));
 				if (!moved) throw e;
-				return h.loadContent();
+				return h.loadContent(!engaged);
 			});
 		} catch (e) {
 			const kind = readErrorKind(e);
@@ -239,7 +253,7 @@
 		await h.refreshPath().catch(() => false);
 		let c: string;
 		try {
-			c = await h.loadContent();
+			c = await h.loadContent(!engaged);
 		} catch (e) {
 			if (h !== handle || !unavailable) return;
 			const settling = settle && !unavailable.settled && unavailable.held !== null;
@@ -496,7 +510,15 @@
 	$effect(() => {
 		const h = handle;
 		if (!h) return;
-		return onDocChanged(h, () => void (unavailable ? retry(h) : reloadFromDisk(h)));
+		const reload = () => void (unavailable ? retry(h) : reloadFromDisk(h));
+		const offDisk = onDocChanged(h, reload);
+		const offSelf = onSelfWrite((sourceId, relPath) => {
+			if (sourceId === h.source.id && relPath === h.relPath) reload();
+		});
+		return () => {
+			offDisk();
+			offSelf();
+		};
 	});
 
 	/** Whether an edit here is still on its way to disk, so nothing from disk may replace it. */
@@ -510,7 +532,7 @@
 		if (deleted || liveBody !== null || hasUnsavedEdits()) return;
 		let fromDisk: string;
 		try {
-			fromDisk = await h.loadContent();
+			fromDisk = await h.loadContent(!engaged);
 		} catch (e) {
 			if (deleted || h !== handle || !instance) return;
 			const held = instance.getSource();
@@ -560,7 +582,6 @@
 		openFolder(editor, tab, unitId, name, newTab);
 	const back = $derived(backPlace(editor, tab));
 	const forward = $derived(forwardPlace(editor, tab));
-
 	// Persisted on the tab, so a doc reopens with its properties panel as you left it
 	let propsOpen = $state(untrack(() => tab.state.props_open ?? true));
 	$effect(() => {
@@ -944,7 +965,7 @@
 		// field) keeps their field, and the remembered caret stays on the tab for the next open
 
 		// A fresh note wants its name first: the title takes focus, not the body
-		if (handle?.isNew && !flow) {
+		if ((handle?.isNew && !flow) || autofocus === 'title') {
 			const title = wrapperEl?.querySelector<HTMLInputElement>('.title-input');
 			if (title) {
 				title.focus();
@@ -967,7 +988,7 @@
 		// reader switching day would be yanked to wherever that document's caret last was. The
 		// remembered caret stays on the tab for when it's opened on its own.
 		const inactivePane = !!editor?.session && editor.session.active !== editor;
-		if (!typingElsewhere() && !flow && !inactivePane) await focusCaret();
+		if (!typingElsewhere() && (!flow || autofocus) && !inactivePane) await focusCaret();
 		if (typeof tab.state.scrollTopBlocks === 'number' && scrollEl) {
 			blocksTop = measureBlocksTop(scrollEl);
 			scrollEl.scrollTop = tab.state.scrollTopBlocks + blocksTop;
@@ -987,16 +1008,6 @@
 	/* -------------------------------------------------------------------------- */
 	/*                              Links and images                              */
 	/* -------------------------------------------------------------------------- */
-
-	// %XX-escapes what would break a link's destination. the editor keeps these escapes as
-	// written when it rewrites a link (a width drag, say), so a path limestone wrote still reads
-	// back as the same URL
-	function encodeDestination(url: string): string {
-		return url.replace(
-			/[ \t\r\n()"'\\]/g,
-			(c) => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')
-		);
-	}
 
 	function decodeDestination(url: string): string {
 		try {
@@ -1117,6 +1128,7 @@
 		const h = handle;
 		const ed = editor;
 		const go = back;
+		const reopen = onRestored;
 		const body = instance?.getSource() ?? editorText.text;
 		if (saveTimer) {
 			clearTimeout(saveTimer);
@@ -1128,23 +1140,30 @@
 		deleted = true;
 		try {
 			const kept = await h.delete(body);
-			if (go) {
+			if (onDeleted) onDeleted();
+			else if (go) {
 				go.go();
 				tab.forward.length = 0;
 			} else ed?.closeTab(tab.id, false);
-			if (kept) undoHint.show('Deleted', () => undoDelete(h, ed, body));
+			if (kept) undoHint.show('Deleted', () => undoDelete(h, ed, body, reopen));
 		} catch (e) {
 			deleted = false;
 			reportProblem(e, "This note couldn't be deleted.", deleteDoc);
 		}
 	}
 
-	async function undoDelete(h: MarkdownHandle, ed: EditorStateModel | undefined, body: string) {
+	async function undoDelete(
+		h: MarkdownHandle,
+		ed: EditorStateModel | undefined,
+		body: string,
+		reopen?: (doc: MarkdownHandle) => void
+	) {
 		try {
 			await h.restore(body, false);
-			ed?.openDoc(h);
+			if (reopen) reopen(h);
+			else ed?.openDoc(h);
 		} catch (e) {
-			reportError(e, "This note couldn't be restored.", () => undoDelete(h, ed, body));
+			reportError(e, "This note couldn't be restored.", () => undoDelete(h, ed, body, reopen));
 		}
 	}
 
@@ -1200,6 +1219,7 @@
 			onFrontmatterFix={fixFrontmatter}
 			bind:propsOpen
 			bind:historyOpen
+			bar={barHeader}
 			{back}
 			{forward}
 			{onOpenFolder}
@@ -1246,6 +1266,7 @@
 			onFrontmatterFix={fixFrontmatter}
 			bind:propsOpen
 			bind:historyOpen
+			bar={barHeader}
 			{back}
 			{forward}
 			{onOpenFolder}
@@ -1282,6 +1303,7 @@
 			presentationMode={mode}
 			linkClick="plain"
 			selectionToolbar={mode === 'live'}
+			searchBar={findBar}
 			blockDragHandles={true}
 			searchBarAnchor={flow ? findBarAnchor : undefined}
 			plugins={EDITOR_PLUGINS}
@@ -1395,6 +1417,11 @@
 
 	.doc-editor :global(.editor::-webkit-scrollbar) {
 		display: none;
+	}
+
+	.doc-editor :global(.search-bar:not(.invalid):focus-within) {
+		border-color: var(--color-border);
+		box-shadow: var(--menu-shadow);
 	}
 
 	/* -------------------- History: the dock and its marks --------------------- */

@@ -1,3 +1,19 @@
+<script module lang="ts">
+	import { listSources as allSources, type Source as SourceRow } from '#lib/models/Source.js';
+	import FolderModel from '#lib/models/Folder.js';
+
+	let pendingLists: Promise<[FolderModel[], SourceRow[]]> | null = null;
+
+	function sharedLists(): Promise<[FolderModel[], SourceRow[]]> {
+		if (!pendingLists) {
+			pendingLists = Promise.all([FolderModel.list(), allSources()]);
+			const clear = () => setTimeout(() => (pendingLists = null), 1000);
+			pendingLists.then(clear, clear);
+		}
+		return pendingLists;
+	}
+</script>
+
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
 	import { reportError, type ReportError } from '#lib/overlays.svelte.js';
@@ -65,7 +81,8 @@
 		onUntag,
 		onEnter,
 		onError = reportError,
-		extra
+		extra,
+		bar = false
 	}: {
 		handle: AnyDoc;
 		onDelete?: () => void;
@@ -89,6 +106,7 @@
 		onError?: ReportError;
 		/** extra items for the end of the meta row, like a pdf's edition chip */
 		extra?: Snippet;
+		bar?: boolean;
 	} = $props();
 
 	const isNote = $derived(handle instanceof MarkdownHandle);
@@ -391,6 +409,35 @@
 	});
 
 	let metaRow: HTMLElement | null = $state(null);
+	let headEl: HTMLElement | null = $state(null);
+	let stacked = $state(false);
+	let fitWidth = 0;
+	$effect(() => {
+		const meta = metaRow;
+		const head = headEl;
+		if (!bar || !meta || !head) return;
+		const check = () => {
+			if (stacked) {
+				if (head.clientWidth >= fitWidth) stacked = false;
+				return;
+			}
+			const over = meta.scrollWidth - meta.clientWidth;
+			if (over > 1) {
+				fitWidth = head.clientWidth + over;
+				stacked = true;
+			}
+		};
+		const resize = new ResizeObserver(check);
+		resize.observe(head);
+		resize.observe(meta);
+		const changes = new MutationObserver(check);
+		changes.observe(meta, { childList: true, subtree: true, characterData: true });
+		check();
+		return () => {
+			resize.disconnect();
+			changes.disconnect();
+		};
+	});
 	$effect(() => {
 		const row = metaRow;
 		if (!row) return;
@@ -421,12 +468,17 @@
 		if (actionsMeasured > 0) actionsWidth = actionsMeasured;
 	});
 	const showProps = $derived(propCount > 0 && !frontmatterError);
-	const actionsInMenu = $derived(lineWidth > 0 && titleWidth + 12 + actionsWidth > lineWidth - 30);
+	let rowWidth = $state(0);
+	const actionsInMenu = $derived(
+		bar
+			? rowWidth > 0 && rowWidth < 760
+			: lineWidth > 0 && titleWidth + 12 + actionsWidth > lineWidth - 30
+	);
 
 	const menuItems: MenuEntry[] = $derived([
-		...(actionsInMenu
+		...((bar ? showProps : actionsInMenu)
 			? ([
-					...(isNote
+					...(isNote && !bar
 						? [
 								{
 									value: 'history',
@@ -509,11 +561,11 @@
 			titleInput?.focus();
 			titleInput?.select();
 		}
-		Folder.list()
-			.then((fs) => (folderList = fs))
-			.catch(() => {});
-		listSources()
-			.then((ss) => (sources = ss))
+		sharedLists()
+			.then(([fs, ss]) => {
+				folderList = fs;
+				sources = ss;
+			})
 			.catch(() => {});
 		// the handle this hero mounted with: by teardown the prop may have moved on, and it is
 		// this document's opening that wants recording
@@ -563,7 +615,7 @@
 <div class="doc-hero">
 	<div class="hero-inner" bind:this={innerEl} bind:clientWidth={innerWidth}>
 		{#if back || forward}{@render backCard()}{/if}
-		<div class="head-row">
+		<div class="head-row" class:bar class:stacked bind:this={headEl} bind:clientWidth={rowWidth}>
 			<div class="title-line" bind:clientWidth={lineWidth}>
 				<span class="title-left">
 					<span class="title-field">
@@ -588,7 +640,7 @@
 				<div class="top-actions">
 					{#if !actionsInMenu}
 						<span class="collapsible" bind:offsetWidth={actionsMeasured}>
-							{#if isNote}
+							{#if isNote && !bar}
 								<button
 									class="props-chip history-chip"
 									class:open={historyOpen}
@@ -601,10 +653,10 @@
 							{:else}
 								<span class="props-chip history-chip meta-off">
 									<History size={12} strokeWidth={1.75} />
-									<span>Updated {formatDateFriendly(handle.updatedAt)}</span>
+									<span>{bar ? '' : 'Updated '}{formatDateFriendly(handle.updatedAt)}</span>
 								</span>
 							{/if}
-							{#if showProps}
+							{#if showProps && !bar}
 								<button
 									class="props-chip"
 									class:open={propsOpen}
@@ -643,6 +695,7 @@
 				<span class="loc-stack" class:stacked={!!onOpenFolder && showOpenFolder}>
 					<button
 						class="loc-chip"
+						class:icon-only={bar}
 						bind:this={pickAnchor}
 						title="Move document from {fullPath}"
 						onclick={() => (folderOpen = !folderOpen)}
@@ -654,11 +707,13 @@
 						{:else}
 							<FolderInput size={12} />
 						{/if}
-						<span class="loc-part src">{project?.slug ?? srcName}</span>
-						{#each locParts as part}
-							<span class="crumb-sep">/</span>
-							<span class="loc-part">{part}</span>
-						{/each}
+						{#if !bar}
+							<span class="loc-part src">{project?.slug ?? srcName}</span>
+							{#each locParts as part}
+								<span class="crumb-sep">/</span>
+								<span class="loc-part">{part}</span>
+							{/each}
+						{/if}
 					</button>
 					{#if onOpenFolder && showOpenFolder}
 						<button
@@ -821,6 +876,84 @@
 		display: flex;
 		align-items: center;
 		gap: 12px;
+	}
+
+	.head-row.bar {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-width: 0;
+	}
+
+	.head-row.bar .title-line {
+		display: contents;
+	}
+
+	.loc-chip.icon-only {
+		justify-content: center;
+		width: 24px;
+		padding: 0;
+	}
+
+	.head-row.bar .title-left {
+		flex: 0 1 auto;
+		max-width: 45%;
+	}
+
+	.head-row.bar .title-ghost,
+	.head-row.bar .title-input {
+		font-size: 18px;
+		font-weight: 400;
+	}
+
+	.head-row.bar .meta-row {
+		order: 1;
+		flex: 1 1 0;
+		flex-wrap: nowrap;
+		margin-top: 0;
+		overflow: hidden;
+	}
+
+	.head-row.bar .meta-row :global(*) {
+		flex-shrink: 0;
+		flex-wrap: nowrap;
+	}
+
+	.head-row.bar.stacked {
+		flex-wrap: wrap;
+	}
+
+	.head-row.bar.stacked .title-left {
+		flex: 1 1 auto;
+		max-width: none;
+	}
+
+	.head-row.bar.stacked .meta-row {
+		order: 4;
+		flex: 1 1 100%;
+		flex-wrap: wrap;
+		overflow: visible;
+	}
+
+	.head-row.bar.stacked .meta-row::before {
+		display: none;
+	}
+
+	.head-row.bar .meta-row::before {
+		content: '';
+		flex-shrink: 0;
+		width: 1px;
+		height: 16px;
+		margin-right: 4px;
+		background: var(--color-border);
+	}
+
+	.head-row.bar .top-actions {
+		order: 2;
+	}
+
+	.head-row.bar .kebab {
+		order: 3;
 	}
 
 	.title-left {

@@ -14,7 +14,7 @@
 	import { getFieldIcon } from '#lib/views/filterDisplay.js';
 	import StatusIcon from './StatusIcon.svelte';
 	import { listInlineByDefault, listPrefixed } from '#lib/views/fieldValue.js';
-	import { ctxMenu, type CtxEntry } from '#lib/overlays.svelte.js';
+	import { clickAway, ctxMenu, type CtxEntry } from '#lib/overlays.svelte.js';
 	import Menu from '../ui/Menu.svelte';
 	import Toggle from '../ui/Toggle.svelte';
 	import { nameGuard } from '#lib/util/paths.js';
@@ -361,10 +361,10 @@
 
 {#if open}
 	<div
-		class="overlay"
+		class="overlay dialog-layer"
 		role="presentation"
-		onclick={() => {
-			if (!dragId) open = false;
+		onclick={(e) => {
+			if (!dragId) clickAway(() => (open = false))(e);
 		}}
 	>
 		<div
@@ -516,24 +516,12 @@
 
 <style>
 	.overlay {
-		position: fixed;
-		inset: 0;
 		z-index: 900;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		background: rgba(0, 0, 0, 0.4);
 	}
 
 	.dialog {
-		width: 560px;
-		max-width: calc(100vw - 32px);
+		--w: min(560px, 100vw - 32px);
 		padding: 20px;
-		background: var(--color-bg);
-		border: 1px solid var(--color-border);
-		border-radius: 12px;
-		box-shadow: var(--menu-shadow);
-		font-family: var(--font-ui);
 		font-size: 13px;
 		color: var(--color-text-primary);
 		user-select: none;

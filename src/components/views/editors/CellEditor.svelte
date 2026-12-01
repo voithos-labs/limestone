@@ -10,6 +10,7 @@
 		field,
 		value,
 		sourceId,
+		title,
 		onChange,
 		onRenameOption
 	}: {
@@ -18,6 +19,7 @@
 		field: ViewField;
 		value: unknown;
 		sourceId?: string;
+		title?: string;
 		onChange: (value: unknown, folderDir?: string) => void;
 		onRenameOption?: (oldValue: string, newValue: string) => void;
 	} = $props();
@@ -56,6 +58,7 @@
 		{anchor}
 		{field}
 		{value}
+		{title}
 		onChange={(v) => {
 			onChange(v);
 			if (!isDate) open = false;

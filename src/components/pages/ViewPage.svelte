@@ -14,7 +14,9 @@
 	import { mark } from '#lib/overlays.svelte.js';
 	import { addSourceRequest } from '#lib/overlays.svelte.js';
 	import { folderNameProblem } from '#lib/util/paths.js';
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, tick, untrack } from 'svelte';
+	import { backPlace, forwardPlace } from '../editor/tabPlaces.js';
+	import { isoDay, parseDay, startOfDay } from '#lib/views/journalDays.svelte.js';
 	import { v4 as uuidv4 } from 'uuid';
 	import View from '#lib/models/View.svelte.js';
 	import type { ViewFace, FilterLeaf, FilterNode } from '#lib/models/View.svelte.js';
@@ -35,6 +37,7 @@
 	import SourceDialog from '../dialogs/SourceDialog.svelte';
 	import Doc from '#lib/models/Doc.js';
 	import ViewHeader from '../views/ViewHeader.svelte';
+	import QuickFilterBar from '../views/QuickFilterBar.svelte';
 	import JournalFace from '../views/faces/JournalFace.svelte';
 	import ListFace from '../views/faces/ListFace.svelte';
 	import MasonryFace from '../views/faces/MasonryFace.svelte';
@@ -49,25 +52,10 @@
 	import Menu from '../ui/Menu.svelte';
 	import CoverSourceDialog from '../dialogs/CoverSourceDialog.svelte';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
-	import type { MenuEntry } from '#lib/overlays.svelte.js';
-	import {
-		Crop,
-		X,
-		Check,
-		EllipsisVertical,
-		Trash2,
-		ImageUp,
-		Copy,
-		FilePlus,
-		FolderPlus,
-		Pencil,
-		ExternalLink,
-		Bookmark,
-		Settings,
-		SquareCheck,
-		Eye,
-		EyeOff
-	} from '@lucide/svelte';
+	import { projectMenuItems } from '#lib/views/project.svelte.js';
+	import DocumentEditor from '../editor/DocumentEditor.svelte';
+	import FeedFace from '../views/faces/FeedFace.svelte';
+	import { X, Check, FilePlus, FolderPlus, Settings, SquareCheck } from '@lucide/svelte';
 	import NewFab from '../views/NewFab.svelte';
 	import { createInView } from '#lib/views/FaceRows.svelte.js';
 
@@ -81,6 +69,174 @@
 	const activeFace: ViewFace = $derived(
 		view.faces.find((f) => f.id === view.state.active_face_id) ?? view.faces[0]
 	);
+
+	type Step = { face: string; day: string | null; doc?: string | null; title?: string };
+
+	let openDocId: string | null = $state(
+		untrack(() => (tab?.state.open_doc as string | undefined) ?? null)
+	);
+	$effect(() => {
+		if (tab) tab.state.open_doc = openDocId;
+	});
+
+	let docTab: TabState | null = $state(null);
+	const docTitles = new Map<string, string>();
+	$effect(() => {
+		const id = openDocId;
+		if (!id) {
+			docTab = null;
+			return;
+		}
+		if (untrack(() => docTab)?.id === id) return;
+		let cancelled = false;
+		Doc.load(id)
+			.then((h) => {
+				if (cancelled) return;
+				const docs = tab ? (tab.state.docs ??= {}) : {};
+				docTab = new TabState(TabState.docContent(h), (docs[id] ??= {}));
+			})
+			.catch(() => {
+				if (!cancelled) openDocId = null;
+			});
+		return () => {
+			cancelled = true;
+		};
+	});
+	const docTitle = $derived.by(() => {
+		const t = docTab as TabState | null;
+		return t ? TabState.titleOf(t.content) : '';
+	});
+	$effect(() => {
+		if (openDocId && docTitle) docTitles.set(openDocId, docTitle);
+	});
+	let shownDoc: string | null | undefined = undefined;
+	$effect(() => {
+		const id = openDocId;
+		untrack(() => {
+			if (shownDoc !== undefined && shownDoc !== id) bodyEl?.scrollTo({ top: 0 });
+			shownDoc = id;
+		});
+	});
+
+	function closeDeletedDoc() {
+		const id = openDocId;
+		stepping = true;
+		openDocId = null;
+		steps = {
+			back: steps.back.filter((st) => st.doc !== id),
+			forward: steps.forward.filter((st) => st.doc !== id)
+		};
+	}
+
+	function titled(step: Step): Step {
+		return step.doc ? { ...step, title: docTitles.get(step.doc) ?? step.title } : step;
+	}
+	const MAX_STEPS = 50;
+
+	function todayIso(): string {
+		return isoDay(startOfDay(new Date()));
+	}
+
+	const place = $derived.by((): Step => {
+		const day =
+			activeFace?.type === 'journal' ? (activeFace.config.selected_day as string | undefined) : '';
+		return {
+			face: activeFace?.id ?? '',
+			day: day && day !== todayIso() ? day : null,
+			doc: openDocId
+		};
+	});
+
+	function sameStep(a: Step, b: Step): boolean {
+		return a.face === b.face && a.day === b.day && (a.doc ?? null) === (b.doc ?? null);
+	}
+
+	const savedSteps = untrack(() => tab?.state.steps) as
+		{ back?: Step[]; forward?: Step[] } | undefined;
+	let steps: { back: Step[]; forward: Step[] } = $state({
+		back: Array.isArray(savedSteps?.back) ? [...savedSteps.back] : [],
+		forward: Array.isArray(savedSteps?.forward) ? [...savedSteps.forward] : []
+	});
+	$effect(() => {
+		if (tab) tab.state.steps = $state.snapshot(steps);
+	});
+
+	let lastPlace: Step | null = null;
+	let stepping = false;
+	$effect(() => {
+		const now = place;
+		untrack(() => {
+			if (lastPlace && !sameStep(lastPlace, now) && !stepping) {
+				steps.back = [...steps.back, titled(lastPlace)].slice(-MAX_STEPS);
+				steps.forward = [];
+			}
+			stepping = false;
+			lastPlace = now;
+		});
+	});
+
+	function takeStep(dir: 'back' | 'forward') {
+		const other = dir === 'back' ? 'forward' : 'back';
+		const stack = [...steps[dir]];
+		let step = stack.pop();
+		while (step && !view.faces.some((f) => f.id === step!.face)) step = stack.pop();
+		steps[dir] = stack;
+		const face = step && view.faces.find((f) => f.id === step.face);
+		if (!step || !face) return;
+		steps[other] = [...steps[other], titled(place)].slice(-MAX_STEPS);
+		stepping = !sameStep(step, place);
+		view.state.active_face_id = face.id;
+		if (face.type === 'journal') face.config.selected_day = step.day ?? todayIso();
+		openDocId = step.doc ?? null;
+	}
+
+	function adoptForwardDoc(): boolean {
+		const next = tab?.next?.content;
+		if (!tab || next?.type !== 'markdown') return false;
+		tab.forward.pop();
+		openDocId = next.handle.id;
+		return true;
+	}
+
+	$effect(() => {
+		if (!tab) return;
+		const t = tab;
+		const walk = (dir: 'back' | 'forward') => {
+			if (steps[dir].length === 0) return dir === 'forward' && adoptForwardDoc();
+			takeStep(dir);
+			return true;
+		};
+		t.pageNav = { back: () => walk('back'), forward: () => walk('forward') };
+		return () => {
+			t.pageNav = undefined;
+		};
+	});
+
+	function stepLabel(step: Step): string {
+		const face = view.faces.find((f) => f.id === step.face);
+		if (!face) return 'the previous face';
+		if (step.doc && step.doc !== place.doc) return step.title || 'the note';
+		if (!step.doc && place.doc) return view.slug;
+		if (face.type !== 'journal' || step.face !== place.face) return face.label;
+		const day = step.day ? parseDay(step.day) : null;
+		return day
+			? day.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+			: 'Today';
+	}
+
+	const nav = $derived.by(() => {
+		const side = (dir: 'back' | 'forward') => {
+			const step = steps[dir].at(-1);
+			if (step) return { label: stepLabel(step), go: () => takeStep(dir) };
+			if (!tab) return undefined;
+			const next = tab.next?.content;
+			if (dir === 'forward' && next?.type === 'markdown')
+				return { label: next.handle.title, go: () => void adoptForwardDoc() };
+			const there = dir === 'back' ? backPlace(editor, tab) : forwardPlace(editor, tab);
+			return there ? { label: there.label, go: there.go } : undefined;
+		};
+		return { back: side('back'), forward: side('forward') };
+	});
 
 	const quickField = $derived(view.quickFilterField(activeFace));
 	const quickScope = $derived.by((): FilterNode | null => {
@@ -110,7 +266,10 @@
 	// a journal adds through the day itself (its entry, or the body's inline add row), so the
 	// fab would only ask a question it can't answer: new note in which day?
 	const showNewFab = $derived(
-		activeFace?.type !== 'doc' && activeFace?.type !== 'journal' && view.unit !== DELETED
+		!openDocId &&
+			activeFace?.type !== 'doc' &&
+			activeFace?.type !== 'journal' &&
+			view.unit !== DELETED
 	);
 
 	// a mode bar docked here (the history scrubber) owns the bottom of the page; the fab steps
@@ -139,9 +298,21 @@
 		if (tab) tab.state.scrollTop = 0;
 	});
 
+	let scrollSaveTimer: ReturnType<typeof setTimeout> | null = null;
+	let scrollState: Record<string, any> | null = null;
+	let scrollSeen = 0;
+
+	function saveScroll() {
+		scrollSaveTimer = null;
+		if (scrollState) scrollState.scrollTop = scrollSeen;
+	}
+
 	function bodyScroll() {
-		if (restoreTarget !== null) return;
-		if (tab && bodyEl) tab.state.scrollTop = bodyEl.scrollTop;
+		if (restoreTarget !== null || !tab || !bodyEl) return;
+		scrollSeen = bodyEl.scrollTop;
+		if (scrollSaveTimer) return;
+		scrollState = tab.state;
+		scrollSaveTimer = setTimeout(saveScroll, 250);
 	}
 
 	let didRestoreScroll = false;
@@ -179,7 +350,7 @@
 		for (const child of el.children) restoreRO.observe(child);
 		el.addEventListener('wheel', endScrollRestore, { passive: true });
 		el.addEventListener('pointerdown', endScrollRestore);
-		restoreTimer = setTimeout(endScrollRestore, 1500);
+		restoreTimer = setTimeout(endScrollRestore, 600);
 	});
 
 	// a journal's card body makes the note itself, so it lands on the day being read
@@ -265,6 +436,10 @@
 	});
 
 	onDestroy(() => {
+		if (scrollSaveTimer) {
+			clearTimeout(scrollSaveTimer);
+			saveScroll();
+		}
 		endScrollRestore();
 		if (saveTimer && !view.temporary)
 			view.save().catch((e) => reportError(e, "This view's changes couldn't be saved."));
@@ -569,66 +744,7 @@
 		else if (value === 'new-folder') newFolderOpen = true;
 	}
 
-	const moreItems = $derived.by(() => {
-		const items: MenuEntry[] = [];
-		const cover: MenuEntry[] = !view.cover
-			? [{ value: 'add-cover', label: 'Add cover', icon: ImageUp }]
-			: view.coverHidden
-				? [{ value: 'show-cover', label: 'Show cover', icon: Eye }]
-				: [];
-		if (unitKind) {
-			// making things is the fab's job; in a project this menu holds the place underneath
-			// and the project on top of it, so the place gets named
-			items.push({
-				kind: 'divider',
-				section: unitIsRoot ? 'Source' : unitKind === 'folder' ? 'Folder' : 'Tag'
-			});
-			if (unitIsRoot) {
-				items.push({ value: 'configure', label: 'Configure source', icon: Settings });
-			} else {
-				items.push({ value: 'rename', label: 'Rename', icon: Pencil });
-			}
-			if (unitKind === 'folder') {
-				items.push({ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink });
-			}
-			items.push({ kind: 'divider' });
-			items.push(...cover);
-			items.push(
-				view.temporary
-					? { value: 'project', label: 'Turn into project', icon: Bookmark }
-					: { value: 'unproject', label: 'Stop being a project', icon: Bookmark }
-			);
-			items.push({ kind: 'divider' });
-			{
-				const what = unitIsRoot ? 'source' : unitKind === 'folder' ? 'folder' : 'tag';
-				const verb = unitIsRoot ? 'remove' : 'delete';
-				items.push(
-					confirmingDelete
-						? {
-								value: 'confirm-delete',
-								label: `Confirm ${verb}`,
-								icon: Trash2,
-								danger: true
-							}
-						: {
-								value: 'delete',
-								label: `${verb[0].toUpperCase()}${verb.slice(1)} ${what}`,
-								icon: Trash2,
-								keepOpen: true
-							}
-				);
-			}
-			return items;
-		}
-		items.push(...cover);
-		items.push({ value: 'duplicate', label: 'Duplicate view', icon: Copy });
-		items.push(
-			confirmingDelete
-				? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
-				: { value: 'delete', label: 'Delete view', icon: Trash2, keepOpen: true }
-		);
-		return items;
-	});
+	const moreItems = $derived(projectMenuItems(view, confirmingDelete));
 
 	async function createFolder(name: string) {
 		if (!view.unit) return;
@@ -695,11 +811,6 @@
 		}
 	}
 
-	function openMore(e: MouseEvent) {
-		moreAnchor = e.currentTarget as HTMLElement;
-		moreOpen = true;
-	}
-
 	async function duplicateView() {
 		try {
 			const json = JSON.parse(JSON.stringify(view.toJSON()));
@@ -734,10 +845,16 @@
 		moreOpen = false;
 		if (value === 'add-cover') pickCover();
 		if (value === 'show-cover') view.coverHidden = false;
+		if (value === 'crop-cover') startCrop();
+		if (value === 'hide-cover') view.coverHidden = true;
+		if (value === 'remove-cover') removeCover();
 		if (value === 'duplicate') duplicateView();
 		if (value === 'confirm-delete') unitKind ? deleteUnit() : deleteView();
 		if (value === 'new-note') newNote();
-		if (value === 'rename') header?.focusTitle();
+		if (value === 'rename') {
+			openDocId = null;
+			tick().then(() => header?.focusTitle());
+		}
 		if (value === 'configure') configureSource();
 		if (value === 'reveal') revealUnit();
 		if (value === 'project' && view.unit)
@@ -770,6 +887,7 @@
 				if (newTab === 'side') editor.beside().openDetail(content, view.slug);
 				else if (newTab || !tab) editor.openDoc(d);
 				else if (editor.peer) editor.peer.openDetail(content, view.slug);
+				else if (content.type === 'markdown') openDocId = rowId;
 				else editor.showDocInTab(tab, d);
 			})
 			.catch(console.error);
@@ -789,122 +907,122 @@
 			bind:this={bodyEl}
 			onscroll={bodyScroll}
 		>
-			<div class="view-top">
-				{#if view.cover && !view.coverHidden}
+			<div class="view-chrome">
+				{#if view.cover && !view.coverHidden && coverReady}
 					<div
-						class="view-cover"
+						class="bar-cover"
 						class:cropping
 						role="presentation"
+						title={cropping ? 'Drag to move, scroll to zoom' : undefined}
 						onpointerdown={cropPointerDown}
 						onpointermove={cropPointerMove}
 						onpointerup={cropPointerUp}
 						onpointerleave={cropPointerUp}
 						onwheel={cropWheel}
+						style:background-image="url('{coverUrl}')"
+						style:background-position="{geo.x}% {geo.y}%"
+						style:background-size="{geo.z * 100}%"
 					>
-						<div
-							class="cover-img"
-							class:ready={coverReady}
-							style:background-image={coverReady ? `url('${coverUrl}')` : undefined}
-							style:background-position="{geo.x}% {geo.y}%"
-							style:background-size="{geo.z * 100}%"
-						></div>
 						{#if cropping}
-							<div class="crop-frame">
-								<span class="cc tl"></span>
-								<span class="cc tr"></span>
-								<span class="cc bl"></span>
-								<span class="cc br"></span>
-							</div>
-						{:else}
-							<div class="cover-actions top">
-								<button class="cover-btn" type="button" title="More" onclick={openMore}>
-									<EllipsisVertical size={14} />
-								</button>
-							</div>
-						{/if}
-						<div class="cover-actions">
-							{#if cropping}
-								<button class="cover-btn" type="button" title="Confirm" onclick={confirmCrop}>
-									<Check size={14} />
-								</button>
-							{:else}
-								<button class="cover-btn" type="button" title="Crop" onclick={startCrop}>
-									<Crop size={14} />
-								</button>
-								<button class="cover-btn" type="button" title="Replace" onclick={pickCover}>
-									<ImageUp size={14} />
-								</button>
+							<div class="cover-actions">
 								<button
 									class="cover-btn"
 									type="button"
-									title="Hide on this page"
-									onclick={() => (view.coverHidden = true)}
+									title="Cancel"
+									onclick={() => (cropping = false)}
 								>
-									<EyeOff size={14} />
-								</button>
-								<button class="cover-btn" type="button" title="Remove" onclick={removeCover}>
 									<X size={14} />
 								</button>
-							{/if}
-						</div>
+								<button class="cover-btn" type="button" title="Confirm" onclick={confirmCrop}>
+									<Check size={14} />
+								</button>
+							</div>
+						{/if}
+					</div>
+				{/if}
+				<ViewHeader
+					bind:this={header}
+					{view}
+					{titleProblem}
+					{docPicker}
+					{nav}
+					docTitle={openDocId ? docTitle : undefined}
+					onCloseDoc={() => (openDocId = null)}
+					overCover={!!view.cover && !view.coverHidden && coverReady}
+					onOpenNewTab={(id, name) => onOpenUnit(id, name, true)}
+					onMore={(anchor) => {
+						moreAnchor = anchor;
+						moreOpen = true;
+					}}
+				/>
+			</div>
+
+			{#if openDocId}
+				<div class="view-doc">
+					{#if docTab}
+						{#key docTab.id}
+							<DocumentEditor
+								tab={docTab}
+								{editor}
+								{settings}
+								flow
+								{findBarAnchor}
+								{dockTarget}
+								onDeleted={closeDeletedDoc}
+								onRestored={(d) => (openDocId = d.id)}
+							/>
+						{/key}
+					{/if}
+				</div>
+			{:else}
+				{#if quickField && activeFace && activeFace.type !== 'journal' && activeFace.type !== 'doc'}
+					<div class="quick" class:board={activeFace.type === 'kanban'}>
+						<QuickFilterBar {view} face={activeFace} field={quickField} />
 					</div>
 				{/if}
 
-				<div class="view-chrome" class:has-cover={!!view.cover && !view.coverHidden}>
-					<ViewHeader
-						bind:this={header}
-						{view}
-						{titleProblem}
-						hasCover={!!view.cover && !view.coverHidden}
-						{docPicker}
-						onOpenNewTab={(id, name) => onOpenUnit(id, name, true)}
-						onMore={(anchor) => {
-							moreAnchor = anchor;
-							moreOpen = true;
-						}}
-					/>
+				<div class="view-inner" class:board={activeFace?.type === 'kanban'}>
+					{#if activeFace?.type === 'journal'}
+						<JournalFace
+							{view}
+							face={activeFace}
+							flow={true}
+							{onOpenRow}
+							{createSignal}
+							{docPicker}
+							{tab}
+							{editor}
+							{settings}
+							{findBarAnchor}
+							{dockTarget}
+						/>
+					{:else if activeFace?.type === 'doc'}
+						<DocFace
+							{view}
+							face={activeFace}
+							flow={bodyFlow}
+							picker={docPicker}
+							{editor}
+							{tab}
+							{settings}
+							{findBarAnchor}
+							{dockTarget}
+						/>
+					{:else if activeFace?.type === 'list'}
+						<ListFace {view} face={activeFace} scope={quickScope} {onOpenRow} />
+					{:else if activeFace?.type === 'masonry'}
+						<MasonryFace {view} face={activeFace} scope={quickScope} {onOpenRow} />
+					{:else if activeFace?.type === 'feed'}
+						<FeedFace {view} face={activeFace} scope={quickScope} {onOpenRow} {editor} {settings} />
+					{:else if activeFace?.type === 'kanban'}
+						<KanbanFace {view} face={activeFace} scope={quickScope} {onOpenRow} />
+					{:else if activeFace?.type === 'dashboard'}
+						<DashboardFace {view} face={activeFace} scope={quickScope} {onOpenRow} {onOpenUnit} />
+					{:else if activeFace}
+						<ListFace {view} face={activeFace} scope={quickScope} {onOpenRow} />
+					{/if}
 				</div>
-			</div>
-
-			<div class="view-inner" class:board={activeFace?.type === 'kanban'}>
-				{#if activeFace?.type === 'journal'}
-					<JournalFace
-						{view}
-						face={activeFace}
-						flow={true}
-						{onOpenRow}
-						{createSignal}
-						{docPicker}
-						{tab}
-						{editor}
-						{settings}
-						{findBarAnchor}
-						{dockTarget}
-					/>
-				{:else if activeFace?.type === 'doc'}
-					<DocFace
-						{view}
-						face={activeFace}
-						flow={bodyFlow}
-						picker={docPicker}
-						{editor}
-						{tab}
-						{settings}
-						{findBarAnchor}
-						{dockTarget}
-					/>
-				{:else if activeFace?.type === 'list'}
-					<ListFace {view} face={activeFace} scope={quickScope} {onOpenRow} />
-				{:else if activeFace?.type === 'masonry'}
-					<MasonryFace {view} face={activeFace} scope={quickScope} {onOpenRow} />
-				{:else if activeFace?.type === 'kanban'}
-					<KanbanFace {view} face={activeFace} scope={quickScope} {onOpenRow} />
-				{:else if activeFace?.type === 'dashboard'}
-					<DashboardFace {view} face={activeFace} scope={quickScope} {onOpenRow} {onOpenUnit} />
-				{:else if activeFace}
-					<ListFace {view} face={activeFace} scope={quickScope} {onOpenRow} />
-				{/if}
-			</div>
+			{/if}
 		</div>
 
 		<!-- Where a document on this page draws its find bar. Outside the scroller, so it stays at
@@ -913,7 +1031,7 @@
 		<!-- Where a document on this page docks its mode bars (history), in the page's own frame. -->
 		<div bind:this={dockTarget}></div>
 
-		<ScrollThumb scroller={bodyEl} top={20} />
+		<ScrollThumb scroller={bodyEl} top={63} />
 
 		{#if showNewFab && !docked && fabItems.length}
 			<NewFab items={fabItems} onSelect={onFabSelect} bind:el={fabEl} />
@@ -960,8 +1078,8 @@
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
-		margin: 2px;
-		border-radius: 6px;
+		margin: 0 0 2px;
+		border-radius: 0 0 6px 6px;
 	}
 
 	.view-body:not(.flow) {
@@ -973,7 +1091,13 @@
 		container-type: inline-size;
 	}
 
-	.view-body.restoring {
+	@supports (width: 1cqw) {
+		.view-body {
+			--view-max-width: 100cqw;
+		}
+	}
+
+	.view-body.restoring > :global(:not(.view-chrome)) {
 		opacity: 0;
 	}
 
@@ -989,38 +1113,85 @@
 		display: none;
 	}
 
-	/* a project page's column: the cover, header and faces share it; a document inside keeps
-       its own reading width */
-	.view-top {
-		max-width: var(--view-max-width, 1000px);
-		margin: 0 auto;
-		padding: 16px 24px 0;
-	}
-
 	.view-inner {
-		max-width: var(--view-max-width, 1000px);
-		margin: 0 auto;
-		padding: 0 24px 72px;
+		padding: 16px 24px 72px;
 	}
 
-	/* No size of its own: the bar hangs off this corner, and an empty box would otherwise sit
+	/* No height of its own: the bar hangs off its right end, and an empty box would otherwise sit
        over the page swallowing clicks. Clear of the scroll thumb's 14px rail on the right. */
 	.find-bar-anchor {
 		position: absolute;
-		top: 0;
+		top: 55px;
+		left: 8px;
 		right: 8px;
 		z-index: 5;
-		width: 0;
 		height: 0;
 	}
 
-	.view-chrome {
-		flex-shrink: 0;
-		padding: 29px 0 0 24px;
+	.find-bar-anchor :global(.search-bar:not(.invalid):focus-within) {
+		border-color: var(--color-border);
+		box-shadow: var(--menu-shadow);
 	}
 
-	.view-chrome.has-cover {
+	.view-chrome {
+		position: sticky;
+		top: 0;
+		z-index: 10;
+		flex-shrink: 0;
+		padding: 11px 24px;
+		background: var(--color-surface);
+		border-bottom: 1px solid var(--color-bg);
+	}
+
+	.bar-cover {
+		position: absolute;
+		inset: 0 0 0 auto;
+		width: min(55%, 640px);
+		background-repeat: no-repeat;
+		opacity: 0.5;
+		pointer-events: none;
+		-webkit-mask-image: linear-gradient(to right, transparent, #000 85%);
+		mask-image: linear-gradient(to right, transparent, #000 85%);
+	}
+
+	:global(:root[data-theme-type='light']) .bar-cover:not(.cropping) {
+		opacity: 0.85;
+		mix-blend-mode: multiply;
+		filter: saturate(0.8);
+	}
+
+	.bar-cover.cropping {
+		z-index: 2;
+		opacity: 1;
+		pointer-events: auto;
+		cursor: grab;
+	}
+
+	.bar-cover.cropping:active {
+		cursor: grabbing;
+	}
+
+	.view-chrome :global(.filter-bar) {
+		position: relative;
+		margin-right: -10px;
+		margin-bottom: 0;
+		gap: 10px;
+	}
+
+	.quick {
+		padding: 30px 24px 0 48px;
+	}
+
+	.quick.board {
+		padding-left: 24px;
+	}
+
+	.quick + .view-inner {
 		padding-top: 0;
+	}
+
+	.view-doc {
+		padding: 32px 0 72px;
 	}
 
 	.view-inner.board {
@@ -1031,107 +1202,13 @@
 		padding-top: 6px;
 	}
 
-	.view-cover {
-		position: relative;
-		flex-shrink: 0;
-		box-sizing: border-box;
-		height: 180px;
-		margin: 6px 24px 0 18px;
-		border-radius: 10px 10px 0 0;
-		overflow: hidden;
-		background: var(--chip-bg);
-	}
-
-	.cover-img {
-		position: absolute;
-		inset: 0;
-		background-repeat: no-repeat;
-		opacity: 0;
-		transition: opacity 50ms ease;
-		pointer-events: none;
-	}
-
-	.cover-img.ready {
-		opacity: 1;
-	}
-
-	.view-cover.cropping {
-		cursor: grab;
-	}
-
-	.view-cover.cropping:active {
-		cursor: grabbing;
-	}
-
-	.crop-frame {
-		position: absolute;
-		inset: 0;
-		pointer-events: none;
-	}
-
-	.cc {
-		position: absolute;
-		width: 18px;
-		height: 18px;
-		border: 2px solid rgba(255, 255, 255, 0.9);
-	}
-
-	.cc.tl {
-		top: 10px;
-		left: 10px;
-		border-right: none;
-		border-bottom: none;
-	}
-
-	.cc.tr {
-		top: 10px;
-		right: 10px;
-		border-left: none;
-		border-bottom: none;
-	}
-
-	.cc.bl {
-		bottom: 10px;
-		left: 10px;
-		border-right: none;
-		border-top: none;
-	}
-
-	.cc.br {
-		bottom: 10px;
-		right: 10px;
-		border-left: none;
-		border-top: none;
-	}
-
 	.cover-actions {
 		position: absolute;
-		bottom: 10px;
-		right: 14px;
+		top: 50%;
+		right: 24px;
 		display: flex;
 		gap: 6px;
-		opacity: 0;
-		transition: opacity 120ms ease;
-	}
-
-	.cover-actions.top {
-		top: 10px;
-		bottom: auto;
-		opacity: 1;
-	}
-
-	.cover-actions.top .cover-btn {
-		width: 26px;
-		height: 26px;
-		background: transparent;
-		box-shadow: none;
-		color: #fff;
-		filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
-	}
-
-	.view-cover:hover .cover-actions,
-	.view-cover.cropping .cover-actions {
-		opacity: 1;
+		transform: translateY(-50%);
 	}
 
 	.cover-btn {

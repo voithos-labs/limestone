@@ -14,11 +14,11 @@
 		NotebookText,
 		FileText,
 		LayoutDashboard,
+		GalleryVertical,
 		LayoutGrid,
 		LayoutPanelTop,
 		CalendarClock,
 		ScanLine,
-		Pin,
 		ScanBarcode,
 		ChevronRight,
 		Funnel,
@@ -89,7 +89,6 @@
 	}
 
 	const showActivity = $derived(face.config.show_activity === true);
-	const stickyDays = $derived(face.config.sticky_days !== false);
 
 	// a project face's sections: which ones show
 	let sectionsEl: HTMLButtonElement | null = $state(null);
@@ -140,6 +139,7 @@
 		{ value: 'list', label: 'List', icon: List },
 		{ value: 'grid', label: 'Grid', icon: LayoutGrid },
 		{ value: 'masonry', label: 'Masonry', icon: LayoutDashboard },
+		{ value: 'feed', label: 'Feed', icon: GalleryVertical },
 		{ value: 'kanban', label: 'Board', icon: Columns3 },
 		{ value: 'doc', label: 'Document', icon: FileText },
 		{ value: 'journal', label: 'Journal', icon: NotebookText }
@@ -603,16 +603,6 @@
 				{/if}
 				<span>Activity timeline</span>
 				<span class="trailing">{showActivity ? 'On' : 'Off'}</span>
-			</button>
-			<button
-				class="action group-toggle"
-				type="button"
-				data-nav
-				onclick={() => (face.config.sticky_days = !stickyDays)}
-			>
-				<Pin size={14} strokeWidth={1.75} />
-				<span>Sticky date bar</span>
-				<span class="trailing">{stickyDays ? 'On' : 'Off'}</span>
 			</button>
 		{/if}
 	</div>

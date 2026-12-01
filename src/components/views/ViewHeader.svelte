@@ -25,6 +25,8 @@
 	import Menu from '../ui/Menu.svelte';
 	import {
 		Funnel,
+		ArrowLeft,
+		ArrowRight,
 		ChevronDown,
 		Plus,
 		Search,
@@ -44,7 +46,7 @@
 	import { tick, untrack } from 'svelte';
 	import { ctxMenu } from '#lib/overlays.svelte.js';
 	import { nameGuard, type NameKind } from '#lib/util/paths.js';
-	import QuickFilterBar from './QuickFilterBar.svelte';
+	import JournalDays from './JournalDays.svelte';
 
 	let {
 		view,
@@ -52,7 +54,11 @@
 		docPicker,
 		onMore,
 		onOpenNewTab,
-		titleProblem = () => null
+		titleProblem = () => null,
+		nav,
+		docTitle,
+		onCloseDoc,
+		overCover = false
 	}: {
 		view: View;
 		hasCover?: boolean;
@@ -60,12 +66,20 @@
 		onMore?: (anchor: HTMLElement) => void;
 		onOpenNewTab?: (id: string, name: string) => void;
 		titleProblem?: (name: string) => string | null;
+		nav?: { back?: NavStep; forward?: NavStep };
+		docTitle?: string;
+		onCloseDoc?: () => void;
+		overCover?: boolean;
 	} = $props();
+
+	type NavStep = { label: string; go: () => void };
+	const navBack = $derived(nav?.back);
+	const navForward = $derived(nav?.forward);
 
 	const activeFace = $derived(
 		view.faces.find((f) => f.id === view.state.active_face_id) ?? view.faces[0]
 	);
-	const quickField = $derived(view.quickFilterField(activeFace));
+	let barW = $state(0);
 
 	// ── Fields (columns shown in the active face; a journal's body is the face) ───
 	const fieldTarget = $derived(
@@ -401,13 +415,16 @@
 {/snippet}
 
 {#snippet titleField()}
-	{#if crumbs.length > 0}
+	{#if crumbs.length > 0 || docTitle !== undefined}
 		<span class="title-field">
 			<span class="title-ghost">{view.slug}</span>
 			<button
 				class="title-input title-root"
 				type="button"
-				onclick={() => (view.state.folder = undefined)}
+				onclick={() => {
+					onCloseDoc?.();
+					view.state.folder = undefined;
+				}}
 				use:ctxMenu={crumbMenu(view.unit ?? '', view.slug)}
 			>
 				{view.slug}
@@ -416,19 +433,26 @@
 		<span class="crumbs">
 			{#each crumbs as c, i (c.id)}
 				<ChevronRight size={15} strokeWidth={2} class="crumb-sep" />
-				{#if i === crumbs.length - 1}
+				{#if i === crumbs.length - 1 && docTitle === undefined}
 					<span class="crumb current" use:ctxMenu={crumbMenu(c.id, c.slug)}>{c.slug}</span>
 				{:else}
 					<button
 						class="crumb"
 						type="button"
-						onclick={() => (view.state.folder = c.id)}
+						onclick={() => {
+							onCloseDoc?.();
+							view.state.folder = c.id;
+						}}
 						use:ctxMenu={crumbMenu(c.id, c.slug)}
 					>
 						{c.slug}
 					</button>
 				{/if}
 			{/each}
+			{#if docTitle !== undefined}
+				<ChevronRight size={15} strokeWidth={2} class="crumb-sep" />
+				<span class="crumb current">{docTitle}</span>
+			{/if}
 		</span>
 	{:else}
 		<span class="title-field">
@@ -481,7 +505,11 @@
 		aria-label="More"
 		onclick={(e) => onMore?.(e.currentTarget as HTMLElement)}
 	>
-		<EllipsisVertical size={16} />
+		{#if overCover}
+			<span class="more-dots"><i></i><i></i><i></i></span>
+		{:else}
+			<EllipsisVertical size={16} />
+		{/if}
 	</button>
 {/snippet}
 
@@ -504,226 +532,253 @@
 
 <EmojiPicker bind:open={emojiOpen} anchor={emojiAnchor} onPick={setEmoji} />
 
-<div class="filter-bar" class:covered={hasCover}>
+<div class="filter-bar" class:covered={hasCover} bind:clientWidth={barW}>
+	{#if nav}
+		<button
+			class="nav-arrow"
+			type="button"
+			aria-label="Back"
+			title={navBack ? `Back to ${navBack.label}` : undefined}
+			disabled={!navBack}
+			onclick={() => navBack?.go()}
+		>
+			<ArrowLeft size={14} strokeWidth={1.75} />
+		</button>
+		<button
+			class="nav-arrow"
+			type="button"
+			aria-label="Forward"
+			title={navForward ? `Forward to ${navForward.label}` : undefined}
+			disabled={!navForward}
+			onclick={() => navForward?.go()}
+		>
+			<ArrowRight size={14} strokeWidth={1.75} />
+		</button>
+		<span class="nav-sep"></span>
+	{/if}
 	{#if !hasCover}
 		<div class="title-inline">
 			{@render titleBlock()}
 		</div>
-		<div class="title-divider"></div>
-	{/if}
-
-	<FaceSwitcher {view} face={activeFace} />
-
-	{#if fieldTarget}
-		<button
-			class="collapse-toggle"
-			type="button"
-			aria-label="Fields"
-			title="Fields"
-			bind:this={fieldsEl}
-			onclick={() => {
-				if (['list', 'kanban', 'masonry'].includes(fieldTarget.type)) arrangeOpen = true;
-				else fieldsOpen = !fieldsOpen;
-			}}
-		>
-			<Columns3Cog size={15} strokeWidth={1.75} />
-		</button>
-		<ViewManageMenu
-			bind:open={fieldsOpen}
-			anchor={fieldsEl}
-			title={view.unit ? `${view.slug} fields` : 'Fields'}
-			fields={view.fields}
-			shownIds={fieldTarget.display_field_ids}
-			canAddFields={!view.temporary && !!view.unit}
-			canToggle={fieldTarget.type !== 'doc' && fieldTarget.type !== 'dashboard'}
-			onToggleVisible={toggleColumn}
-			onDelete={(id) => view.removeField(id)}
-			onAddField={addField}
-			onRename={renameField}
-		/>
-	{/if}
-
-	<button
-		class="collapse-toggle"
-		type="button"
-		aria-label="Filters"
-		title="Filters"
-		bind:this={filtersEl}
-		onclick={() => (filtersOpen = !filtersOpen)}
-	>
-		<Funnel size={15} strokeWidth={1.75} />
-	</button>
-
-	{#if filtersOpen}
-		<div
-			class="pop filters-pop"
-			bind:this={filtersPopEl}
-			style:top="{filtersPos.top}px"
-			style:left="{filtersPos.left}px"
-			role="menu"
-			tabindex="-1"
-		>
-			<FilterEditor {view} filter={view.filter} label="Filters" showUnit />
-			{#if activeFace}
-				<div class="divider"></div>
-				<FilterEditor
-					{view}
-					filter={activeFace.additive_filter}
-					label="{activeFace.label} subfilters"
-					icon={getFaceIcon(activeFace)}
-				/>
-			{/if}
-			{#if sortTarget}
-				<div class="divider"></div>
-				<div class="sort-head">
-					<span class="sort-label"><ArrowDownUp size={12} strokeWidth={1.75} />Sort</span>
-					{#if sortKeys.length > 0 && !manualOrder && sortKeys.length < sortable}
-						<button
-							class="sort-add"
-							type="button"
-							aria-label="Then sort by"
-							title="Then by"
-							onclick={(e) => openSort(e, sortKeys.length)}
-						>
-							<Plus size={14} strokeWidth={2} />
-						</button>
-					{/if}
-				</div>
-				<div class="sort-list">
-					{#if sortKeys.length === 0}
-						<div class="sort-chip">
-							<button class="seg seg-field" type="button" onclick={(e) => openSort(e, 0)}>
-								<ArrowDownUp size={12} strokeWidth={2} />
-								<span class="seg-label">Default</span>
-								<ChevronDown size={11} strokeWidth={2} />
-							</button>
-						</div>
-					{:else}
-						{#each sortKeys as k, i (k.field_id)}
-							{@const Icon = sortIcon(k.field_id)}
-							<div class="sort-chip">
-								<button class="seg seg-field" type="button" onclick={(e) => openSort(e, i)}>
-									<Icon size={12} strokeWidth={2} />
-									<span class="seg-label">{sortName(k.field_id)}</span>
-									<ChevronDown size={11} strokeWidth={2} />
-								</button>
-								{#if k.field_id !== MANUAL_SORT}
-									<button
-										class="seg seg-dir"
-										type="button"
-										title={k.direction === 'asc' ? 'Ascending' : 'Descending'}
-										onclick={() => flipSort(i)}
-									>
-										{#if k.direction === 'asc'}
-											<ArrowUpAZ size={13} strokeWidth={1.75} />
-										{:else}
-											<ArrowDownAZ size={13} strokeWidth={1.75} />
-										{/if}
-									</button>
-									<button
-										class="seg seg-remove"
-										type="button"
-										aria-label="Remove sort"
-										onclick={() => removeSort(i)}
-									>
-										<X size={12} strokeWidth={2} />
-									</button>
-								{/if}
-							</div>
-						{/each}
-					{/if}
-				</div>
-			{/if}
-		</div>
-		<Menu
-			bind:open={sortOpen}
-			anchor={sortEl}
-			items={sortItems}
-			selectedValues={[sortKeys[sortAt]?.field_id ?? '']}
-			onSelect={setSortField}
-			minWidth={170}
-		/>
-	{/if}
-
-	{#if groupTarget}
-		<button
-			class="collapse-toggle"
-			class:on={!!groupById}
-			type="button"
-			aria-label={groupTarget.type === 'kanban' ? 'Columns' : 'Group by'}
-			title={groupTarget.type === 'kanban' ? `Columns: ${groupLabel}` : `Group by: ${groupLabel}`}
-			bind:this={groupEl}
-			onclick={() => (groupOpen = !groupOpen)}
-		>
-			{#if groupTarget.type === 'kanban'}
-				<BetweenVerticalEnd size={15} strokeWidth={1.75} />
-			{:else}
-				<BetweenHorizontalStart size={15} strokeWidth={1.75} />
-			{/if}
-		</button>
-		<Menu
-			bind:open={groupOpen}
-			anchor={groupEl}
-			items={groupItems}
-			selected={groupById ?? ''}
-			onSelect={setGroup}
-			minWidth={170}
-		>
-			{#snippet header()}
-				<span class="menu-title">{groupTarget.type === 'kanban' ? 'Columns' : 'Group by'}</span>
-			{/snippet}
-		</Menu>
-	{/if}
-
-	<label class="search-chip" bind:this={searchChipEl}>
-		<Search size={14} strokeWidth={1.75} />
-		<input
-			type="text"
-			class="search-input"
-			placeholder={picking ? 'Find a document' : 'Search'}
-			value={view.state.search ?? ''}
-			oninput={(e) => {
-				view.state.search = (e.currentTarget as HTMLInputElement).value;
-				if (picking) picking.open = true;
-			}}
-			onfocus={() => picking && (picking.open = true)}
-			onkeydown={onSearchKey}
-		/>
-		{#if view.state.search}
-			<button
-				class="search-clear"
-				type="button"
-				title="Clear"
-				onclick={() => (view.state.search = '')}
-			>
-				<X size={12} strokeWidth={2} />
-			</button>
+		{#if docTitle === undefined}
+			<div class="title-divider"></div>
 		{/if}
-		{#if picking}
+	{/if}
+
+	{#if docTitle !== undefined}
+		<span class="bar-space"></span>
+	{:else}
+		<FaceSwitcher {view} face={activeFace} />
+
+		{#if activeFace?.type === 'journal'}
+			<JournalDays face={activeFace} collapsed={barW > 0 && barW < 760} />
+		{/if}
+
+		{#if fieldTarget}
 			<button
-				class="search-toggle"
+				class="collapse-toggle"
 				type="button"
-				aria-label="Browse documents"
-				onclick={(e) => {
-					e.preventDefault();
-					picking.open = !picking.open;
+				aria-label="Fields"
+				title="Fields"
+				bind:this={fieldsEl}
+				onclick={() => {
+					if (['list', 'kanban', 'masonry'].includes(fieldTarget.type)) arrangeOpen = true;
+					else fieldsOpen = !fieldsOpen;
 				}}
 			>
-				<ChevronDown size={13} strokeWidth={2} />
+				<Columns3Cog size={16} strokeWidth={1.75} />
 			</button>
+			<ViewManageMenu
+				bind:open={fieldsOpen}
+				anchor={fieldsEl}
+				title={view.unit ? `${view.slug} fields` : 'Fields'}
+				fields={view.fields}
+				shownIds={fieldTarget.display_field_ids}
+				canAddFields={!view.temporary && !!view.unit}
+				canToggle={fieldTarget.type !== 'doc' && fieldTarget.type !== 'dashboard'}
+				onToggleVisible={toggleColumn}
+				onDelete={(id) => view.removeField(id)}
+				onAddField={addField}
+				onRename={renameField}
+			/>
 		{/if}
-	</label>
+
+		<button
+			class="collapse-toggle"
+			type="button"
+			aria-label="Filters"
+			title="Filters"
+			bind:this={filtersEl}
+			onclick={() => (filtersOpen = !filtersOpen)}
+		>
+			<Funnel size={16} strokeWidth={1.75} />
+		</button>
+
+		{#if filtersOpen}
+			<div
+				class="pop filters-pop"
+				bind:this={filtersPopEl}
+				style:top="{filtersPos.top}px"
+				style:left="{filtersPos.left}px"
+				role="menu"
+				tabindex="-1"
+			>
+				<FilterEditor {view} filter={view.filter} label="Filters" showUnit />
+				{#if activeFace}
+					<div class="divider"></div>
+					<FilterEditor
+						{view}
+						filter={activeFace.additive_filter}
+						label="{activeFace.label} subfilters"
+						icon={getFaceIcon(activeFace)}
+					/>
+				{/if}
+				{#if sortTarget}
+					<div class="divider"></div>
+					<div class="sort-head">
+						<span class="sort-label"><ArrowDownUp size={12} strokeWidth={1.75} />Sort</span>
+						{#if sortKeys.length > 0 && !manualOrder && sortKeys.length < sortable}
+							<button
+								class="sort-add"
+								type="button"
+								aria-label="Then sort by"
+								title="Then by"
+								onclick={(e) => openSort(e, sortKeys.length)}
+							>
+								<Plus size={14} strokeWidth={2} />
+							</button>
+						{/if}
+					</div>
+					<div class="sort-list">
+						{#if sortKeys.length === 0}
+							<div class="sort-chip">
+								<button class="seg seg-field" type="button" onclick={(e) => openSort(e, 0)}>
+									<ArrowDownUp size={12} strokeWidth={2} />
+									<span class="seg-label">Default</span>
+									<ChevronDown size={11} strokeWidth={2} />
+								</button>
+							</div>
+						{:else}
+							{#each sortKeys as k, i (k.field_id)}
+								{@const Icon = sortIcon(k.field_id)}
+								<div class="sort-chip">
+									<button class="seg seg-field" type="button" onclick={(e) => openSort(e, i)}>
+										<Icon size={12} strokeWidth={2} />
+										<span class="seg-label">{sortName(k.field_id)}</span>
+										<ChevronDown size={11} strokeWidth={2} />
+									</button>
+									{#if k.field_id !== MANUAL_SORT}
+										<button
+											class="seg seg-dir"
+											type="button"
+											title={k.direction === 'asc' ? 'Ascending' : 'Descending'}
+											onclick={() => flipSort(i)}
+										>
+											{#if k.direction === 'asc'}
+												<ArrowUpAZ size={13} strokeWidth={1.75} />
+											{:else}
+												<ArrowDownAZ size={13} strokeWidth={1.75} />
+											{/if}
+										</button>
+										<button
+											class="seg seg-remove"
+											type="button"
+											aria-label="Remove sort"
+											onclick={() => removeSort(i)}
+										>
+											<X size={12} strokeWidth={2} />
+										</button>
+									{/if}
+								</div>
+							{/each}
+						{/if}
+					</div>
+				{/if}
+			</div>
+			<Menu
+				bind:open={sortOpen}
+				anchor={sortEl}
+				items={sortItems}
+				selectedValues={[sortKeys[sortAt]?.field_id ?? '']}
+				onSelect={setSortField}
+				minWidth={170}
+			/>
+		{/if}
+
+		{#if groupTarget}
+			<button
+				class="collapse-toggle"
+				class:on={!!groupById}
+				type="button"
+				aria-label={groupTarget.type === 'kanban' ? 'Columns' : 'Group by'}
+				title={groupTarget.type === 'kanban' ? `Columns: ${groupLabel}` : `Group by: ${groupLabel}`}
+				bind:this={groupEl}
+				onclick={() => (groupOpen = !groupOpen)}
+			>
+				{#if groupTarget.type === 'kanban'}
+					<BetweenVerticalEnd size={16} strokeWidth={1.75} />
+				{:else}
+					<BetweenHorizontalStart size={16} strokeWidth={1.75} />
+				{/if}
+			</button>
+			<Menu
+				bind:open={groupOpen}
+				anchor={groupEl}
+				items={groupItems}
+				selected={groupById ?? ''}
+				onSelect={setGroup}
+				minWidth={170}
+			>
+				{#snippet header()}
+					<span class="menu-title">{groupTarget.type === 'kanban' ? 'Columns' : 'Group by'}</span>
+				{/snippet}
+			</Menu>
+		{/if}
+
+		<label class="search-chip" bind:this={searchChipEl}>
+			<Search size={14} strokeWidth={1.75} />
+			<input
+				type="text"
+				class="search-input"
+				placeholder={picking ? 'Find a document' : 'Search'}
+				value={view.state.search ?? ''}
+				oninput={(e) => {
+					view.state.search = (e.currentTarget as HTMLInputElement).value;
+					if (picking) picking.open = true;
+				}}
+				onfocus={() => picking && (picking.open = true)}
+				onkeydown={onSearchKey}
+			/>
+			{#if view.state.search}
+				<button
+					class="search-clear"
+					type="button"
+					title="Clear"
+					onclick={() => (view.state.search = '')}
+				>
+					<X size={12} strokeWidth={2} />
+				</button>
+			{/if}
+			{#if picking}
+				<button
+					class="search-toggle"
+					type="button"
+					aria-label="Browse documents"
+					onclick={(e) => {
+						e.preventDefault();
+						picking.open = !picking.open;
+					}}
+				>
+					<ChevronDown size={13} strokeWidth={2} />
+				</button>
+			{/if}
+		</label>
+	{/if}
 
 	{#if !hasCover && (!view.temporary || view.unit) && !view.builtin}
 		{@render moreButton()}
 	{/if}
 </div>
-
-{#if quickField && activeFace && activeFace.type !== 'journal' && activeFace.type !== 'doc'}
-	<div class="quick" class:covered={hasCover}>
-		<QuickFilterBar {view} face={activeFace} field={quickField} />
-	</div>
-{/if}
 
 {#if fieldTarget}
 	<ArrangeFields
@@ -757,6 +812,51 @@
 		flex-shrink: 0;
 	}
 
+	.nav-arrow {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 22px;
+		height: 22px;
+		flex-shrink: 0;
+		margin-left: -10px;
+		padding: 0;
+		border: none;
+		border-radius: 5px;
+		background: transparent;
+		color: var(--color-ui-dulled);
+		cursor: pointer;
+		transition:
+			background-color 120ms ease,
+			color 120ms ease;
+	}
+
+	.nav-arrow + .nav-arrow {
+		margin-left: -6px;
+	}
+
+	.nav-arrow:hover {
+		background: var(--chip-bg-hover);
+		color: var(--color-text-primary);
+	}
+
+	.nav-arrow:disabled {
+		opacity: 0.35;
+		pointer-events: none;
+	}
+
+	.nav-sep {
+		flex-shrink: 0;
+		width: 1px;
+		height: 16px;
+		margin: 0 4px;
+		background: var(--color-border);
+	}
+
+	.bar-space {
+		flex: 1;
+	}
+
 	.title-inline {
 		display: inline-flex;
 		align-items: center;
@@ -785,7 +885,7 @@
 
 	.title-inline .title-ghost,
 	.title-inline .title-input {
-		font-size: 18px;
+		font-size: 16px;
 	}
 
 	.title-inline .title-field {
@@ -815,7 +915,7 @@
 		border: none;
 		border-radius: 6px;
 		background: transparent;
-		font-size: 18px;
+		font-size: 16px;
 		line-height: 1;
 		color: var(--color-text-primary);
 		cursor: pointer;
@@ -867,7 +967,7 @@
 	.title-ghost,
 	.title-input {
 		font-family: var(--font-ui);
-		font-size: 18px;
+		font-size: 16px;
 		font-weight: 600;
 		line-height: 1.2;
 		letter-spacing: -0.01em;
@@ -925,7 +1025,7 @@
 		border-radius: 5px;
 		background: transparent;
 		font-family: var(--font-ui);
-		font-size: 18px;
+		font-size: 16px;
 		font-weight: 600;
 		line-height: 1.2;
 		letter-spacing: -0.01em;
@@ -953,11 +1053,12 @@
 	.filter-bar {
 		display: flex;
 		align-items: center;
+		min-height: 32px;
 		gap: 8px;
 		margin-bottom: 16px;
-		margin-left: -6px;
+		margin-left: -10px;
 		margin-right: 24px;
-		padding-left: 6px;
+		padding-left: 10px;
 		flex-shrink: 0;
 		/* Scroll horizontally in place when the row is too wide, no visible bar */
 		overflow-x: auto;
@@ -966,15 +1067,6 @@
 
 	.filter-bar::-webkit-scrollbar {
 		display: none;
-	}
-
-	.quick {
-		margin-left: -6px;
-		padding-left: 6px;
-	}
-
-	.quick.covered {
-		padding-left: 0;
 	}
 
 	/* under a cover the title sits in its own block above; the bar's leading room for the
@@ -1022,7 +1114,10 @@
 
 	.collapse-toggle.on {
 		background: var(--chip-bg);
-		color: var(--color-text-primary);
+	}
+
+	.collapse-toggle.on:hover {
+		background: var(--chip-bg-hover);
 	}
 
 	.sort-head {
@@ -1183,6 +1278,27 @@
 			color 120ms ease;
 	}
 
+	.more-dots {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+
+	.more-dots i {
+		width: 3px;
+		height: 3px;
+		border-radius: 50%;
+		-webkit-backdrop-filter: grayscale(1) invert(1) contrast(2);
+		backdrop-filter: grayscale(1) invert(1) contrast(2);
+	}
+
+	.filter-bar .more-btn {
+		width: 22px;
+		height: 22px;
+		margin-left: 0;
+		border-radius: 5px;
+	}
+
 	.more-btn:hover {
 		color: var(--color-text-primary);
 		background: var(--chip-bg);
@@ -1234,6 +1350,8 @@
 		padding: 0 13px;
 		flex: 1;
 		min-width: 80px;
+		max-width: 720px;
+		margin-left: auto;
 		background: var(--chip-bg);
 		border-radius: 999px;
 		color: var(--color-ui-muted);

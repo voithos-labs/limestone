@@ -143,7 +143,7 @@
 </script>
 
 {#if open}
-	<div class="overlay" role="presentation">
+	<div class="overlay dialog-layer" role="presentation">
 		<div class="dialog" onkeydown={onKey} role="dialog" tabindex="-1">
 			<h3 class="title">Welcome to Limestone</h3>
 
@@ -296,39 +296,12 @@
 {/if}
 
 <style>
-	.overlay {
-		position: fixed;
-		inset: var(--nav-bar-height) 0 0;
-		z-index: 1500;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		background: rgba(0, 0, 0, 0.4);
-	}
-
-	.overlay::before {
-		content: '';
-		position: absolute;
-		left: 0;
-		right: 0;
-		top: calc(-1 * var(--nav-bar-height));
-		height: var(--nav-bar-height);
-		background: inherit;
-		pointer-events: none;
-	}
-
 	.dialog {
 		display: flex;
 		flex-direction: column;
 		gap: 14px;
-		width: 460px;
-		max-width: calc(100vw - 32px);
+		--w: min(460px, 100vw - 32px);
 		padding: 20px;
-		background: var(--color-bg);
-		border: 1px solid var(--color-border);
-		border-radius: 12px;
-		box-shadow: var(--menu-shadow);
-		font-family: var(--font-ui);
 		outline: none;
 	}
 

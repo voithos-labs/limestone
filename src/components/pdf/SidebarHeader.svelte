@@ -626,11 +626,11 @@
 	}
 
 	.kebab.jump:first-child {
-		margin-left: -14px;
+		margin-left: -10px;
 	}
 
 	.kebab:last-child {
-		margin-right: -14px;
+		margin-right: -10px;
 	}
 
 	.kebab.jump + .kebab.jump {
