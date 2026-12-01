@@ -38,13 +38,15 @@
 		face,
 		scope = null,
 		onOpenRow,
-		onOpenUnit
+		onOpenUnit,
+		onMakeProject
 	}: {
 		view: View;
 		face: ViewFace;
 		scope?: FilterNode | null;
 		onOpenRow?: (rowId: string, newTab?: boolean | 'side') => void;
 		onOpenUnit?: (id: string, name: string, newTab?: boolean) => void;
+		onMakeProject?: (id: string, name: string) => void;
 	} = $props();
 
 	const TODO = 'tag:todo';
@@ -510,6 +512,7 @@
 							onOpen={(f) =>
 								projects.has(f.id) ? onOpenUnit?.(f.id, f.slug, true) : (view.state.folder = f.id)}
 							onOpenNewTab={(f) => onOpenUnit?.(f.id, f.slug, true)}
+							onMakeProject={onMakeProject && ((f) => onMakeProject(f.id, f.slug))}
 							onChanged={loadFolders}
 							bind:showAll={foldersShowAll}
 							onHidden={(n) => (foldersHidden = n)}

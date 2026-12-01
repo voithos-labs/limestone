@@ -639,6 +639,7 @@
 								whereOf={(f) => (query ? relDir(f) : '')}
 								onOpen={openFolder}
 								onOpenNewTab={openInNewTab}
+								onMakeProject={(f) => openProjectSetup(editor, { id: f.id, name: f.slug }, tab)}
 								onChanged={loadFolders}
 								bind:selected={selectedFolder}
 								bind:showAll={foldersShowAll}

@@ -907,7 +907,14 @@
 				{:else if activeFace?.type === 'kanban'}
 					<KanbanFace {view} face={activeFace} scope={quickScope} {onOpenRow} />
 				{:else if activeFace?.type === 'dashboard'}
-					<DashboardFace {view} face={activeFace} scope={quickScope} {onOpenRow} {onOpenUnit} />
+					<DashboardFace
+						{view}
+						face={activeFace}
+						scope={quickScope}
+						{onOpenRow}
+						{onOpenUnit}
+						onMakeProject={(id, name) => openProjectSetup(editor, { id, name }, tab)}
+					/>
 				{:else if activeFace}
 					<ListFace {view} face={activeFace} scope={quickScope} {onOpenRow} />
 				{/if}
