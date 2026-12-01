@@ -1497,7 +1497,9 @@ class View {
 	/** Persist this view to its file and mark it as a saved (non-temporary) view. */
 	async save() {
 		this.temporary = false;
-		await saveViewJSON(this.toJSON());
+		// the open subfolder belongs to the tab, not the project file
+		const { folder: _folder, ...state } = this.state;
+		await saveViewJSON({ ...this.toJSON(), state });
 	}
 
 	// a folder view's file is the user's; its access time lives on the folder row instead
