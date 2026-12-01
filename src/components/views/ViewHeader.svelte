@@ -43,6 +43,7 @@
 	} from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
 	import { ctxMenu } from '#lib/overlays.svelte.js';
+	import { canMoveInto, isMove, moveInto, movingNow, readMove } from '#lib/views/move.svelte.js';
 	import { nameGuard, type NameKind } from '#lib/util/paths.js';
 	import QuickFilterBar from './QuickFilterBar.svelte';
 
@@ -307,6 +308,25 @@
 					}
 				]
 			: [];
+
+	// ── Crumbs take dropped notes and folders ──
+	let overCrumb: string | null = $state(null);
+
+	function onCrumbDragOver(e: DragEvent, id: string) {
+		if (!isMove(e) || !canMoveInto(id, movingNow())) return;
+		e.preventDefault();
+		if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+		overCrumb = id;
+	}
+
+	function onCrumbDrop(e: DragEvent, id: string) {
+		overCrumb = null;
+		const p = isMove(e) ? readMove(e) : null;
+		if (!p || !canMoveInto(id, p)) return;
+		e.preventDefault();
+		void moveInto(id, p);
+	}
+
 	const slugEmpty = $derived(!sanitizeName(slugDraft));
 	const slugTrouble = $derived(
 		slugDraft.trim() === view.slug ? null : titleProblem(sanitizeName(slugDraft))
@@ -406,8 +426,12 @@
 			<span class="title-ghost">{view.slug}</span>
 			<button
 				class="title-input title-root"
+				class:over={overCrumb === view.unit}
 				type="button"
 				onclick={() => (view.state.folder = undefined)}
+				ondragover={(e) => view.unit && onCrumbDragOver(e, view.unit)}
+				ondragleave={() => overCrumb === view.unit && (overCrumb = null)}
+				ondrop={(e) => view.unit && onCrumbDrop(e, view.unit)}
 				use:ctxMenu={crumbMenu(view.unit ?? '', view.slug)}
 			>
 				{view.slug}
@@ -421,8 +445,12 @@
 				{:else}
 					<button
 						class="crumb"
+						class:over={overCrumb === c.id}
 						type="button"
 						onclick={() => (view.state.folder = c.id)}
+						ondragover={(e) => onCrumbDragOver(e, c.id)}
+						ondragleave={() => overCrumb === c.id && (overCrumb = null)}
+						ondrop={(e) => onCrumbDrop(e, c.id)}
 						use:ctxMenu={crumbMenu(c.id, c.slug)}
 					>
 						{c.slug}
@@ -938,6 +966,12 @@
 	button.crumb:hover {
 		background: var(--chip-bg);
 		color: var(--color-text-primary);
+	}
+
+	.title-root.over,
+	button.crumb.over {
+		background: var(--chip-bg-hover);
+		box-shadow: inset 0 0 0 1.5px var(--color-accent);
 	}
 
 	.crumb.current {
