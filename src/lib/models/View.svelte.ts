@@ -1159,6 +1159,19 @@ export async function listSavedViewJSON(): Promise<ViewJSON[]> {
 	return [...(await getViews()).values()];
 }
 
+/** The nearest project on a folder strictly above this one */
+export function enclosingProject(unitId: string, saved: ViewJSON[]): ViewJSON | undefined {
+	const path = folderIdPath(unitId);
+	if (!unitId.startsWith('folder:') || !path) return undefined;
+	const parts = path.split('/');
+	for (let i = parts.length - 1; i >= 0; i--) {
+		const id = folderId(folderIdSource(unitId), parts.slice(0, i).join('/'));
+		const found = saved.find((v) => v.unit === id);
+		if (found) return found;
+	}
+	return undefined;
+}
+
 export async function saveViewJSON(json: ViewJSON): Promise<void> {
 	const all = await getViews();
 	const prev = all.get(json.id);
@@ -1360,6 +1373,17 @@ class View {
 	static async forUnit(unitId: string, name: string): Promise<View> {
 		const saved = (await listSavedViewJSON()).find((v) => v.unit === unitId);
 		return saved ? new View({ ...saved, slug: name }) : View.createForUnit(unitId, name);
+	}
+
+	/** What opening a unit shows: its own view, else the nearest project above it, narrowed to it */
+	static async forPlace(unitId: string, name: string): Promise<View> {
+		const saved = await listSavedViewJSON();
+		const own = saved.some((v) => v.unit === unitId);
+		const parent = own || foldersHidden() ? undefined : enclosingProject(unitId, saved);
+		if (!parent) return View.forUnit(unitId, name);
+		const view = new View(parent);
+		view.state.folder = unitId;
+		return view;
 	}
 
 	private initDefaultFields(): void {

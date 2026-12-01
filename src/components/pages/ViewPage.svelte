@@ -645,7 +645,7 @@
 				folderIdSource(parent),
 				path ? { id: parent, path } : undefined
 			);
-			const next = await View.forUnit(created.id, created.slug);
+			const next = await View.forPlace(created.id, created.slug);
 			if (tab) editor.showViewInTab(tab, next);
 			else editor.openView(next);
 		} catch (e) {
@@ -754,7 +754,7 @@
 		if (!view.unit) return;
 		try {
 			await view.unsave();
-			const plain = View.createForUnit(view.unit, view.slug);
+			const plain = await View.forPlace(view.unit, view.slug);
 			if (tab) editor.replaceViewInTab(tab, plain);
 			else editor.openView(plain);
 		} catch (e) {
@@ -763,7 +763,7 @@
 	}
 
 	async function onOpenUnit(id: string, name: string, newTab = false) {
-		const next = await View.forUnit(id, name);
+		const next = await View.forPlace(id, name);
 		if (tab && !newTab) editor.showViewInTab(tab, next);
 		else editor.openView(next);
 	}

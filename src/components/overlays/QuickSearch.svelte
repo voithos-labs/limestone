@@ -57,6 +57,8 @@
 	function openInTab(next: TabState) {
 		if (tab) {
 			editor.replaceTab(tab.id, next);
+		} else if (next.content.type === 'view') {
+			editor.openView(next.content.view);
 		} else {
 			editor.focusTab({ kind: 'tab', id: editor.openTab(next).id });
 		}
@@ -162,7 +164,7 @@
 				editor.focusTab({ kind: 'tab', id: existing.id });
 				return;
 			}
-			openInTab(TabState.forView(await View.forUnit(group.id, group.slug)));
+			openInTab(TabState.forView(await View.forPlace(group.id, group.slug)));
 			return;
 		}
 		if (result.kind === 'source') {

@@ -42,7 +42,7 @@ export function openFolder(
 	newTab = false
 ) {
 	if (!editor) return;
-	View.forUnit(unitId, name)
+	View.forPlace(unitId, name)
 		.then((v) => (newTab ? editor.openView(v) : editor.showViewInTab(tab, v)))
 		.catch((e) => console.error('open folder failed', e));
 }
