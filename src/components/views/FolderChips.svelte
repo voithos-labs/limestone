@@ -41,6 +41,7 @@
 		whereOf,
 		onOpen,
 		onOpenNewTab,
+		onMakeProject,
 		onChanged,
 		showAll = $bindable(false),
 		onHidden,
@@ -54,6 +55,7 @@
 		whereOf?: (f: F) => string; // a location hint under search
 		onOpen: (f: F) => void;
 		onOpenNewTab?: (f: F) => void;
+		onMakeProject?: (f: F) => void; // omit to hide "Turn into project"
 		onChanged?: () => void;
 		showAll?: boolean; // past the row cap; the page owns the toggle
 		onHidden?: (n: number) => void; // how many chips the cap is hiding
@@ -229,17 +231,26 @@
 			{ label: 'Rename', icon: Pencil, action: () => startRename(f) },
 			{ label: 'Reveal in file manager', icon: ExternalLink, action: () => reveal(f) },
 			{ divider: true },
-			{
-				label: isProject ? 'Stop being a project' : 'Turn into project',
-				icon: Bookmark,
-				action: () => {
-					View.forUnit(f.id, f.slug)
-						.then((v) => (isProject ? v.unsave() : v.save()))
-						.then(() => onChanged?.())
-						.catch(console.error);
-				}
-			},
-			{ divider: true },
+			...(isProject
+				? [
+						{
+							label: 'Stop being a project',
+							icon: Bookmark,
+							action: () => {
+								View.forUnit(f.id, f.slug)
+									.then((v) => v.unsave())
+									.then(() => onChanged?.())
+									.catch(console.error);
+							}
+						},
+						{ divider: true as const }
+					]
+				: onMakeProject
+					? [
+							{ label: 'Turn into project', icon: Bookmark, action: () => onMakeProject(f) },
+							{ divider: true as const }
+						]
+					: []),
 			confirmDelete === f.id
 				? { label: 'Confirm delete', icon: Trash2, danger: true, action: () => deleteFolder(f) }
 				: {

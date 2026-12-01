@@ -311,6 +311,7 @@
 		...(onOpenFolder
 			? [{ value: 'parent', label: `Go to ${locPlace.kind}`, icon: FolderOpen } as MenuEntry]
 			: []),
+		{ value: 'move', label: 'Move to…', icon: FolderInput },
 		{ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink },
 		confirmingDelete
 			? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
@@ -335,6 +336,7 @@
 		if (value === 'props') propsOpen = !propsOpen;
 		if (value === 'sections') sections?.toggle();
 		if (value === 'parent') onOpenFolder?.(locPlace.id, locPlace.name);
+		if (value === 'move') folderOpen = true;
 		if (value === 'reveal') void revealDoc();
 		if (value === 'confirm-delete') onDelete?.();
 	}

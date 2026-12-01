@@ -872,9 +872,10 @@ export function deriveCreateContext(
 		}
 	}
 
-	if (view.unit?.startsWith('tag:')) tagGroupIds.push(view.unit);
-	else if (view.unit && isSourceRoot(view.unit)) folderSourceId = folderIdSource(view.unit);
-	else if (view.unit) folderIds.push(view.subfolder ?? view.unit);
+	const here = view.subfolder ?? view.unit;
+	if (here?.startsWith('tag:')) tagGroupIds.push(here);
+	else if (here && isSourceRoot(here)) folderSourceId = folderIdSource(here);
+	else if (here) folderIds.push(here);
 
 	for (const leaf of leaves) {
 		const field = fieldsById.get(leaf.field_id);

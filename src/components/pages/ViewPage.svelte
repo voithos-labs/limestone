@@ -56,7 +56,7 @@
 	import DocumentEditor from '../editor/DocumentEditor.svelte';
 	import FeedFace from '../views/faces/FeedFace.svelte';
 	import { X, Check, FilePlus, FolderPlus, Settings, SquareCheck } from '@lucide/svelte';
-	import NewFab from '../views/NewFab.svelte';
+	import NewFab, { fabContextMenu } from '../views/NewFab.svelte';
 	import { createInView } from '#lib/views/FaceRows.svelte.js';
 
 	let {
@@ -666,8 +666,11 @@
 	const unitIsRoot = $derived(unitKind === 'folder' && isSourceRoot(view.unit!));
 	const subject = $derived(mark(unitKind === 'tag' ? 'tag' : 'project', view.slug));
 
+	// new folders go into the folder being shown
+	const folderHere = $derived(view.subfolder ?? view.unit);
+
 	let unitSiblings = $state<Set<string>>(new Set());
-	let unitChildren = $state<Set<string>>(new Set());
+	let hereChildren = $state<Set<string>>(new Set());
 
 	async function loadNeighbours() {
 		const unit = view.unit;
@@ -684,11 +687,11 @@
 		const all = await Folder.list();
 		const slugs = (f: Folder) => f.slug.toLowerCase();
 		unitSiblings = new Set(all.filter((f) => f.parentId === parent && f.id !== unit).map(slugs));
-		unitChildren = new Set(all.filter((f) => f.parentId === unit).map(slugs));
+		hereChildren = new Set(all.filter((f) => f.parentId === folderHere).map(slugs));
 	}
 
 	$effect(() => {
-		void view.unit;
+		void folderHere;
 		void loadNeighbours();
 	});
 	$effect(() => onSourceReconciled(() => void loadNeighbours()));
@@ -722,6 +725,8 @@
 		return items;
 	});
 
+	const fabShown = $derived(showNewFab && !docked && fabItems.length > 0);
+
 	async function newDoc(todo: boolean) {
 		try {
 			const id = await createInView(view, todo);
@@ -747,16 +752,16 @@
 	const moreItems = $derived(projectMenuItems(view, confirmingDelete));
 
 	async function createFolder(name: string) {
-		if (!view.unit) return;
+		const parent = folderHere;
+		if (!parent) return;
 		try {
-			const sourceId = folderIdSource(view.unit);
-			const path = folderIdPath(view.unit);
+			const path = folderIdPath(parent);
 			const created = await Folder.create(
 				name,
-				sourceId,
-				path ? { id: view.unit, path } : undefined
+				folderIdSource(parent),
+				path ? { id: parent, path } : undefined
 			);
-			const next = await View.forUnit(created.id, created.slug);
+			const next = await View.forPlace(created.id, created.slug);
 			if (tab) editor.showViewInTab(tab, next);
 			else editor.openView(next);
 		} catch (e) {
@@ -866,7 +871,7 @@
 		if (!view.unit) return;
 		try {
 			await view.unsave();
-			const plain = View.createForUnit(view.unit, view.slug);
+			const plain = await View.forPlace(view.unit, view.slug);
 			if (tab) editor.replaceViewInTab(tab, plain);
 			else editor.openView(plain);
 		} catch (e) {
@@ -875,7 +880,7 @@
 	}
 
 	async function onOpenUnit(id: string, name: string, newTab = false) {
-		const next = await View.forUnit(id, name);
+		const next = await View.forPlace(id, name);
 		if (tab && !newTab) editor.showViewInTab(tab, next);
 		else editor.openView(next);
 	}
@@ -906,6 +911,9 @@
 			class:restoring={restoringScroll}
 			bind:this={bodyEl}
 			onscroll={bodyScroll}
+			role="presentation"
+			oncontextmenu={(e) =>
+				fabShown && fabContextMenu(e, fabItems, onFabSelect, '.view-chrome, .view-doc')}
 		>
 			<div class="view-chrome">
 				{#if view.cover && !view.coverHidden && coverReady}
@@ -950,6 +958,7 @@
 					onCloseDoc={() => (openDocId = null)}
 					overCover={!!view.cover && !view.coverHidden && coverReady}
 					onOpenNewTab={(id, name) => onOpenUnit(id, name, true)}
+					onOpenUnit={(id, name) => onOpenUnit(id, name)}
 					onMore={(anchor) => {
 						moreAnchor = anchor;
 						moreOpen = true;
@@ -1017,7 +1026,14 @@
 					{:else if activeFace?.type === 'kanban'}
 						<KanbanFace {view} face={activeFace} scope={quickScope} {onOpenRow} />
 					{:else if activeFace?.type === 'dashboard'}
-						<DashboardFace {view} face={activeFace} scope={quickScope} {onOpenRow} {onOpenUnit} />
+						<DashboardFace
+							{view}
+							face={activeFace}
+							scope={quickScope}
+							{onOpenRow}
+							{onOpenUnit}
+							onMakeProject={(id, name) => openProjectSetup(editor, { id, name }, tab)}
+						/>
 					{:else if activeFace}
 						<ListFace {view} face={activeFace} scope={quickScope} {onOpenRow} />
 					{/if}
@@ -1033,7 +1049,7 @@
 
 		<ScrollThumb scroller={bodyEl} top={63} />
 
-		{#if showNewFab && !docked && fabItems.length}
+		{#if fabShown}
 			<NewFab items={fabItems} onSelect={onFabSelect} bind:el={fabEl} />
 		{/if}
 	{/if}
@@ -1049,7 +1065,7 @@
 <NewFolderDialog
 	bind:open={newFolderOpen}
 	onCreate={createFolder}
-	problem={(v) => folderNameProblem(v, unitChildren.has(v.trim().toLowerCase()))}
+	problem={(v) => folderNameProblem(v, hereChildren.has(v.trim().toLowerCase()))}
 />
 <SourceDialog bind:open={sourceDialogOpen} mode="edit" source={dialogSource} onSaved={() => {}} />
 <CoverSourceDialog

@@ -502,6 +502,7 @@
 		...(onOpenFolder
 			? [{ value: 'parent', label: `Go to ${locPlace.kind}`, icon: FolderOpen } as MenuEntry]
 			: []),
+		{ value: 'move', label: 'Move to…', icon: FolderInput },
 		...(isNote
 			? [{ value: 'duplicate', label: 'Duplicate document', icon: Copy } as MenuEntry]
 			: []),
@@ -551,6 +552,7 @@
 		if (value === 'history') historyOpen = !historyOpen;
 		if (value === 'props') propsOpen = !propsOpen;
 		if (value === 'parent') onOpenFolder?.(locPlace.id, locPlace.name);
+		if (value === 'move') folderOpen = true;
 		if (value === 'duplicate') duplicateDoc();
 		if (value === 'reveal') revealDoc();
 		if (value === 'confirm-delete') onDelete?.();

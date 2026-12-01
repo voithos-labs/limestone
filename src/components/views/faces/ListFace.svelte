@@ -1061,9 +1061,10 @@
 							data-group={g.key}
 							data-leaving={rows.leaving.has(row.id) ? '' : undefined}
 							tabindex="-1"
-							draggable={moveable}
+							draggable={moveable && renamingId !== row.id}
 							out:leave={{ mode: 'row' }}
-							ondragstart={(e) => startMove(e, { kind: 'doc', id: row.id })}
+							ondragstart={(e) =>
+								startMove(e, { kind: 'doc', id: row.id }, row.title || 'untitled')}
 							ondragend={endMove}
 							onpointerdown={(e) => armReorder(e, row)}
 							onclick={(e) => onOpenRow?.(row.id, openHow(e))}

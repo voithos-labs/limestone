@@ -3,6 +3,7 @@
 		ArrowUpRight,
 		CircleDashed,
 		Columns2,
+		FolderInput,
 		RotateCcw,
 		SquareArrowOutUpRight,
 		SquareCheck,
@@ -15,10 +16,13 @@
 	import type { FaceRows, RowTag } from '#lib/views/FaceRows.svelte.js';
 	import { isStatusField } from '#lib/models/View.svelte.js';
 	import { contextMenu, type CtxEntry } from '#lib/overlays.svelte.js';
-	import { rawStatefulValue, statusOf, statusOptions } from '#lib/views/fieldValue.js';
+	import { folderDir, rawStatefulValue, statusOf, statusOptions } from '#lib/views/fieldValue.js';
+	import { folderId } from '#lib/models/Folder.js';
+	import { moveInto } from '#lib/views/move.svelte.js';
 	import CellEditor from './CellEditor.svelte';
 	import CellTextEditor from './CellTextEditor.svelte';
 	import TagMenu from './TagMenu.svelte';
+	import MoveDialog from '../../dialogs/MoveDialog.svelte';
 
 	// The popovers a face needs once, whatever it draws its rows as: the value editor, the tag
 	// menu, and the row menu at the pointer on right-click
@@ -144,6 +148,14 @@
 			},
 			{ label: 'Open to the side', icon: Columns2, action: () => onOpen?.(rowId, 'side') },
 			{ divider: true },
+			{
+				label: 'Move to…',
+				icon: FolderInput,
+				action: () => {
+					moving = row;
+					moveOpen = true;
+				}
+			},
 			...(isTodo && status
 				? [
 						{
@@ -188,6 +200,14 @@
 		contextMenu.show(e.clientX, e.clientY, () => rowMenu(rowId));
 	}
 
+	// ── Move: kept apart, a reload can drop the row ────────────────────────────
+	let moving: MemberRow | null = $state(null);
+	let moveOpen = $state(false);
+
+	async function moveTo(target: string) {
+		if (moving) await moveInto(target, { kind: 'doc', id: moving.id });
+	}
+
 	// a reload can drop the row a popover was opened on
 	$effect(() => {
 		const ids = new Set(rows.rows.map((r) => r.id));
@@ -228,3 +248,12 @@
 	onCreate={createTag}
 	onMutated={() => rows.load(true)}
 />
+
+{#if moving}
+	<MoveDialog
+		bind:open={moveOpen}
+		value={folderId(moving.source_id, folderDir(moving.rel_path))}
+		name={moving.title}
+		onMove={moveTo}
+	/>
+{/if}

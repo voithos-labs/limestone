@@ -38,13 +38,15 @@
 		face,
 		scope = null,
 		onOpenRow,
-		onOpenUnit
+		onOpenUnit,
+		onMakeProject
 	}: {
 		view: View;
 		face: ViewFace;
 		scope?: FilterNode | null;
 		onOpenRow?: (rowId: string, newTab?: boolean | 'side') => void;
 		onOpenUnit?: (id: string, name: string, newTab?: boolean) => void;
+		onMakeProject?: (id: string, name: string) => void;
 	} = $props();
 
 	const TODO = 'tag:todo';
@@ -306,6 +308,11 @@
 		})
 	);
 
+	// rows drag only when a folder chip or path crumb can take them
+	const dropTarget = $derived(
+		!!view.subfolder || visible.some((s) => s.id === 'folders' && !s.collapsed)
+	);
+
 	function patch(id: string, p: Partial<DashSection>) {
 		face.config.sections = sections.map((s) => (s.id === id ? { ...s, ...p } : s));
 	}
@@ -505,6 +512,7 @@
 							onOpen={(f) =>
 								projects.has(f.id) ? onOpenUnit?.(f.id, f.slug, true) : (view.state.folder = f.id)}
 							onOpenNewTab={(f) => onOpenUnit?.(f.id, f.slug, true)}
+							onMakeProject={onMakeProject && ((f) => onMakeProject(f.id, f.slug))}
 							onChanged={loadFolders}
 							bind:showAll={foldersShowAll}
 							onHidden={(n) => (foldersHidden = n)}
@@ -519,6 +527,7 @@
 						{scope}
 						autoFocus={false}
 						reorderable={false}
+						moveable={dropTarget}
 						limit={LIMIT}
 						onTotal={(n) => (todoTotal = n)}
 					/>
@@ -530,6 +539,7 @@
 						{scope}
 						autoFocus={false}
 						reorderable={false}
+						moveable={dropTarget}
 						limit={LIMIT}
 						onTotal={(n) => (notesTotal = n)}
 					/>

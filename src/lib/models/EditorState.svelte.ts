@@ -481,6 +481,8 @@ class EditorState {
 
 	openView(view: View) {
 		const existing = this.tabs.find((t) => TabState.idOf(t.content) === view.id);
+		// one tab per project: an open one moves to the folder asked for
+		if (existing?.content.type === 'view') existing.content.view.state.folder = view.state.folder;
 		const tab = existing ?? this.openTab(TabState.forView(view));
 		this.focusTab({ kind: 'tab', id: tab.id });
 	}

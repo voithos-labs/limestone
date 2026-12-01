@@ -90,6 +90,7 @@
 			else if (next.content.type === 'view') editor.showViewInTab(tab, next.content.view);
 			return;
 		}
+		if (next.content.type === 'view') return editor.openView(next.content.view);
 		editor.focusTab({ kind: 'tab', id: editor.openTab(next).id });
 	}
 
@@ -184,7 +185,7 @@
 				run: async (newTab) => {
 					const g = isFolder ? await Folder.fromID(r.id) : await Tag.fromID(r.id);
 					g.touch();
-					openContent(TabState.forView(await View.forUnit(g.id, g.slug)), newTab);
+					openContent(TabState.forView(await View.forPlace(g.id, g.slug)), newTab);
 				}
 			};
 		}
