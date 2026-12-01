@@ -68,7 +68,7 @@
 		Eye,
 		EyeOff
 	} from '@lucide/svelte';
-	import NewFab from '../views/NewFab.svelte';
+	import NewFab, { fabContextMenu } from '../views/NewFab.svelte';
 	import { createInView } from '#lib/views/FaceRows.svelte.js';
 
 	let {
@@ -550,6 +550,8 @@
 		return items;
 	});
 
+	const fabShown = $derived(showNewFab && !docked && fabItems.length > 0);
+
 	async function newDoc(todo: boolean) {
 		try {
 			const id = await createInView(view, todo);
@@ -791,6 +793,8 @@
 			class:restoring={restoringScroll}
 			bind:this={bodyEl}
 			onscroll={bodyScroll}
+			role="presentation"
+			oncontextmenu={(e) => fabShown && fabContextMenu(e, fabItems, onFabSelect, '.view-top')}
 		>
 			<div class="view-top">
 				{#if view.cover && !view.coverHidden}
@@ -918,7 +922,7 @@
 
 		<ScrollThumb scroller={bodyEl} top={20} />
 
-		{#if showNewFab && !docked && fabItems.length}
+		{#if fabShown}
 			<NewFab items={fabItems} onSelect={onFabSelect} bind:el={fabEl} />
 		{/if}
 	{/if}

@@ -48,9 +48,8 @@
 	import SourceDialog from '../dialogs/SourceDialog.svelte';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import FolderChips from '../views/FolderChips.svelte';
-	import NewFab from '../views/NewFab.svelte';
+	import NewFab, { fabContextMenu } from '../views/NewFab.svelte';
 	import { undoKey } from '#lib/views/FaceRows.svelte.js';
-	import { contextMenu } from '#lib/overlays.svelte.js';
 	import { createInView } from '#lib/views/FaceRows.svelte.js';
 	import {
 		ChevronRight,
@@ -393,21 +392,6 @@
 		else void newDoc(value === 'new-todo');
 	}
 
-	// the blank page is the FAB's menu, where the pointer is
-	function onBodyContextMenu(e: MouseEvent) {
-		if ((e.target as Element).closest('.head, button, input, a')) return;
-		e.preventDefault();
-		contextMenu.show(
-			e.clientX,
-			e.clientY,
-			fabItems.map((it) => ({
-				label: it.label,
-				icon: it.icon,
-				action: () => onFabSelect(it.value)
-			}))
-		);
-	}
-
 	let confirmingDelete = $state(false);
 	$effect(() => {
 		if (!menuOpen) confirmingDelete = false;
@@ -535,7 +519,7 @@
 			class="body"
 			class:bare
 			bind:this={bodyEl}
-			oncontextmenu={onBodyContextMenu}
+			oncontextmenu={(e) => fabContextMenu(e, fabItems, onFabSelect, '.head')}
 			role="presentation"
 		>
 			<div class="inner" class:bare>

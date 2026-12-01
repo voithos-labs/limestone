@@ -1,7 +1,27 @@
+<script module lang="ts">
+	import { contextMenu, type MenuItem } from '#lib/overlays.svelte.js';
+
+	// a right-click on the page's empty space (outside `chrome`) opens the fab's menu
+	export function fabContextMenu(
+		e: MouseEvent,
+		items: MenuItem[],
+		onSelect: (value: string) => void,
+		chrome: string
+	) {
+		const skip = `${chrome}, button, input, textarea, a, [contenteditable]`;
+		if (!items.length || (e.target as Element).closest(skip)) return;
+		e.preventDefault();
+		contextMenu.show(
+			e.clientX,
+			e.clientY,
+			items.map((it) => ({ label: it.label, icon: it.icon, action: () => onSelect(it.value) }))
+		);
+	}
+</script>
+
 <script lang="ts">
 	import { Plus } from '@lucide/svelte';
 	import Menu from '../ui/Menu.svelte';
-	import type { MenuItem } from '#lib/overlays.svelte.js';
 
 	let {
 		items,
