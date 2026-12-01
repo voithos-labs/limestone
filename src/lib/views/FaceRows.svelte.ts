@@ -1,4 +1,11 @@
-import { reportError, addSourceRequest, toasts, mark, undoHint } from '#lib/overlays.svelte.js';
+import {
+	reportError,
+	addSourceRequest,
+	toasts,
+	mark,
+	undoHint,
+	manualSortPrompt
+} from '#lib/overlays.svelte.js';
 import { lastHistoryText } from '#lib/services/history.js';
 import View, {
 	type FilterNode,
@@ -10,7 +17,9 @@ import View, {
 	isLeafActive,
 	isManualSort,
 	isStatusField,
+	MANUAL_SORT,
 	TODO_DONE,
+	TODO_STATUS,
 	ViewFace,
 	type FilterLeaf
 } from '#lib/models/View.svelte.js';
@@ -21,9 +30,16 @@ import {
 	firstStatus,
 	statusIsDone,
 	statusOf,
-	listInlineByDefault
+	listInlineByDefault,
+	fieldLabel
 } from '#lib/views/fieldValue.js';
 import { select } from '#lib/services/db.js';
+import {
+	deleteSourceAsset,
+	importSourceAssetBytes,
+	MIME_EXTS,
+	encodeDestination
+} from '#lib/services/assets.js';
 import { searchDocuments, type SearchResult } from '#lib/services/search.js';
 import {
 	getDefaultSourceId,
@@ -335,23 +351,53 @@ export class FaceRows {
 
 	// ── Mutations ────────────────────────────────────────────────────────────
 	// a field the view filters on changes membership: the row may be leaving
+	private readers(fieldId: string): string[] {
+		return fieldId === TODO_DONE ? [fieldId, TODO_STATUS] : [fieldId];
+	}
+
 	fieldFiltersView(fieldId: string): boolean {
+		const ids = this.readers(fieldId);
 		const hit = (n: FilterNode): boolean =>
 			'children' in n
 				? n.children.some(hit)
-				: n.field_id === fieldId && isLeafActive(n.op, n.value);
+				: ids.includes(n.field_id) && isLeafActive(n.op, n.value);
 		return hit(this.view().filter) || hit(this.face().additive_filter);
 	}
 
 	// a field the view filters or sorts on changes membership or order, so reload after
 	fieldAffectsView(fieldId: string): boolean {
-		return this.fieldFiltersView(fieldId) || this.face().sort.some((s) => s.field_id === fieldId);
+		const ids = this.readers(fieldId);
+		return this.fieldFiltersView(fieldId) || this.face().sort.some((s) => ids.includes(s.field_id));
 	}
 
 	// the rows as the reader dragged them; the face's owner persists the order
 	reorder(ids: string[]): void {
 		const byId = new Map(this.rows.map((r) => [r.id, r]));
 		this.rows = ids.map((id) => byId.get(id)).filter((r): r is MemberRow => !!r);
+	}
+
+	offerManualSort(ids: string[]): void {
+		if (ids.every((id, i) => id === this.rows[i]?.id)) return;
+		const view = this.view();
+		const face = this.face();
+		const field = view.fields.find((f) => f.id === face.sort[0]?.field_id);
+		manualSortPrompt.blocked(face.id, field ? fieldLabel(field) : null, () => {
+			const prevIds = this.rows.map((r) => r.id);
+			const prevOrder = face.config.order as string[] | undefined;
+			const prevSort = face.sort.map((k) => ({ ...k }));
+			const apply = async (list: string[], order: string[] | undefined, sort: SortKey[]) => {
+				this.reorder(list);
+				face.config.order = order;
+				face.sort = sort;
+			};
+			const manual: SortKey[] = [{ field_id: MANUAL_SORT, direction: 'asc' }];
+			history.push(view.id, {
+				back: () => apply(prevIds, prevOrder, prevSort),
+				forward: () => apply(ids, ids, manual),
+				label: 'Switched to manual order'
+			});
+			apply(ids, ids, manual);
+		});
 	}
 
 	patchRow(id: string, patch: Partial<MemberRow>): void {
@@ -617,26 +663,47 @@ export class FaceRows {
 		return MarkdownHandle.pathTaken(source, rel).catch(() => false);
 	}
 
-	async create(title = '', values: Record<string, unknown> = {}): Promise<string | null> {
+	async create(
+		title = '',
+		values: Record<string, unknown> = {},
+		images: Blob[] = [],
+		text = ''
+	): Promise<string | null> {
 		const source = this.creationSource();
 		if (!source) {
 			addSourceRequest.open();
 			return null;
 		}
+		const imported: string[] = [];
+		let created = false;
 		try {
+			for (const image of images) {
+				imported.push(
+					await importSourceAssetBytes(
+						source.id,
+						await image.arrayBuffer(),
+						MIME_EXTS[image.type] ?? 'png'
+					)
+				);
+			}
+			const body = [text, ...imported.map((p) => `![](${encodeDestination(p)})`)]
+				.filter(Boolean)
+				.join('\n\n');
 			const ctx = this.createCtx;
 			const status = this.view().fields.find((f) => isStatusField(f));
 			if (status && status.name in values && statusIsDone(status, String(values[status.name])))
 				values = { ...values, done: true };
 			ctx.fieldValues = { ...ctx.fieldValues, ...values };
-			const doc = await createFromContext(this.view(), ctx, source, title);
+			const doc = await createFromContext(this.view(), ctx, source, title, body);
+			created = true;
 			await this.load(true);
 			return doc.id;
 		} catch (e) {
+			if (!created) for (const p of imported) void deleteSourceAsset(source.id, p).catch(() => {});
 			reportError(
 				e,
 				title ? `${mark('note', title)} couldn't be created.` : "The new note couldn't be created.",
-				() => this.create(title, values)
+				() => this.create(title, values, images, text)
 			);
 			return null;
 		}
@@ -662,10 +729,12 @@ async function createFromContext(
 	view: View,
 	ctx: CreateContext,
 	source: Source,
-	title: string
+	title: string,
+	body = ''
 ): Promise<MarkdownHandle> {
 	const doc = await MarkdownHandle.createFromTitle(source, {
 		title: title.trim() || 'Untitled',
+		body,
 		dir: ctx.folderGroupId ? folderPath(ctx.folderGroupId) : '',
 		groupIds: [...ctx.tagGroupIds],
 		properties: seedProperties(view.fields, ctx.fieldValues)
@@ -694,6 +763,38 @@ export async function createInView(view: View, todo = false): Promise<string | n
 	const source = sourceFor(ctx, sources, folders, defaultSourceId);
 	if (!source) return null;
 	return (await createFromContext(view, ctx, source, '')).id;
+}
+
+export class PastedImages {
+	items: { blob: Blob; url: string }[] = $state.raw([]);
+
+	get blobs(): Blob[] {
+		return this.items.map((i) => i.blob);
+	}
+
+	take(e: ClipboardEvent): void {
+		const data = e.clipboardData;
+		if (!data || data.types.includes('text/plain')) return;
+		const images = [...data.files].filter((f) => f.type in MIME_EXTS);
+		if (images.length === 0) return;
+		e.preventDefault();
+		this.items = [
+			...this.items,
+			...images.map((blob) => ({ blob, url: URL.createObjectURL(blob) }))
+		];
+	}
+
+	remove(index: number): void {
+		const gone = this.items[index];
+		if (!gone) return;
+		URL.revokeObjectURL(gone.url);
+		this.items = this.items.filter((_, i) => i !== index);
+	}
+
+	clear(): void {
+		for (const i of this.items) URL.revokeObjectURL(i.url);
+		this.items = [];
+	}
 }
 
 export interface CreateContext {

@@ -2,7 +2,21 @@ import View, { ViewFace, type ViewFieldType } from '#lib/models/View.svelte.js';
 import EditorState, { TabState } from '#lib/models/EditorState.svelte.js';
 import { exists } from '@tauri-apps/plugin-fs';
 import { listSources, sourceName } from '#lib/models/Source.js';
-import { folderIdPath, folderIdSource } from '#lib/models/Folder.js';
+import { folderIdPath, folderIdSource, isSourceRoot } from '#lib/models/Folder.js';
+import type { MenuEntry } from '#lib/overlays.svelte.js';
+import {
+	Bookmark,
+	Copy,
+	Crop,
+	ExternalLink,
+	Eye,
+	EyeOff,
+	ImageUp,
+	Pencil,
+	Settings,
+	Trash2,
+	X
+} from '@lucide/svelte';
 import type { SearchResult } from '#lib/services/search.js';
 
 // The project face's sections: which are shown, in what order, folded or not. Kept on the
@@ -149,4 +163,76 @@ export class DocPicker {
 		this.open = false;
 		this.onPick?.(id);
 	}
+}
+
+export function projectMenuItems(view: View, confirmingDelete: boolean): MenuEntry[] {
+	const unitKind = view.unit?.startsWith('folder:')
+		? 'folder'
+		: view.unit?.startsWith('tag:')
+			? 'tag'
+			: null;
+	const unitIsRoot = unitKind === 'folder' && isSourceRoot(view.unit!);
+	const items: MenuEntry[] = [];
+	const cover: MenuEntry[] = !view.cover
+		? [{ value: 'add-cover', label: 'Add cover', icon: ImageUp }]
+		: view.coverHidden
+			? [{ value: 'show-cover', label: 'Show cover', icon: Eye }]
+			: [
+					{ value: 'crop-cover', label: 'Adjust cover', icon: Crop },
+					{ value: 'add-cover', label: 'Replace cover', icon: ImageUp },
+					{ value: 'hide-cover', label: 'Hide cover', icon: EyeOff },
+					{ value: 'remove-cover', label: 'Remove cover', icon: X }
+				];
+	if (unitKind) {
+		// making things is the fab's job; in a project this menu holds the place underneath
+		// and the project on top of it, so the place gets named
+		items.push({
+			kind: 'divider',
+			section: unitIsRoot ? 'Source' : unitKind === 'folder' ? 'Folder' : 'Tag'
+		});
+		if (unitIsRoot) {
+			items.push({ value: 'configure', label: 'Configure source', icon: Settings });
+		} else {
+			items.push({ value: 'rename', label: 'Rename', icon: Pencil });
+		}
+		if (unitKind === 'folder') {
+			items.push({ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink });
+		}
+		items.push({ kind: 'divider' });
+		items.push(...cover);
+		items.push(
+			view.temporary
+				? { value: 'project', label: 'Turn into project', icon: Bookmark }
+				: { value: 'unproject', label: 'Stop being a project', icon: Bookmark }
+		);
+		items.push({ kind: 'divider' });
+		{
+			const what = unitIsRoot ? 'source' : unitKind === 'folder' ? 'folder' : 'tag';
+			const verb = unitIsRoot ? 'remove' : 'delete';
+			items.push(
+				confirmingDelete
+					? {
+							value: 'confirm-delete',
+							label: `Confirm ${verb}`,
+							icon: Trash2,
+							danger: true
+						}
+					: {
+							value: 'delete',
+							label: `${verb[0].toUpperCase()}${verb.slice(1)} ${what}`,
+							icon: Trash2,
+							keepOpen: true
+						}
+			);
+		}
+		return items;
+	}
+	items.push(...cover);
+	items.push({ value: 'duplicate', label: 'Duplicate view', icon: Copy });
+	items.push(
+		confirmingDelete
+			? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
+			: { value: 'delete', label: 'Delete view', icon: Trash2, keepOpen: true }
+	);
+	return items;
 }

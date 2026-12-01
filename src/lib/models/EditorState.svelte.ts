@@ -86,6 +86,7 @@ export class TabState {
 	history: Visit[] = $state([]);
 	forward: Visit[] = $state([]);
 	detail: string | null = $state(null);
+	pageNav?: { back: () => boolean; forward: () => boolean };
 
 	constructor(
 		content: TabContent,
@@ -512,6 +513,7 @@ class EditorState {
 	}
 
 	goBack(tab: TabState) {
+		if (tab.pageNav?.back()) return;
 		const prev = tab.history.pop();
 		if (!prev) return;
 		tab.forward.push({ content: tab.content, state: tab.state });
@@ -519,6 +521,7 @@ class EditorState {
 	}
 
 	goForward(tab: TabState) {
+		if (tab.pageNav?.forward()) return;
 		const next = tab.forward.pop();
 		if (!next) return;
 		tab.history.push({ content: tab.content, state: tab.state });
@@ -529,7 +532,7 @@ class EditorState {
 		const id = TabState.idOf(content);
 		const open = this.tabs.find((t) => !t.detail && TabState.idOf(t.content) === id);
 		if (open) return this.focusTab({ kind: 'tab', id: open.id });
-		let tab = this.tabs.find((t) => t.detail);
+		let tab = this.tabs.find((t) => t.detail === origin);
 		if (!tab) {
 			tab = new TabState(content, TabState.recall(content), false, uuidv4());
 			this.openTab(tab);

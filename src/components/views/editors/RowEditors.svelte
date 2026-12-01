@@ -1,6 +1,7 @@
 <script lang="ts">
 	import {
 		ArrowUpRight,
+		CircleDashed,
 		Columns2,
 		FolderInput,
 		RotateCcw,
@@ -13,17 +14,18 @@
 	import type { MemberRow, ViewField } from '#lib/models/View.svelte.js';
 	import type Tag from '#lib/models/Tag.js';
 	import type { FaceRows, RowTag } from '#lib/views/FaceRows.svelte.js';
-	import { folderDir, rawStatefulValue } from '#lib/views/fieldValue.js';
+	import { isStatusField } from '#lib/models/View.svelte.js';
+	import { contextMenu, type CtxEntry } from '#lib/overlays.svelte.js';
+	import { folderDir, rawStatefulValue, statusOf, statusOptions } from '#lib/views/fieldValue.js';
 	import { folderId } from '#lib/models/Folder.js';
 	import { moveInto } from '#lib/views/move.svelte.js';
 	import CellEditor from './CellEditor.svelte';
 	import CellTextEditor from './CellTextEditor.svelte';
 	import TagMenu from './TagMenu.svelte';
-	import Menu from '../../ui/Menu.svelte';
 	import MoveDialog from '../../dialogs/MoveDialog.svelte';
 
 	// The popovers a face needs once, whatever it draws its rows as: the value editor, the tag
-	// menu, and the row menu (from a button, or at the pointer on right-click)
+	// menu, and the row menu at the pointer on right-click
 	let {
 		view,
 		rows,
@@ -102,86 +104,100 @@
 	}
 
 	// ── Row menu ───────────────────────────────────────────────────────────────
-	let menuOpen = $state(false);
-	let menuAnchor: HTMLElement | null = $state(null);
 	let menuRowId: string | null = $state(null);
-	let ctxEl: HTMLElement | null = $state(null);
-	let ctxPos: { x: number; y: number } = $state({ x: 0, y: 0 });
-	const menuIsTodo = $derived(!!menuRowId && rows.tagSlugsFor(menuRowId).includes('todo'));
-	const menuRow = $derived(rows.rows.find((r) => r.id === menuRowId));
 	let confirmDelete = $state(false);
 	$effect(() => {
-		if (!menuOpen) confirmDelete = false;
+		if (!contextMenu.open) {
+			menuRowId = null;
+			confirmDelete = false;
+		}
 	});
-	const menuItems = $derived(
-		menuRow?.deleted_at
-			? [
-					{ value: 'open', label: 'Open', icon: ArrowUpRight },
-					{ value: 'restore', label: 'Restore', icon: RotateCcw },
-					{ kind: 'divider' as const },
-					confirmDelete
-						? {
-								value: 'confirm-purge',
-								label: 'Confirm delete forever',
-								icon: Trash2,
-								danger: true
-							}
-						: { value: 'delete', label: 'Delete forever', icon: Trash2, keepOpen: true }
-				]
-			: [
-					{ value: 'open', label: 'Open', icon: ArrowUpRight },
-					{ value: 'open-tab', label: 'Open in new tab', icon: SquareArrowOutUpRight },
-					{ value: 'open-side', label: 'Open to the side', icon: Columns2 },
-					{ kind: 'divider' as const },
-					...(menuRow
-						? [
-								{ value: 'move', label: 'Move to…', icon: FolderInput },
-								menuIsTodo
-									? { value: 'untodo', label: 'Remove from #todo', icon: SquareMinus }
-									: { value: 'todo', label: 'Add to #todo', icon: SquareCheck },
-								{ kind: 'divider' as const }
-							]
-						: []),
-					confirmDelete
-						? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
-						: { value: 'delete', label: 'Delete', icon: Trash2, keepOpen: true }
-				]
-	);
+	const statusField = $derived(view.fields.find((f) => isStatusField(f)));
 
-	// from a button it hangs off the button; from a right-click it opens at the pointer
+	function rowMenu(rowId: string): CtxEntry[] {
+		const row = rows.rows.find((r) => r.id === rowId);
+		if (!row) return [];
+		if (row.deleted_at)
+			return [
+				{ label: 'Open', icon: ArrowUpRight, action: () => onOpen?.(rowId) },
+				{ label: 'Restore', icon: RotateCcw, action: () => rows.restoreRow(rowId) },
+				{ divider: true },
+				confirmDelete
+					? {
+							label: 'Confirm delete forever',
+							icon: Trash2,
+							danger: true,
+							action: () => rows.purge(rowId)
+						}
+					: {
+							label: 'Delete forever',
+							icon: Trash2,
+							keepOpen: true,
+							action: () => (confirmDelete = true)
+						}
+			];
+		const isTodo = rows.tagSlugsFor(rowId).includes('todo');
+		const status = statusField;
+		const current = status ? statusOf(row, status) : '';
+		return [
+			{ label: 'Open', icon: ArrowUpRight, action: () => onOpen?.(rowId) },
+			{
+				label: 'Open in new tab',
+				icon: SquareArrowOutUpRight,
+				action: () => onOpen?.(rowId, true)
+			},
+			{ label: 'Open to the side', icon: Columns2, action: () => onOpen?.(rowId, 'side') },
+			{ divider: true },
+			{
+				label: 'Move to…',
+				icon: FolderInput,
+				action: () => {
+					moving = row;
+					moveOpen = true;
+				}
+			},
+			...(isTodo && status
+				? [
+						{
+							label: 'Set status',
+							icon: CircleDashed,
+							children: statusOptions(status).map((o) => ({
+								label: o.value,
+								pill: o.color,
+								checked: o.value === current,
+								action: () => rows.writeCell(row, status, o.value)
+							}))
+						}
+					]
+				: []),
+			isTodo
+				? {
+						label: 'Remove from #todo',
+						icon: SquareMinus,
+						action: () => rows.setTag(rowId, 'todo', false)
+					}
+				: {
+						label: 'Add to #todo',
+						icon: SquareCheck,
+						action: () => rows.setTag(rowId, 'todo', true)
+					},
+			{ divider: true },
+			confirmDelete
+				? {
+						label: 'Confirm delete',
+						icon: Trash2,
+						danger: true,
+						action: () => rows.delete(rowId)
+					}
+				: { label: 'Delete', icon: Trash2, keepOpen: true, action: () => (confirmDelete = true) }
+		];
+	}
+
 	export function menu(e: MouseEvent, rowId: string) {
 		e.preventDefault();
 		e.stopPropagation();
-		if (e.type === 'contextmenu') {
-			ctxPos = { x: e.clientX, y: e.clientY };
-			menuAnchor = ctxEl;
-		} else {
-			menuAnchor = e.currentTarget as HTMLElement;
-		}
 		menuRowId = rowId;
-		menuOpen = true;
-	}
-
-	async function onMenuSelect(value: string) {
-		if (value === 'delete') {
-			confirmDelete = true;
-			return;
-		}
-		menuOpen = false;
-		const rowId = menuRowId;
-		menuRowId = null;
-		if (!rowId) return;
-		if (value === 'open') onOpen?.(rowId);
-		else if (value === 'open-tab') onOpen?.(rowId, true);
-		else if (value === 'open-side') onOpen?.(rowId, 'side');
-		else if (value === 'move') {
-			moving = rows.rows.find((r) => r.id === rowId) ?? null;
-			moveOpen = !!moving;
-		} else if (value === 'todo') await rows.setTag(rowId, 'todo', true);
-		else if (value === 'untodo') await rows.setTag(rowId, 'todo', false);
-		else if (value === 'confirm-delete') await rows.delete(rowId);
-		else if (value === 'restore') await rows.restoreRow(rowId);
-		else if (value === 'confirm-purge') await rows.purge(rowId);
+		contextMenu.show(e.clientX, e.clientY, () => rowMenu(rowId));
 	}
 
 	// ── Move: kept apart, a reload can drop the row ────────────────────────────
@@ -195,7 +211,7 @@
 	// a reload can drop the row a popover was opened on
 	$effect(() => {
 		const ids = new Set(rows.rows.map((r) => r.id));
-		if (menuOpen && menuRowId && !ids.has(menuRowId)) menuOpen = false;
+		if (menuRowId && !ids.has(menuRowId)) contextMenu.close();
 		if (tagMenuOpen && tagRowId && !ids.has(tagRowId)) tagMenuOpen = false;
 		if (editOpen && editing && !ids.has(editing.rowId)) editOpen = false;
 	});
@@ -241,22 +257,3 @@
 		onMove={moveTo}
 	/>
 {/if}
-
-<span class="ctx-anchor" bind:this={ctxEl} style:top="{ctxPos.y}px" style:left="{ctxPos.x}px"
-></span>
-<Menu
-	bind:open={menuOpen}
-	anchor={menuAnchor}
-	items={menuItems}
-	onSelect={onMenuSelect}
-	minWidth={160}
-/>
-
-<style>
-	.ctx-anchor {
-		position: fixed;
-		width: 0;
-		height: 0;
-		pointer-events: none;
-	}
-</style>

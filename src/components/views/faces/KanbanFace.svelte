@@ -6,7 +6,7 @@
 	import { statusOf } from '#lib/views/fieldValue.js';
 	import { history, PreviewCache, type Preview } from '#lib/views/FaceRows.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
-	import { FaceRows } from '#lib/views/FaceRows.svelte.js';
+	import { FaceRows, PastedImages } from '#lib/views/FaceRows.svelte.js';
 	import {
 		rawStatefulValue,
 		statefulValue,
@@ -327,6 +327,7 @@
 	let newTitle = $state('');
 	let newEl: HTMLInputElement | null = $state(null);
 	let creating = false;
+	const pasted = new PastedImages();
 
 	function seedFor(col: Col): Record<string, unknown> {
 		const f = colField;
@@ -346,9 +347,10 @@
 		if (creating) return;
 		creating = true;
 		try {
-			const id = await rows.create(title, values);
+			const id = await rows.create(title, values, open ? [] : pasted.blobs);
 			if (!id) return;
 			newTitle = '';
+			if (!open) pasted.clear();
 			if (open) onOpenRow?.(id);
 			else {
 				await tick();
@@ -380,7 +382,10 @@
 			if (newTitle.trim()) createCard(newTitle, false, values);
 		} else if (e.key === 'Escape') {
 			newTitle = '';
+			pasted.clear();
 			(e.currentTarget as HTMLInputElement).blur();
+		} else if (e.key === 'Backspace' && !newTitle) {
+			pasted.remove(pasted.items.length - 1);
 		}
 	}
 
@@ -428,7 +433,6 @@
 	// ── Fit: the board fills what's left of the page, and its columns scroll ────
 	let boardEl: HTMLDivElement | null = $state(null);
 	let boardH = $state(0);
-	let wide = $state(false);
 	let avail = $state(Infinity);
 	const need = $derived(columns.reduce((w, c) => w + (collapsed.has(c.key) ? 36 : 220) + 12, -12));
 	const tight = $derived(need > avail);
@@ -487,7 +491,6 @@
 		const box = boardEl.parentElement;
 		const column = box?.parentElement?.parentElement;
 		if (box && column) {
-			wide = box.getBoundingClientRect().left < column.getBoundingClientRect().left + 47;
 			const max = parseFloat(getComputedStyle(column).maxWidth) || column.clientWidth;
 			avail = column.clientWidth - 96 + 2 * Math.max(0, (s.clientWidth - max) / 2 + 24);
 		}
@@ -683,7 +686,7 @@
 			face.config.order = order;
 		};
 		const manual = isManualSort(face);
-		if (!manual && to.col === d.home) return;
+		if (!manual && to.col === d.home) return rows.offerManualSort(ids);
 		history.group(view.id, () => {
 			if (manual) {
 				history.push(view.id, {
@@ -989,9 +992,6 @@
 
 <div class="board-wrap" class:tight>
 	<div class="board-box">
-		{#if wide}
-			<div class="rule"></div>
-		{/if}
 		<div
 			class="board"
 			class:dragging={!!dragId || !!colDragKey}
@@ -1134,11 +1134,29 @@
 														bind:this={newEl}
 														use:nameGuard
 														onkeydown={(e) => onNewKey(e, values)}
+														onpaste={(e) => pasted.take(e)}
 														onblur={() => {
-															if (!newTitle.trim()) summoned = null;
+															if (!newTitle.trim() && !pasted.items.length) summoned = null;
 														}}
 													/>
 												</span>
+												{#if pasted.items.length}
+													<span class="new-pics">
+														{#each pasted.items as pic, i (pic.url)}
+															<button
+																class="new-pic"
+																type="button"
+																tabindex="-1"
+																title="Remove image"
+																aria-label="Remove image"
+																onmousedown={(e) => e.preventDefault()}
+																onclick={() => pasted.remove(i)}
+															>
+																<img src={pic.url} alt="" />
+															</button>
+														{/each}
+													</span>
+												{/if}
 												{#if newTitle.trim() && !titleTaken}
 													<span class="new-hint">
 														<CornerDownLeft size={12} strokeWidth={1.75} />
@@ -1218,12 +1236,6 @@
 		min-width: calc(100% - 2 * var(--ext));
 		max-width: 100%;
 		margin: 0 auto;
-	}
-
-	.rule {
-		height: 1px;
-		margin: 4px 0 20px;
-		background: var(--chip-divider);
 	}
 
 	/* native bars are hidden; each column and the board's bottom edge draw a hairline thumb */
@@ -1576,6 +1588,35 @@
 		text-decoration: underline;
 		text-decoration-color: var(--error-fg);
 		text-underline-offset: 3px;
+	}
+
+	.new-pics {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		flex-shrink: 0;
+	}
+
+	.new-pic {
+		width: 20px;
+		height: 20px;
+		padding: 0;
+		border: 1px solid var(--color-border);
+		border-radius: 4px;
+		background: var(--chip-bg);
+		overflow: hidden;
+		cursor: pointer;
+	}
+
+	.new-pic img {
+		display: block;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+
+	.new-pic:hover img {
+		opacity: 0.5;
 	}
 
 	.new-hint {

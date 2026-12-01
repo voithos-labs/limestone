@@ -12,6 +12,7 @@ const BM25_SATURATION = 5.0;
 const BODY_QUALITY_CAP = 0.9;
 const PHRASE_BONUS = 0.15;
 const PHRASE_QUALITY_CAP = 0.95;
+const EXACT_TITLE_QUALITY = 1.5;
 const RECENCY_WEIGHT = 0.5;
 const RECENCY_SCALE_DAYS = 7;
 const RECENCY_DEFAULT_DAYS = 365;
@@ -185,7 +186,14 @@ function titleQuality(title: string, query: string): { quality: number; indices:
 	}
 	if (start < 0) return null;
 	const wordStart = start === 0 || !/[\p{L}\p{N}]/u.test(chars[start - 1]);
-	const quality = needle.length === chars.length ? 1 : start === 0 ? 0.9 : wordStart ? 0.8 : 0.6;
+	const quality =
+		needle.length === chars.length
+			? EXACT_TITLE_QUALITY
+			: start === 0
+				? 0.9
+				: wordStart
+					? 0.8
+					: 0.6;
 	return { quality, indices: Array.from({ length: needle.length }, (_, i) => start + i) };
 }
 

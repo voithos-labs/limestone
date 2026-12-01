@@ -68,7 +68,7 @@ import { resolveRelativeDate, wallClockToMs } from '#lib/views/dateFormat.js';
 import { appSettings, foldersHidden } from '#lib/models/Settings.svelte.js';
 
 export type ViewFaceType =
-	'list' | 'masonry' | 'dashboard' | 'doc' | 'kanban' | 'calendar' | 'pinned' | 'journal';
+	'list' | 'masonry' | 'feed' | 'dashboard' | 'doc' | 'kanban' | 'calendar' | 'pinned' | 'journal';
 
 interface ViewFaceJSON {
 	id: string;
@@ -84,6 +84,7 @@ interface ViewFaceJSON {
 const FACE_TYPE_LABEL: Record<ViewFaceType, string> = {
 	list: 'List',
 	masonry: 'Masonry',
+	feed: 'Feed',
 	dashboard: 'Dashboard',
 	doc: 'Document',
 	kanban: 'Board',
@@ -558,11 +559,24 @@ function resolveColumn(field: ViewField): string {
 		case 'tags':
 			throw new Error(`tags field has no scalar column; handle separately`);
 		default: {
+			if (isStatusField(field)) return statusColumn(field);
 			const value = `json_extract(d.properties, ${propPath(field)})`;
 			if (!field.unit?.startsWith('folder:')) return value;
 			return `CASE WHEN ${unitScopeSql(field.unit)} THEN ${value} END`;
 		}
 	}
+}
+
+function statusColumn(field: ViewField): string {
+	const raw = `json_extract(d.properties, ${propPath(field)})`;
+	const done = `json_extract(d.properties, ${propPath({ ...field, id: TODO_DONE, name: 'done' })})`;
+	const side = (isDone: boolean) => {
+		const values = liveStatuses.filter((o) => o.done === isDone).map((o) => sqlLit(o.value));
+		const first = values[0] ?? sqlLit(isDone ? 'done' : 'todo');
+		if (values.length === 0) return first;
+		return `CASE WHEN ${raw} IN (${values.join(', ')}) THEN ${raw} ELSE ${first} END`;
+	};
+	return `CASE WHEN ${done} = 1 THEN ${side(true)} ELSE ${side(false)} END`;
 }
 
 function sqlLit(s: string): string {

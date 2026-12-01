@@ -8,7 +8,7 @@
 		ViewField
 	} from '#lib/models/View.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
-	import { FaceRows } from '#lib/views/FaceRows.svelte.js';
+	import { FaceRows, PastedImages } from '#lib/views/FaceRows.svelte.js';
 	import { PreviewCache, type Preview } from '#lib/views/FaceRows.svelte.js';
 	import { rawStatefulValue, valueFor, fieldLabel } from '#lib/views/fieldValue.js';
 	import { isStatusField, isManualSort, saveStatuses } from '#lib/models/View.svelte.js';
@@ -604,7 +604,7 @@
 		const prevIds = rows.rows.map((r) => r.id);
 		const prevOrder = face.config.order ? [...(face.config.order as string[])] : undefined;
 		const manual = isManualSort(face);
-		if (!manual && target === d.group) return;
+		if (!manual && target === d.group) return rows.offerManualSort(ids);
 		history.group(view.id, () => {
 			if (manual) {
 				pushOrder(prevIds, prevOrder, ids);
@@ -788,6 +788,7 @@
 	let newEl: HTMLInputElement | null = $state(null);
 	let openSlot: string | null = $state(null);
 	let creating = false;
+	const pasted = new PastedImages();
 
 	async function expandSlot(key: string) {
 		openSlot = key;
@@ -799,9 +800,10 @@
 		if (creating) return;
 		creating = true;
 		try {
-			const id = await rows.create(title, values);
+			const id = await rows.create(title, values, open ? [] : pasted.blobs);
 			if (!id) return;
 			newTitle = '';
+			if (!open) pasted.clear();
 			if (open) onOpenRow?.(id);
 			else {
 				await tick();
@@ -834,7 +836,10 @@
 			if (newTitle.trim()) createNote(newTitle, false, values);
 		} else if (e.key === 'Escape') {
 			newTitle = '';
+			pasted.clear();
 			(e.currentTarget as HTMLInputElement).blur();
+		} else if (e.key === 'Backspace' && !newTitle) {
+			pasted.remove(pasted.items.length - 1);
 		}
 	}
 
@@ -897,11 +902,29 @@
 					bind:this={newEl}
 					use:nameGuard
 					onkeydown={(e) => onNewKey(e, values)}
+					onpaste={(e) => pasted.take(e)}
 					onblur={() => {
-						if (!newTitle.trim()) openSlot = null;
+						if (!newTitle.trim() && !pasted.items.length) openSlot = null;
 					}}
 				/>
 			</span>
+			{#if pasted.items.length}
+				<span class="new-pics">
+					{#each pasted.items as pic, i (pic.url)}
+						<button
+							class="new-pic"
+							type="button"
+							tabindex="-1"
+							title="Remove image"
+							aria-label="Remove image"
+							onmousedown={(e) => e.preventDefault()}
+							onclick={() => pasted.remove(i)}
+						>
+							<img src={pic.url} alt="" />
+						</button>
+					{/each}
+				</span>
+			{/if}
 			{#if newTitle.trim() && !titleTaken}
 				<span class="new-hint"><CornerDownLeft size={12} strokeWidth={1.75} />to create</span>
 			{/if}
@@ -1714,6 +1737,35 @@
 		font-size: 14px;
 		white-space: pre;
 		visibility: hidden;
+	}
+
+	.new-pics {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		flex-shrink: 0;
+	}
+
+	.new-pic {
+		width: 20px;
+		height: 20px;
+		padding: 0;
+		border: 1px solid var(--color-border);
+		border-radius: 4px;
+		background: var(--chip-bg);
+		overflow: hidden;
+		cursor: pointer;
+	}
+
+	.new-pic img {
+		display: block;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+	}
+
+	.new-pic:hover img {
+		opacity: 0.5;
 	}
 
 	.new-hint {

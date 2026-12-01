@@ -40,7 +40,7 @@
 		flow?: boolean;
 		scope?: FilterNode | null;
 		queryScope?: FilterNode | null;
-		labels?: { newTitle?: string; empty?: string; create?: string };
+		labels?: { newTitle?: string; empty?: string; create?: string; art?: string };
 		picker?: DocPicker;
 		tab?: TabState;
 		editor?: EditorState;
@@ -97,6 +97,21 @@
 	}
 
 	$effect(() => onSourceReconciled(() => load()));
+
+	function dropRow(id: string | undefined) {
+		if (!id) return;
+		loadGen++;
+		rows = rows.filter((r) => r.id !== id);
+		if (headId === id) headId = null;
+		if (picker?.activeId === id) picker.activeId = rows[0]?.id ?? null;
+	}
+
+	async function bringBack(id: string) {
+		await load();
+		if (!picker) return;
+		pickPinned = !rows.some((r) => r.id === id);
+		picker.activeId = id;
+	}
 
 	// Compiling the scope up front is also how this subscribes: it reads the view filter,
 	// the face filter and the scope, and face.sort orders the list.
@@ -244,6 +259,7 @@
 		.catch(() => {});
 
 	let creating = $state(false);
+	let createdId = $state<string | null>(null);
 	async function createDoc(title?: string) {
 		if (creating) return;
 		creating = true;
@@ -285,6 +301,7 @@
 					.catch(() => {});
 			if (view.state.search) view.state.search = '';
 			await load();
+			createdId = doc.id;
 			picker?.pick(doc.id);
 			onCreated?.(doc.id);
 		} catch (e) {
@@ -325,11 +342,15 @@
 					{findBarAnchor}
 					{dockTarget}
 					showOpenFolder={false}
+					autofocus={docTab.id === createdId}
+					onDeleted={() => dropRow(docTab?.id)}
+					onRestored={(d) => bringBack(d.id)}
 				/>
 			{/if}
 		{/key}
 	{:else if rowsLoaded && !activeDocId}
-		<div class="doc-empty">
+		<div class="doc-empty" class:art={!!labels.art}>
+			{#if labels.art}<pre aria-hidden="true">{labels.art}</pre>{/if}
 			<p>{labels.empty ?? 'No document here'}</p>
 			<button class="create-doc" type="button" disabled={creating} onclick={() => createDoc()}>
 				{labels.create ?? 'Create document'}
@@ -354,6 +375,23 @@
 		gap: 12px;
 		padding-top: 40px;
 		color: var(--color-ui-muted);
+	}
+
+	.doc-empty.art {
+		box-sizing: border-box;
+		min-height: inherit;
+		justify-content: center;
+		padding: 0 0 48px;
+	}
+
+	.doc-empty pre {
+		margin: 0 0 6px;
+		font-family: var(--font-mono);
+		font-size: 11px;
+		line-height: 1.2;
+		white-space: pre;
+		color: var(--color-ui-dulled);
+		user-select: none;
 	}
 
 	.doc-empty p {

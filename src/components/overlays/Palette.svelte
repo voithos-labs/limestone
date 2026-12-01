@@ -499,7 +499,17 @@
 		align-items: flex-start;
 		justify-content: center;
 		padding-top: 15vh;
-		background: rgba(0, 0, 0, 0.32);
+	}
+
+	.overlay::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		background: var(--scrim);
+		-webkit-backdrop-filter: var(--scrim-blur);
+		backdrop-filter: var(--scrim-blur);
+		animation: scrim-in 60ms ease-out;
 	}
 
 	.palette {
@@ -512,7 +522,7 @@
 		border-radius: 12px;
 		background: var(--color-bg);
 		border: 1px solid var(--color-border);
-		box-shadow: var(--menu-shadow);
+		box-shadow: var(--dialog-shadow);
 		font-family: var(--font-ui);
 		font-size: 13px;
 		color: var(--color-text-primary);

@@ -21,6 +21,7 @@
 		value,
 		op = '',
 		sourceId,
+		title,
 		onChange
 	}: {
 		open: boolean;
@@ -28,6 +29,7 @@
 		field: ViewField;
 		value: unknown;
 		op?: string;
+		title?: string;
 		sourceId?: string;
 		onChange: (newValue: unknown) => void;
 	} = $props();
@@ -91,6 +93,7 @@
 		{value}
 		mode="date"
 		relative
+		{title}
 		clearable={field.type === 'date' || opValue !== ''}
 		onChange={(v) => onChange(v)}
 	/>

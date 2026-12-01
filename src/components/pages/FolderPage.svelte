@@ -322,7 +322,7 @@
 	}
 
 	// ── Sections fold; the folded set lives on the tab so it survives navigation ──
-	type SectionId = 'folders' | 'files';
+	type SectionId = 'projects' | 'folders' | 'files';
 	const folded = $derived((tab?.state.folded as Record<string, boolean> | undefined) ?? {});
 
 	function toggleFold(id: SectionId) {
@@ -599,18 +599,23 @@
 				</header>
 
 				{#if projectChildren.length > 0}
-					<div class="strip projects">
-						<FolderChips
-							folders={projectChildren}
-							{projects}
-							cards
-							whereOf={(f) => (query ? relDir(f) : '')}
-							onOpen={openInNewTab}
-							onChanged={loadFolders}
-							bind:selected={selectedFolder}
-							owner={view.id}
-						/>
+					<div class="section-label">
+						{@render fold('projects', 'Projects')}
 					</div>
+					{#if !folded.projects}
+						<div class="strip">
+							<FolderChips
+								folders={projectChildren}
+								{projects}
+								cards
+								whereOf={(f) => (query ? relDir(f) : '')}
+								onOpen={openInNewTab}
+								onChanged={loadFolders}
+								bind:selected={selectedFolder}
+								owner={view.id}
+							/>
+						</div>
+					{/if}
 				{/if}
 
 				{#if plainChildren.length > 0 && !hideFolders}
@@ -731,7 +736,7 @@
 			</div>
 		</div>
 
-		<ScrollThumb scroller={bodyEl} top={20} />
+		<ScrollThumb scroller={bodyEl} top={63} />
 
 		<NewFab items={fabItems} onSelect={onFabSelect} bind:el={fabEl} />
 	{/if}
@@ -792,10 +797,12 @@
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		margin: 0 24px 0 18px;
-		padding: 29px 0 10px 6px;
-		background: linear-gradient(var(--menu-search-divider), var(--menu-search-divider)) bottom
-			right / calc(100% - 6px) 1px no-repeat;
+		position: sticky;
+		top: 0;
+		z-index: 10;
+		padding: 11px 24px;
+		background: var(--color-surface);
+		border-bottom: 1px solid var(--color-bg);
 	}
 
 	.place-icon {
@@ -829,7 +836,7 @@
 		border-radius: 6px;
 		background: transparent;
 		font: inherit;
-		font-size: 17px;
+		font-size: 16px;
 		font-weight: 500;
 		color: var(--color-ui-muted);
 		cursor: pointer;
@@ -874,8 +881,9 @@
 		align-items: center;
 		gap: 7px;
 		height: 32px;
-		flex: 0 1 320px;
+		flex: 1;
 		min-width: 120px;
+		max-width: 720px;
 		margin-left: auto;
 		padding: 0 13px;
 		background: var(--chip-bg);
@@ -974,13 +982,6 @@
 		display: none;
 	}
 
-	/* a folder is a project page, so it takes the project column */
-	.inner {
-		max-width: var(--view-max-width, 1000px);
-		margin: 0 auto;
-		padding: 16px 16px 0 24px;
-	}
-
 	/* an empty folder fills the page so the frog can sit in the middle of what's left */
 	.body.bare {
 		padding-bottom: 0;
@@ -995,10 +996,6 @@
 
 	.strip {
 		margin: 0 24px 6px;
-	}
-
-	.strip.projects {
-		margin-top: 14px;
 	}
 
 	.nothing {

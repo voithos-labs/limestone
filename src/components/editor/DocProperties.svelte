@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { reportError, type ReportError } from '#lib/overlays.svelte.js';
+	import { reportError, ctxMenu, type CtxEntry, type ReportError } from '#lib/overlays.svelte.js';
 	import type Doc from '#lib/models/Doc.js';
 	import View from '#lib/models/View.svelte.js';
 	import type { ViewField, MemberRow } from '#lib/models/View.svelte.js';
@@ -11,13 +11,18 @@
 		isDerived,
 		describeBulkFailure
 	} from '#lib/models/View.svelte.js';
-	import { fieldLabel, withStatefulValue, rawStatefulValue } from '#lib/views/fieldValue.js';
+	import {
+		fieldLabel,
+		withStatefulValue,
+		rawStatefulValue,
+		listPrefixed
+	} from '#lib/views/fieldValue.js';
 	import { getFieldIcon } from '#lib/views/filterDisplay.js';
 	import CellValue from '../views/CellValue.svelte';
 	import CellEditor from '../views/editors/CellEditor.svelte';
 	import CellTextEditor from '../views/editors/CellTextEditor.svelte';
 	import { registerFlush } from '#lib/services/platform.js';
-	import { Box } from '@lucide/svelte';
+	import { Box, Eraser } from '@lucide/svelte';
 	import { onMount, onDestroy, untrack } from 'svelte';
 
 	// The toggle lives in the document header's meta bar, so open state and the
@@ -130,6 +135,21 @@
 		}
 	}
 
+	function propMenu(view: View, field: ViewField): CtxEntry[] {
+		if (!row || isReadOnlyField(field)) return [];
+		const raw = rawStatefulValue(row, field);
+		const filled =
+			raw != null && raw !== '' && raw !== false && !(Array.isArray(raw) && !raw.length);
+		if (!filled) return [];
+		return [
+			{
+				label: `Clear ${fieldLabel(field).toLowerCase()}`,
+				icon: Eraser,
+				action: () => writeCell(view, field, null)
+			}
+		];
+	}
+
 	function onCellClick(e: MouseEvent, view: View, field: ViewField) {
 		if (!row || isReadOnlyField(field)) return;
 		if (field.type === 'boolean') {
@@ -162,15 +182,20 @@
 				</span>
 				{#each entry.fields as field (field.id)}
 					{@const Icon = getFieldIcon(field.type)}
+					{@const raw = rawStatefulValue(row!, field)}
+					{@const filled = raw != null && raw !== '' && !(Array.isArray(raw) && raw.length === 0)}
 					<span class="sep"></span>
 					<button
 						class="prop"
 						type="button"
 						title={fieldLabel(field)}
+						use:ctxMenu={() => propMenu(entry.view, field)}
 						onclick={(e) => onCellClick(e, entry.view, field)}
 					>
 						<Icon size={12} strokeWidth={1.75} />
-						<span class="prop-label">{fieldLabel(field)}</span>
+						{#if !filled || listPrefixed(field.type)}
+							<span class="prop-label">{fieldLabel(field)}</span>
+						{/if}
 						<span class="prop-value"><CellValue {field} row={row!} /></span>
 					</button>
 				{/each}

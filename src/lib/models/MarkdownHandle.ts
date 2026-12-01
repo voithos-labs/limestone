@@ -325,7 +325,7 @@ class MarkdownHandle extends Doc {
 	/**
 	 * Read file from disk, parse frontmatter, return contents
 	 */
-	async loadContent(): Promise<string> {
+	async loadContent(passive = false): Promise<string> {
 		// console.debug('=== PROPS ===');
 		// console.debug(this.properties);
 
@@ -346,10 +346,13 @@ class MarkdownHandle extends Doc {
 
 		await this.adoptFrontmatter(frontmatter, !!error);
 
-		await this.markAccessed();
-
-		this.recordHistory(body);
+		if (!passive) await this.engage(body);
 		return body;
+	}
+
+	async engage(body: string): Promise<void> {
+		await this.markAccessed();
+		this.recordHistory(body);
 	}
 
 	private recordHistory(body: string): void {
