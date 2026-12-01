@@ -1089,7 +1089,12 @@
 	/* a face that wants more than the column (the board) measures the pane through this */
 	.view-body {
 		container-type: inline-size;
-		--view-max-width: 100cqw;
+	}
+
+	@supports (width: 1cqw) {
+		.view-body {
+			--view-max-width: 100cqw;
+		}
 	}
 
 	.view-body.restoring > :global(:not(.view-chrome)) {

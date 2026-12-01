@@ -180,11 +180,12 @@
 		min-height: 96px;
 		border-radius: 12px;
 		background: var(--card-bg);
-		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 7%, transparent);
+		box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
 	}
 
 	:global(:root[data-theme-type='light']) .feed-card {
-		background: color-mix(in srgb, var(--color-text-primary) 2.5%, transparent);
+		background: rgba(0, 0, 0, 0.025);
+		box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.07);
 	}
 
 	.body {
