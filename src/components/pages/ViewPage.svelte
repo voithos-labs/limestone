@@ -865,6 +865,7 @@
 						hasCover={!!view.cover && !view.coverHidden}
 						{docPicker}
 						onOpenNewTab={(id, name) => onOpenUnit(id, name, true)}
+						onOpenUnit={(id, name) => onOpenUnit(id, name)}
 						onMore={(anchor) => {
 							moreAnchor = anchor;
 							moreOpen = true;

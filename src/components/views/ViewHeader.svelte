@@ -3,7 +3,9 @@
 	import { mark } from '#lib/overlays.svelte.js';
 	import type View from '#lib/models/View.svelte.js';
 	import type { ViewField, ViewFieldType } from '#lib/models/View.svelte.js';
-	import { sanitizeName } from '#lib/models/View.svelte.js';
+	import { sanitizeName, enclosingProject, listSavedViewJSON } from '#lib/models/View.svelte.js';
+	import { onSourceReconciled } from '#lib/models/Source.js';
+	import { foldersHidden } from '#lib/models/Settings.svelte.js';
 	import Folder, { folderId, folderIdSource, folderIdPath } from '#lib/models/Folder.js';
 	import Tag, { tagSlug } from '#lib/models/Tag.js';
 	import FaceSwitcher from './FaceSwitcher.svelte';
@@ -53,6 +55,7 @@
 		docPicker,
 		onMore,
 		onOpenNewTab,
+		onOpenUnit,
 		titleProblem = () => null
 	}: {
 		view: View;
@@ -60,6 +63,7 @@
 		docPicker?: DocPicker;
 		onMore?: (anchor: HTMLElement) => void;
 		onOpenNewTab?: (id: string, name: string) => void;
+		onOpenUnit?: (id: string, name: string) => void;
 		titleProblem?: (name: string) => string | null;
 	} = $props();
 
@@ -309,6 +313,32 @@
 				]
 			: [];
 
+	// ── A nested project leads with the project and folders above it ──
+	let above: { id: string; slug: string }[] = $state([]);
+
+	async function loadAbove() {
+		const unit = view.unit;
+		const temporary = view.temporary;
+		const parent =
+			unit && !temporary ? enclosingProject(unit, await listSavedViewJSON()) : undefined;
+		if (!unit || !parent?.unit) return void (above = []);
+		const base = folderIdPath(parent.unit);
+		const mids = foldersHidden()
+			? []
+			: folderIdPath(unit)
+					.slice(base ? base.length + 1 : 0)
+					.split('/')
+					.slice(0, -1);
+		const at = (i: number) => [base, ...mids.slice(0, i + 1)].filter(Boolean).join('/');
+		above = [
+			{ id: parent.unit, slug: parent.slug },
+			...mids.map((slug, i) => ({ slug, id: folderId(folderIdSource(unit), at(i)) }))
+		];
+	}
+
+	$effect(() => void loadAbove());
+	$effect(() => onSourceReconciled(() => void loadAbove()));
+
 	// ── Crumbs take dropped notes and folders ──
 	let overCrumb: string | null = $state(null);
 
@@ -406,6 +436,25 @@
 		{@const UnitIcon = getUnitIcon(view.unit ?? '')}
 		<span class="title-chip"><UnitIcon size={15} strokeWidth={2} />{view.slug}</span>
 	{:else}
+		{#if above.length > 0}
+			<span class="crumbs above">
+				{#each above as a (a.id)}
+					<button
+						class="crumb"
+						class:over={overCrumb === a.id}
+						type="button"
+						onclick={() => onOpenUnit?.(a.id, a.slug)}
+						use:ctxMenu={crumbMenu(a.id, a.slug)}
+						ondragover={(e) => onCrumbDragOver(e, a.id)}
+						ondragleave={() => overCrumb === a.id && (overCrumb = null)}
+						ondrop={(e) => onCrumbDrop(e, a.id)}
+					>
+						{a.slug}
+					</button>
+					<ChevronRight size={15} strokeWidth={2} class="crumb-sep" />
+				{/each}
+			</span>
+		{/if}
 		{#if !view.temporary}
 			<button
 				class="view-emoji"
