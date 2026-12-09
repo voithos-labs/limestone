@@ -301,6 +301,8 @@ pub fn run() {
             commands::settings_commands::set_setting_global,
             commands::settings_commands::reset_setting_global,
             commands::settings_commands::reset_all_settings,
+            commands::spelling_commands::read_spelling_words,
+            commands::spelling_commands::add_spelling_word,
             commands::window_commands::set_mica,
             commands::document_commands::read_document,
             commands::document_commands::read_document_bytes,

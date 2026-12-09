@@ -19,10 +19,13 @@ import { latex } from '@voithos-labs/aragonite-latex';
 import { katexRenderer } from '@voithos-labs/aragonite-latex/renderer';
 import { mermaid } from '@voithos-labs/aragonite-mermaid';
 import { mermaidRenderer } from '@voithos-labs/aragonite-mermaid/renderer';
+import { parrot } from '@voithos-labs/aragonite-parrot';
 import { slashCommands } from '@voithos-labs/aragonite-slash-commands';
+import { spellcheck } from '@voithos-labs/aragonite-spellcheck';
 import { toc } from '@voithos-labs/aragonite-toc';
 import { annotationEmbeds } from './citation-embeds';
 import { wikiImageEmbeds } from './image-embeds';
+import { spelling } from './spelling';
 import { wikiLinks } from './wikilinks';
 
 export const EDITOR_PLUGINS: PluginsProp = [
@@ -34,7 +37,10 @@ export const EDITOR_PLUGINS: PluginsProp = [
 	highlight({ renderer: highlightJs({ languages: allLanguages }) }),
 	latex({ renderer: katexRenderer }),
 	mermaid({ renderer: mermaidRenderer }),
+	parrot,
 	slashCommands,
+	// one dictionary for every editor, so a word added anywhere is accepted everywhere
+	spellcheck({ dictionary: spelling }),
 	toc,
 	wikiImageEmbeds,
 	annotationEmbeds,
