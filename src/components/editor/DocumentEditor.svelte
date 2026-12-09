@@ -758,18 +758,21 @@
 		await instance.select(place.to);
 	}
 
-	// the tag goes out as one edit, so undo brings it back and the caret stays where it was; the
-	// save follows from the edit like any other
+	// the tag goes out as one edit, so undo brings it back and the caret stays where it was. it's
+	// saved before the tag picker rewrites the note's tags, so the tag index reads it gone
 	async function removeTextTag(slug: string): Promise<void> {
 		const inst = instance;
 		if (!inst) return;
 		const before = inst.doc.text;
 		const body = await invoke<string | null>('strip_body_tag', { body: before, slug });
-		// typing while the tag was looked up wins: the tag stays for another click
-		if (body === null || instance !== inst || inst.doc.text !== before) return;
+		if (body === null || instance !== inst) return;
+		// typing while the tag was looked up wins, and the tag picker says the tag stayed
+		if (inst.doc.text !== before) throw new Error('the note changed while the tag was removed');
 		const { from, to, text } = changedStretch(before, body);
+		// refused in a note that can't be edited, like a history version being previewed
 		const result = await inst.edit().replace({ from, to }, text).commit();
-		if (!result.ok) console.warn("the tag couldn't be removed", result);
+		if (!result.ok) throw new Error(result.message);
+		await flushSave();
 	}
 
 	/**
