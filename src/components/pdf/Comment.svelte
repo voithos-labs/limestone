@@ -146,6 +146,7 @@
 			searchBar={false}
 			placeholder={editing ? placeholder : undefined}
 			{plugins}
+			onError={(err) => console.error('[editor plugin]', err.plugin, err.doing, err.cause)}
 		/>
 	{:else}
 		<span class="plain">{text}</span>

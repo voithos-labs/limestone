@@ -25,7 +25,12 @@
 
 	// aragonite, then the tokens and plugins limestone gives it
 	import { Editor } from '@voithos-labs/aragonite/svelte';
-	import type { EditorInstance, PastedImage, PresentationMode } from '@voithos-labs/aragonite';
+	import type {
+		EditorInstance,
+		PastedImage,
+		PluginError,
+		PresentationMode
+	} from '@voithos-labs/aragonite';
 	import '@voithos-labs/aragonite/styles/editor-theme.css';
 	// yes you must load editor-tokens.css after aragonite's editor-theme.css
 	import './editor-tokens.css';
@@ -753,16 +758,42 @@
 		await instance.select(place.to);
 	}
 
+	// the tag goes out as one edit, so undo brings it back and the caret stays where it was; the
+	// save follows from the edit like any other
 	async function removeTextTag(slug: string): Promise<void> {
-		if (!instance) return;
-		const body = await invoke<string | null>('strip_body_tag', {
-			body: instance.doc.text,
-			slug
-		});
-		if (body === null) return;
-		setEditorText(body);
-		await flushSave({ body });
+		const inst = instance;
+		if (!inst) return;
+		const before = inst.doc.text;
+		const body = await invoke<string | null>('strip_body_tag', { body: before, slug });
+		// typing while the tag was looked up wins: the tag stays for another click
+		if (body === null || instance !== inst || inst.doc.text !== before) return;
+		const { from, to, text } = changedStretch(before, body);
+		const result = await inst.edit().replace({ from, to }, text).commit();
+		if (!result.ok) console.warn("the tag couldn't be removed", result);
 	}
+
+	/**
+	 * the one stretch where two texts differ: the range of `before` it covers and the text that
+	 * replaces it, never ending inside an emoji (a pair of UTF-16 units the editor won't split)
+	 */
+	function changedStretch(before: string, after: string) {
+		const most = Math.min(before.length, after.length);
+		let start = 0;
+		while (start < most && before[start] === after[start]) start++;
+		let end = 0;
+		while (end < most - start && before[before.length - 1 - end] === after[after.length - 1 - end])
+			end++;
+		if (start > 0 && isHighSurrogate(before.charCodeAt(start - 1))) start--;
+		if (end > 0 && isLowSurrogate(before.charCodeAt(before.length - end))) end--;
+		return {
+			from: start,
+			to: before.length - end,
+			text: after.slice(start, after.length - end)
+		};
+	}
+
+	const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+	const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 
 	/* -------------------------------------------------------------------------- */
 	/*                            Zoom, mode and font                             */
@@ -895,6 +926,12 @@
 		return (
 			list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
 		);
+	}
+
+	// what a plugin throws, the ones while the editor mounts included, which the error listener
+	// above is added too late to hear
+	function onError(err: PluginError): void {
+		console.error('[editor plugin]', err.plugin, err.doing, err.cause);
 	}
 
 	/* ------------------------ Putting the reader back ------------------------- */
@@ -1067,6 +1104,14 @@
 		const loc = handle.source.asset_location.replace(/^\/+|\/+$/g, '');
 		const rel = clean.includes('/') || !loc ? clean : `${loc}/${clean}`;
 		return convertFileSrc(`${handle.source.path}/${rel}`);
+	}
+
+	// limestone's own image files load with CORS, so the editor can copy one as a picture ("Copy
+	// image", Ctrl+C on a selected image). Other servers might not allow it, so they load as before
+	function imageCrossOrigin(url: string): 'anonymous' | null {
+		return url.startsWith('http://asset.localhost/') || url.startsWith('asset://localhost/')
+			? 'anonymous'
+			: null;
 	}
 
 	/* ----------------------------- Pasting images ----------------------------- */
@@ -1289,8 +1334,10 @@
 			searchBarAnchor={flow ? findBarAnchor : undefined}
 			plugins={notePlugins}
 			{resolveImageUrl}
+			{imageCrossOrigin}
 			{onLinkActivate}
 			{onPasteImage}
+			{onError}
 		/>
 	{/if}
 	{#if !flow}
