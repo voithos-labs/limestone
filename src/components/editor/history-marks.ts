@@ -1,14 +1,14 @@
 /**
  * the marks a history version shows: what it added, tinted in the text, and a bar beside a block
- * whose text can't be tinted (a code block, a table, a divider). The note editor paints them while
+ * whose text can't be tinted (a code block, a divider, math). The note editor paints them while
  * a version is previewed.
  */
 
 import type { Block, Paint } from '@voithos-labs/aragonite/plugin';
 import type { StateDelta } from '#lib/services/history.js';
 
-export const HISTORY_INSERT_CLASS = 'hist-ins';
-export const HISTORY_BLOCK_CLASS = 'hist-block';
+const HISTORY_INSERT_CLASS = 'hist-ins';
+const HISTORY_BLOCK_CLASS = 'hist-block';
 
 export function historyMarks(block: Block, delta: StateDelta | null): Paint[] {
 	const added = delta?.inserts.filter((ins) => ins.from < block.to && ins.to > block.from) ?? [];

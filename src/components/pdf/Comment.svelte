@@ -18,7 +18,7 @@
 	import { currentThemeType } from '#lib/services/theme.svelte.js';
 	import { registerDocumentEditor } from '#lib/shortcuts.js';
 	import { scrollParent } from '#lib/util/dom.js';
-	import { EDITOR_PLUGINS } from '../editor/editor-plugins';
+	import { EDITOR_PLUGINS, logPluginError } from '../editor/editor-plugins';
 
 	/* -------------------------------------------------------------------------- */
 	/*                                   Props                                    */
@@ -146,7 +146,7 @@
 			searchBar={false}
 			placeholder={editing ? placeholder : undefined}
 			{plugins}
-			onError={(err) => console.error('[editor plugin]', err.plugin, err.doing, err.cause)}
+			onError={logPluginError}
 		/>
 	{:else}
 		<span class="plain">{text}</span>

@@ -25,16 +25,11 @@
 
 	// aragonite, then the tokens and plugins limestone gives it
 	import { Editor } from '@voithos-labs/aragonite/svelte';
-	import type {
-		EditorInstance,
-		PastedImage,
-		PluginError,
-		PresentationMode
-	} from '@voithos-labs/aragonite';
+	import type { EditorInstance, PastedImage, PresentationMode } from '@voithos-labs/aragonite';
 	import '@voithos-labs/aragonite/styles/editor-theme.css';
 	// yes you must load editor-tokens.css after aragonite's editor-theme.css
 	import './editor-tokens.css';
-	import { EDITOR_PLUGINS } from './editor-plugins';
+	import { EDITOR_PLUGINS, logPluginError } from './editor-plugins';
 	import { noteEditor } from './note-editor-plugin';
 
 	// app-wide models and services
@@ -71,9 +66,7 @@
 	import type { ActivateDetail } from './wikilinks';
 	import { followLinks, followTag, followWikiLink, OPEN_AT_HEADING } from './follow-link';
 	import { findHeading } from './note-links';
-	import { noteLinkMenu } from './note-links';
 	import { bodyTags, createTagStepper, type BodyTag } from './body-tags';
-	import { tagMenu } from './body-tags';
 	import { isImageTarget } from './image-embeds';
 	import { createPasteImportLedger } from './paste-imports';
 	import { backPlace, forwardPlace, openFolder } from './tabPlaces.js';
@@ -931,12 +924,6 @@
 		);
 	}
 
-	// what a plugin throws, the ones while the editor mounts included, which the error listener
-	// above is added too late to hear
-	function onError(err: PluginError): void {
-		console.error('[editor plugin]', err.plugin, err.doing, err.cause);
-	}
-
 	/* ------------------------ Putting the reader back ------------------------- */
 
 	/** The editor's selection as it's kept on the tab, or null with nothing selected. */
@@ -1340,7 +1327,7 @@
 			{imageCrossOrigin}
 			{onLinkActivate}
 			{onPasteImage}
-			{onError}
+			onError={logPluginError}
 		/>
 	{/if}
 	{#if !flow}
