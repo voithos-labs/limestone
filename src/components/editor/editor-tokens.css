@@ -1,5 +1,5 @@
 /*
- * how aragonite's editor looks in limestone: its colors, and a note's page width.
+ * how aragonite's editor looks in limestone: its colors, #tags, and a note's page width.
  *
  * Aragonite only defaults its host-chrome tokens (the colors a host app's theme can supply) under
  * an opt-in `.aragonite-editor-theme` class, so limestone's own `:root` reaches the editor as it
@@ -21,6 +21,18 @@
 	--reorder-scope-bg: var(--accent-a14);
 	--syntax-task-checked: var(--color-accent);
 	--syntax-task-checked-tick: var(--color-accent-contrast);
+}
+
+/* ---------------------------------- Tags ---------------------------------- */
+
+/* A #tag stays text the caret can edit (wikilinks.ts), drawn as a pill wherever the note is shown
+   rendered. Source mode shows it as written. */
+.editor[data-presentation] .body-tag {
+	padding: 0.05em 0.45em;
+	border-radius: 999px;
+	background: var(--accent-a14);
+	color: var(--color-accent);
+	cursor: pointer;
 }
 
 /* ----------------------------- A note's page ------------------------------ */

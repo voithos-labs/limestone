@@ -1,62 +1,48 @@
 /**
  * the #tags written in a note's text, and the # menu for typing them.
  *
- * wikilinks.ts teaches aragonite to draw each #tag as a widget. This file finds those same tags in
- * the markdown, so the tag row at the top of a note can show them and a click can jump to where one
- * is written. It also has the # menu, an aragonite inline menu (an `InlineMenuSource`) that the
- * note editor adds, offering tags already in use as you type.
+ * wikilinks.ts teaches aragonite to read each #tag. This file finds those same tags in the note,
+ * so the tag row at the top of a note can show them and a click can jump to where one is written.
+ * It also has the # menu, offering tags already in use as you type.
  */
 
-import {
-	getContentRange,
-	isProseKind,
-	parse,
-	parseInline,
-	type InlineNode,
-	type InlineMenuItem,
-	type InlineMenuSource
-} from '@voithos-labs/aragonite';
-import { walkBlocks } from '@voithos-labs/aragonite/plugin';
+import { menu, type Doc, type MenuRow, type Piece } from '@voithos-labs/aragonite/plugin';
 import { tagSlug } from '#lib/models/Tag.js';
-import { BODY_TAG_KIND, isTagOpening, isTagQuery } from './wikilinks';
+import { bodyTag, isTagOpening, isTagQuery, triggerSpot } from './wikilinks';
 import { select } from '#lib/services/db.js';
 
 /* ------------------------- Tags written in a note ------------------------- */
 
 /**
- * The #tags written in a note's text, found the way the editor draws them: each is one of the
- * tag widgets recognizeTag opens, so a # in code, mid-word or in a link's address isn't one.
+ * The #tags written in a note's text, found the way the editor reads them, so a # in code,
+ * mid-word or in a link's address isn't one.
  */
 
 export interface BodyTag {
 	slug: string;
-	/** Every place it's written, in reading order: the block and the offset just after the tag. */
-	places: { path: number[]; end: number }[];
+	/** Every place it's written, in reading order, as positions in the note's text. */
+	places: { from: number; to: number }[];
 }
 
 export type TagPlace = BodyTag['places'][number];
 
-export function bodyTags(markdown: string): BodyTag[] {
+export function bodyTags(doc: Doc): BodyTag[] {
 	const bySlug = new Map<string, BodyTag>();
-	walkBlocks(parse(markdown), (node, path) => {
-		if (!isProseKind(node.kind)) return;
-		const range = getContentRange(node);
-		for (const tag of tagNodes(parseInline(node.raw, range.start, range.end))) {
-			const slug = tagSlug(tag.text ?? '');
+	for (const block of doc.walk()) {
+		if (!block.prose) continue;
+		for (const tag of tagPieces(block.pieces)) {
+			const slug = tagSlug(tag.data.name);
 			if (!slug) continue;
 			const entry = bySlug.get(slug) ?? { slug, places: [] };
-			entry.places.push({ path, end: tag.end });
+			entry.places.push({ from: tag.from, to: tag.to });
 			bySlug.set(slug, entry);
 		}
-		return 'skip';
-	});
+	}
 	return [...bySlug.values()];
 }
 
-function tagNodes(nodes: InlineNode[]): InlineNode[] {
-	return nodes.flatMap((n) =>
-		n.kind === BODY_TAG_KIND ? [n] : n.children ? tagNodes(n.children) : []
-	);
+function tagPieces(pieces: readonly Piece[]): Piece<{ name: string }>[] {
+	return pieces.flatMap((p) => (p.is(bodyTag) ? [p] : tagPieces(p.children)));
 }
 
 // steps through where a tag is written, for clicks on the tag row: each call for the same tag
@@ -80,29 +66,29 @@ export function createTagStepper(): (tags: BodyTag[], slug: string) => TagPlace 
  * makes a new tag, as typing always has.
  */
 
-export const TAG_MENU = 'limestone-tags';
-
 const MAX_ROWS = 8;
 
-export function tagMenu(): InlineMenuSource {
-	return {
-		name: TAG_MENU,
-		trigger: '#',
-		opensAt: isTagOpening,
-		accepts: isTagQuery,
-		items: async ({ query, signal }) => {
-			const rows = await usedTags(query.toLowerCase());
-			return signal.aborted ? [] : rows;
-		}
-	};
-}
+type TagRow = MenuRow & { insert: string };
+
+export const tagMenu = menu<TagRow>({
+	label: 'Tags',
+	trigger: '#',
+	// where a tag can start, which is also after a ( and not only after a space
+	where: 'anywhere',
+	accepts: (query, { editor }) => {
+		const spot = triggerSpot(editor, '#', query);
+		return isTagQuery(query) && !!spot && isTagOpening(spot.text, spot.at);
+	},
+	rows: (query) => usedTags(query.toLowerCase()),
+	pick: (row, pick) => void pick.write(row.insert)
+});
 
 /**
  * Tags starting with the query, or with a nested part that does (#proj finds work/project). The
  * tag already typed in full comes first, so Enter on it changes nothing rather than completing
  * it into a longer one.
  */
-async function usedTags(query: string): Promise<InlineMenuItem[]> {
+async function usedTags(query: string): Promise<TagRow[]> {
 	const rows = await select<{ slug: string; n: number }>(
 		`SELECT t.slug, COUNT(*) AS n FROM tags t
 		 JOIN document_tags dt ON dt.tag_id = t.id

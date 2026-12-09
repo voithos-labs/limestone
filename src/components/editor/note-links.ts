@@ -1,23 +1,18 @@
 /**
  * the [[ menu, for linking to another note or to one of its headings.
  *
- * It's an aragonite inline menu (an `InlineMenuSource`) that the note editor adds. Typing [[ in a
- * note lists the vault's notes by title, [[Note# lists that note's headings, and a bare [[# lists
- * this note's own. Each pick is written by writeWikiLink, so it reads back as the same wikilink.
+ * Typing [[ in a note lists the vault's notes by title, [[Note# lists that note's headings, and a
+ * bare [[# lists this note's own. Each pick is written by writeWikiLink, so it reads back as the
+ * same wikilink.
  */
 
-import {
-	getContentRange,
-	parse,
-	type InlineMenuItem,
-	type InlineMenuSource
-} from '@voithos-labs/aragonite';
-import { headingLevel, walkBlocks } from '@voithos-labs/aragonite/plugin';
+import { builtin, menu, type Doc, type MenuRow } from '@voithos-labs/aragonite/plugin';
 import { headingFragment, linkTargets, resolveWikiLink } from '#lib/services/links.svelte.js';
 import { readTextFile } from '@tauri-apps/plugin-fs';
 import MarkdownHandle from '#lib/models/MarkdownHandle.js';
 import { searchTitles } from '#lib/services/search.js';
-import { LINK_OPEN, writeWikiLink } from './wikilinks';
+import { LINK_OPEN, triggerSpot, writeWikiLink } from './wikilinks';
+import { noteGrammar } from './editor-plugins';
 
 /* -------------------------------------------------------------------------- */
 /*                             A note's headings                              */
@@ -31,28 +26,25 @@ import { LINK_OPEN, writeWikiLink } from './wikilinks';
 export interface NoteHeading {
 	text: string;
 	level: number;
-	/** Where the heading sits in the note, as the editor addresses blocks. */
-	path: number[];
+	/** Where the heading starts in the note's text. */
+	from: number;
 }
 
-export function noteHeadings(markdown: string): NoteHeading[] {
+export function noteHeadings(doc: Doc): NoteHeading[] {
 	const headings: NoteHeading[] = [];
-	walkBlocks(parse(markdown), (node, path) => {
-		const level = headingLevel(node);
-		if (level === null) return;
-		const range = getContentRange(node);
-		const text = headingFragment(node.raw.slice(range.start, range.end));
-		if (text) headings.push({ text, level, path });
-		return 'skip';
-	});
+	for (const block of doc.walk()) {
+		if (!block.is(builtin.blocks.heading) && !block.is(builtin.blocks.setextHeading)) continue;
+		const text = headingFragment(block.body);
+		if (text) headings.push({ text, level: block.data.level, from: block.from });
+	}
 	return headings;
 }
 
 // The first heading with exactly this text, else the first that differs only by case (a link
 // typed by hand), else null
-export function findHeading(markdown: string, fragment: string): NoteHeading | null {
+export function findHeading(doc: Doc, fragment: string): NoteHeading | null {
 	const wanted = headingFragment(fragment);
-	const headings = noteHeadings(markdown);
+	const headings = noteHeadings(doc);
 	return (
 		headings.find((h) => h.text === wanted) ??
 		headings.find((h) => h.text.toLowerCase() === wanted.toLowerCase()) ??
@@ -69,33 +61,33 @@ export interface NoteLinkMenuDeps {
 	vault(): { id: string; path: string } | null;
 	/** The open note, left out of the list since opening it put it top of the recents. */
 	currentId(): string | null;
-	/** The open note's text as it stands in the editor. */
-	currentText(): string;
 }
-
-export const NOTE_LINK_MENU = 'limestone-note-links';
 
 const MAX_ROWS = 20;
 
-export function noteLinkMenu(deps: NoteLinkMenuDeps): InlineMenuSource {
-	return {
-		name: NOTE_LINK_MENU,
+type LinkRow = MenuRow & { insert: string };
+
+export function noteLinkMenu(deps: NoteLinkMenuDeps) {
+	return menu<LinkRow>({
+		label: 'Link a note',
 		trigger: LINK_OPEN,
-		// ![[ is an image embed, not a link to a note
-		opensAt: (raw, pos) => raw[pos - 1] !== '!',
-		// closes on ] (the link closed by hand), | (an alias starts) or [ (no link holds one)
-		accepts: (query) => !/[[\]|\n]/.test(query),
-		items: async ({ query, signal }) => {
+		where: 'anywhere',
+		// closes on ] (the link closed by hand), | (an alias starts) or [ (no link holds one), and
+		// never opens on ![[, which is an image embed, not a link to a note
+		accepts: (query, { editor }) => {
+			const spot = triggerSpot(editor, LINK_OPEN, query);
+			return !/[[\]|\n]/.test(query) && !!spot && spot.text[spot.at - 1] !== '!';
+		},
+		rows: async (query, { editor }) => {
 			const vault = deps.vault();
 			if (!vault) return [];
 			const hash = query.indexOf('#');
-			const rows =
-				hash < 0
-					? await noteRows(vault.id, deps.currentId(), query)
-					: await headingRows(vault, deps, query.slice(0, hash), query.slice(hash + 1));
-			return signal.aborted ? [] : rows;
-		}
-	};
+			if (hash < 0) return noteRows(vault.id, deps.currentId(), query);
+			const here = { target: '', doc: editor.doc };
+			return headingRows(vault, here, query.slice(0, hash), query.slice(hash + 1));
+		},
+		pick: (row, pick) => void pick.write(row.insert)
+	});
 }
 
 /* ---------------------------- Notes, after [[ ----------------------------- */
@@ -104,7 +96,7 @@ async function noteRows(
 	vaultId: string,
 	currentId: string | null,
 	query: string
-): Promise<InlineMenuItem[]> {
+): Promise<LinkRow[]> {
 	const found = await searchTitles(query, { sql: 'd.source_id = ?', params: [vaultId] });
 	const docs = found
 		.filter((r) => r.id !== currentId)
@@ -126,17 +118,17 @@ async function noteRows(
 
 async function headingRows(
 	vault: { id: string; path: string },
-	deps: NoteLinkMenuDeps,
+	here: { target: string; doc: Doc },
 	notePart: string,
 	headingQuery: string
-): Promise<InlineMenuItem[]> {
+): Promise<LinkRow[]> {
 	const note = notePart.trim();
-	const found = note ? await otherNote(vault, note) : { target: '', text: deps.currentText() };
+	const found = note ? await otherNote(vault, note) : here;
 	if (!found) return [];
 	const wanted = headingQuery.trim().toLowerCase();
 	const seen = new Set<string>();
-	const rows: InlineMenuItem[] = [];
-	for (const heading of noteHeadings(found.text)) {
+	const rows: LinkRow[] = [];
+	for (const heading of noteHeadings(found.doc)) {
 		if (seen.has(heading.text) || !heading.text.toLowerCase().includes(wanted)) continue;
 		const insert = writeWikiLink(found.target, heading.text);
 		if (!insert) continue;
@@ -157,13 +149,13 @@ async function headingRows(
 async function otherNote(
 	vault: { id: string; path: string },
 	note: string
-): Promise<{ target: string; text: string } | null> {
+): Promise<{ target: string; doc: Doc } | null> {
 	const hit = await resolveWikiLink(vault.id, note);
 	if (!hit || !/\.md$/i.test(hit.rel_path)) return null;
 	try {
 		const raw = await readTextFile(`${vault.path}/${hit.rel_path}`);
 		const target = (await linkTargets(vault.id, [hit])).get(hit.id) ?? note;
-		return { target, text: MarkdownHandle.stripFence(raw) };
+		return { target, doc: noteGrammar.parse(MarkdownHandle.stripFence(raw)) };
 	} catch {
 		return null;
 	}

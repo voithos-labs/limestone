@@ -5,18 +5,10 @@
  * is shaped like an annotation note's title. Every other `![[note]]` is left alone.
  */
 
-import {
-	definePlugin,
-	declarePluginInlineKind,
-	registerInlineSyntax,
-	registerInlineWidgetKind,
-	INLINE_PRIORITIES,
-	type EditorPlugin,
-	type InlineNode
-} from '@voithos-labs/aragonite/plugin';
+import { definePlugin, inline } from '@voithos-labs/aragonite/plugin';
 import { svelteView } from '@voithos-labs/aragonite/svelte';
 import CitationCard from './CitationCard.svelte';
-import { isImageTarget, OPEN } from './image-embeds';
+import { isImageTarget, OPEN, wikiImageEmbed } from './image-embeds';
 import { recognizeWikiLink } from './wikilinks';
 import { parseAnnotationTitle } from '#lib/pdf/annotation.js';
 import { parseExcerpt } from '#lib/pdf/citation.js';
@@ -32,32 +24,33 @@ export interface AnnotationEmbed {
 	page: number;
 }
 
-export const ANNOTATION_EMBED_KIND = 'limestone-annotation-embed';
+const citation = inline<{ target: string }>({
+	name: 'citation',
+	label: 'Citation',
+	prefix: OPEN,
+	match: (text, at, end) => recognizeAnnotationEmbed(text, at, end)?.end ?? -1,
+	read: (claim) => ({ target: recognizeAnnotationEmbed(claim, 0, claim.length)?.target ?? '' }),
+	sample: '![[p3 - the passage]]',
+	// image embeds share the prefix and get first look
+	after: wikiImageEmbed,
+	widget: { delete: 'select-first', arrows: 'into', click: 'follow', height: 'tall' },
+	draw: svelteView(CitationCard),
+	// a click opens the pdf only from the card's header, not its passage or comment; Enter or
+	// Space on the focused card always does
+	follow: (_data, _editor, event) => {
+		const at = event.target as Element | null;
+		const from = event instanceof KeyboardEvent ? at : at?.closest('.head');
+		from?.dispatchEvent(new CustomEvent(OPEN_CITATION_EVENT, { bubbles: true }));
+	}
+});
 
 /** The plugin that draws a citation as a card; the header above says which embeds it claims. */
-export function annotationEmbedsPlugin(): EditorPlugin {
-	return definePlugin({
-		name: 'limestone-annotation-embeds',
-		setup() {
-			const kind = declarePluginInlineKind(ANNOTATION_EMBED_KIND);
-			registerInlineSyntax(
-				'!',
-				(raw, pos, end): InlineNode | null => {
-					const embed = recognizeAnnotationEmbed(raw, pos, end);
-					return embed ? { kind, start: embed.start, end: embed.end, text: embed.target } : null;
-				},
-				// one past the image embeds, which share the prefix and get first look
-				{ prefix: OPEN, priority: INLINE_PRIORITIES.prefixOverride + 1 }
-			);
-			registerInlineWidgetKind(kind, {
-				isWidget: () => true,
-				view: svelteView(CitationCard),
-				frame: true,
-				editing: { revealSource: true, claimsActivationClick: true }
-			});
-		}
-	});
-}
+export const annotationEmbeds = definePlugin({
+	name: 'limestone-annotation-embeds',
+	version: '1.0.0',
+	editor: '^0.12.0',
+	contributes: () => ({ inlines: [citation] })
+});
 
 /**
  * The citation starting at `pos` (the `!`), or null. Pure, so a test can call it directly. Shares
@@ -93,3 +86,6 @@ export interface OpenAnnotationDetail {
 
 /** Asks the document's editor to open a PDF at one of its annotations. */
 export const OPEN_ANNOTATION_EVENT = 'limestone-open-annotation';
+
+/** Tells a citation card its header was clicked; the card knows which annotation it shows. */
+export const OPEN_CITATION_EVENT = 'limestone-open-citation';

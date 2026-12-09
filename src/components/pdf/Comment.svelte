@@ -13,12 +13,11 @@
 
 	import { tick, untrack } from 'svelte';
 	import { Editor } from '@voithos-labs/aragonite/svelte';
-	import type { EditorInstance } from '@voithos-labs/aragonite';
+	import type { EditorInstance, PluginsProp } from '@voithos-labs/aragonite';
 	import '@voithos-labs/aragonite/styles/editor-theme.css';
 	import { currentThemeType } from '#lib/services/theme.svelte.js';
 	import { registerDocumentEditor } from '#lib/shortcuts.js';
 	import { scrollParent } from '#lib/util/dom.js';
-	import type { EditorPluginEntry } from '@voithos-labs/aragonite';
 	import { EDITOR_PLUGINS } from '../editor/editor-plugins';
 
 	/* -------------------------------------------------------------------------- */
@@ -39,7 +38,7 @@
 		/** Where the reader double-clicked to start editing, so the caret lands there. */
 		at?: { x: number; y: number } | null;
 		placeholder?: string;
-		plugins?: readonly EditorPluginEntry[];
+		plugins?: PluginsProp;
 		/** Each change while editing, as the comment's whole text. */
 		onInput?: (text: string) => void;
 		/** Escape, Enter or a click outside the comment ends the edit. */
@@ -80,7 +79,7 @@
 	$effect(() => {
 		const inst = instance;
 		if (!editing || !inst) return;
-		const off = inst.getEvents().on('edit', () => onInput?.(inst.getSource()));
+		const off = inst.on('edit', ({ doc }) => onInput?.(doc.text));
 		// the app's own shortcuts stand down for the chords the editor takes, as in a note
 		const unregister = registerDocumentEditor(inst);
 		void tick().then(() => placeCaret(inst));
@@ -96,7 +95,8 @@
 		if (!editing || instance !== inst) return;
 		const box = el?.getBoundingClientRect();
 		const point = untrack(() => at) ?? (box && { x: box.right - 2, y: box.bottom - 4 });
-		if (point) inst.placeCaretAtPoint(point.x, point.y);
+		const byte = point ? inst.view.posAt(point) : null;
+		if (byte !== null) void inst.select(byte);
 		if (el?.contains(document.activeElement) || tries >= CARET_TRIES) return;
 		requestAnimationFrame(() => placeCaret(inst, tries + 1));
 	}

@@ -25,17 +25,12 @@
 
 	// aragonite, then the tokens and plugins limestone gives it
 	import { Editor } from '@voithos-labs/aragonite/svelte';
-	import type {
-		DecorationSourceHandle,
-		EditorInstance,
-		EditorSelection,
-		PastedImage,
-		PresentationMode
-	} from '@voithos-labs/aragonite';
+	import type { EditorInstance, PastedImage, PresentationMode } from '@voithos-labs/aragonite';
 	import '@voithos-labs/aragonite/styles/editor-theme.css';
 	// yes you must load editor-tokens.css after aragonite's editor-theme.css
 	import './editor-tokens.css';
 	import { EDITOR_PLUGINS } from './editor-plugins';
+	import { noteEditor } from './note-editor-plugin';
 
 	// app-wide models and services
 	import {
@@ -76,7 +71,6 @@
 	import { tagMenu } from './body-tags';
 	import { isImageTarget } from './image-embeds';
 	import { createPasteImportLedger } from './paste-imports';
-	import { historyDecorations } from './history-decorations';
 	import { backPlace, forwardPlace, openFolder } from './tabPlaces.js';
 
 	// components
@@ -136,27 +130,25 @@
 		settled: boolean;
 	};
 	type Problem = { title: string; detail: string | null; retry: (() => unknown) | null };
+	/** A selection as it's kept on the tab: positions in the note's text. */
+	type SavedSelection = { anchor: number; head: number };
 
 	// constants
 	const SAVE_DEBOUNCE_MS = 250;
 	const SAVE_RETRY_MS = 500;
 	const SAVE_RETRIES = 3;
-	// how long typing pauses before the tags are reread, since each read parses the whole note
+	// how long typing pauses before the tags are reread, since each read walks the whole note
 	const TAG_READ_DELAY_MS = 300;
 	// the scroll thumb's track starts level with the note's title, not at the scroller's top
 	const THUMB_TOP_PX = 34;
-	const DOCUMENT_START: EditorSelection = {
-		anchor: { path: [0], offset: 0 },
-		focus: { path: [0], offset: 0 }
-	};
+	const DOCUMENT_START = 0;
 	const HAS_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
 	// the editor and its elements
 	let instance = $state<EditorInstance>();
 	let wrapperEl = $state<HTMLDivElement | null>(null);
-	// aragonite's own `.editor` element, which scrolls the note outside flow. there's nothing to
-	// bind it to, so it's found by query once the editor mounts, and it's $state so ScrollThumb can
-	// take it as a prop
+	// aragonite's own root element, which scrolls the note outside flow. it's read from the editor
+	// once it mounts, and it's $state so ScrollThumb can take it as a prop
 	let scrollEl = $state<HTMLElement | null>(null);
 
 	/* -------------------------------------------------------------------------- */
@@ -180,11 +172,11 @@
 	});
 
 	/**
-	 * hands the editor a text, and says whether it differs from what's shown, in which case a
-	 * sourceSwap follows
+	 * hands the editor a text, and says whether it differs from what's shown, in which case the
+	 * editor loads it and says so with a `load` event
 	 */
 	function setEditorText(next: string): boolean {
-		const swaps = next !== (instance?.getSource() ?? editorText.text);
+		const swaps = next !== (instance?.doc.text ?? editorText.text);
 		editorText = { text: next };
 		return swaps;
 	}
@@ -194,7 +186,7 @@
 		const h = handle;
 		if (readOnly || engaged || !loaded || !h) return;
 		engaged = true;
-		void h.engage(untrack(() => instance?.getSource() ?? editorText.text)).catch(() => {});
+		void h.engage(untrack(() => instance?.doc.text ?? editorText.text)).catch(() => {});
 	});
 
 	async function open(h: MarkdownHandle) {
@@ -260,7 +252,7 @@
 			unavailable = {
 				...unavailable,
 				kind: readErrorKind(e),
-				held: settling ? (instance?.getSource() ?? unavailable.held) : unavailable.held,
+				held: settling ? (instance?.doc.text ?? unavailable.held) : unavailable.held,
 				settled: unavailable.settled || settle
 			};
 			return;
@@ -275,7 +267,7 @@
 			return;
 		}
 		savedBody = c;
-		const live = instance.getSource();
+		const live = instance.doc.text;
 		if (held !== null && live !== held) void flushSave({ body: live });
 		else if (c !== live) swapContent(c, null);
 	}
@@ -295,7 +287,7 @@
 			frontmatterError = null;
 			if (instance) {
 				savedBody = text;
-				if (text !== instance.getSource()) swapContent(text, null);
+				if (text !== instance.doc.text) swapContent(text, null);
 			} else {
 				setEditorText(text);
 				loaded = true;
@@ -456,7 +448,7 @@
 		const body =
 			deleted || unavailable
 				? null
-				: (opts.body ?? liveBody ?? (instance ?? pendingEditor)?.getSource() ?? null);
+				: (opts.body ?? liveBody ?? (instance ?? pendingEditor)?.doc.text ?? null);
 		pendingEditor = null;
 		// A frontmatter rebuild writes even an unchanged body: the repair is in the part of the file
 		// the editor never holds.
@@ -524,7 +516,7 @@
 	/** Whether an edit here is still on its way to disk, so nothing from disk may replace it. */
 	function hasUnsavedEdits(): boolean {
 		if (saveTimer !== null || saving !== null) return true;
-		const live = liveBody ?? instance?.getSource();
+		const live = liveBody ?? instance?.doc.text;
 		return live !== undefined && savedBody !== null && live !== savedBody;
 	}
 
@@ -535,13 +527,13 @@
 			fromDisk = await h.loadContent(!engaged);
 		} catch (e) {
 			if (deleted || h !== handle || !instance) return;
-			const held = instance.getSource();
+			const held = instance.doc.text;
 			unavailable = { kind: readErrorKind(e), held, fromHistory: false, settled: false };
 			return;
 		}
 		if (deleted || h !== handle || !instance || liveBody !== null || hasUnsavedEdits()) return;
 		frontmatterError = h.frontmatterError;
-		if (fromDisk === instance.getSource()) return;
+		if (fromDisk === instance.doc.text) return;
 		// Marked saved before the re-seed, so the swap cannot schedule a write of what just came in.
 		savedBody = fromDisk;
 		swapContent(fromDisk, null);
@@ -565,7 +557,7 @@
 	async function fixFrontmatter(mode: 'keep' | 'rebuild') {
 		const h = handle;
 		if (!h || !instance) return;
-		const live = instance.getSource();
+		const live = instance.doc.text;
 		const body = mode === 'rebuild' ? MarkdownHandle.stripFence(live) : live;
 		// The save takes the body directly rather than waiting on the re-seed to reach the editor.
 		setEditorText(body);
@@ -629,12 +621,12 @@
 	/* -------------------------- Previewing a version -------------------------- */
 
 	let liveBody: string | null = null;
-	let liveSelection: EditorSelection | null = null;
+	let liveSelection: SavedSelection | null = null;
 	let previewing = $derived(history?.version != null);
-	// The version whose text the editor has actually rendered, so the decoration source never
-	// maps a delta onto the wrong document during the swap.
+	// The version whose text the editor has actually loaded, so the history marks never land a
+	// delta on the wrong document during the swap. Plain, since the paint reads it when asked.
 	let shownVersion: HistoryVersion | null = null;
-	// the version on its way in, shown once the editor's sourceSwap says its text is in place
+	// the version on its way in, shown once the editor's `load` says its text is in place
 	let swappingTo: HistoryVersion | null = null;
 
 	$effect(() => {
@@ -644,8 +636,8 @@
 			if (!ready) return;
 			if (version) {
 				if (liveBody === null) {
-					liveBody = instance?.getSource() ?? editorText.text;
-					liveSelection = instance?.getSelection() ?? null;
+					liveBody = instance?.doc.text ?? editorText.text;
+					liveSelection = savedSelection();
 				}
 				swapContent(version.text, version);
 				return;
@@ -657,7 +649,7 @@
 			liveSelection = null;
 			const h = handle;
 			void tick().then(async () => {
-				if (selection) await instance?.setSelection(selection);
+				if (selection) await instance?.select(selection);
 				if (h) await reloadFromDisk(h);
 			});
 		});
@@ -687,10 +679,10 @@
 				el.scrollTop = top;
 				requestAnimationFrame(() => (el.scrollTop = top));
 			}
-			// the text the editor already shows, so it has nothing to swap and no sourceSwap comes
+			// the text the editor already shows, so it has nothing to load and no `load` comes
 			if (!swaps) {
 				shownVersion = shown;
-				decorations?.invalidate();
+				instance?.repaint();
 			}
 		});
 	}
@@ -707,31 +699,15 @@
 
 	/* --------------------- Marking what a version changed --------------------- */
 
-	let decorations: DecorationSourceHandle | null = null;
-
+	// the marks themselves are painted by the note editor's plugin (history-marks.ts), from the
+	// version the editor has actually loaded, so a delta never lands on the wrong text mid-swap
 	$effect(() => {
 		const inst = instance;
-		const h = history;
-		if (!inst || !h) return;
-		const source = untrack(() =>
-			inst.getDecorations().addSource({
-				name: 'history',
-				provide: (doc) => {
-					const v = h.version;
-					return v && v === shownVersion ? historyDecorations(doc, v.delta) : [];
-				}
-			})
-		);
-		decorations = source;
-		const offSwap = inst.getEvents().on('sourceSwap', () => {
+		if (!inst) return;
+		return inst.on('load', () => {
 			shownVersion = swappingTo;
-			source.invalidate();
+			inst.repaint();
 		});
-		return () => {
-			offSwap();
-			if (decorations === source) decorations = null;
-			untrack(() => source.dispose());
-		};
 	});
 
 	/* -------------------------------------------------------------------------- */
@@ -753,16 +729,15 @@
 		};
 		const read = () => {
 			cancel();
-			untrack(() => (textTags = bodyTags(inst.getSource())));
+			untrack(() => (textTags = bodyTags(inst.doc)));
 		};
 		read();
-		const events = inst.getEvents();
-		const offEdit = events.on('edit', () => {
+		const offEdit = inst.on('edit', () => {
 			cancel();
 			timer = setTimeout(read, TAG_READ_DELAY_MS);
 		});
 		// a swap rereads them at once, so a different text never shows the old one's tags
-		const offSwap = events.on('sourceSwap', read);
+		const offSwap = inst.on('load', read);
 		return () => {
 			cancel();
 			offEdit();
@@ -770,15 +745,18 @@
 		};
 	});
 
-	function findTextTag(slug: string): void {
+	async function findTextTag(slug: string): Promise<void> {
 		const place = nextTagPlace(textTags, slug);
-		if (place) void instance?.getRects().navigateTo(place.path, place.end);
+		if (!place || !instance) return;
+		// revealed first, so a tag inside a closed <details> opens it
+		await instance.view.reveal(place.to);
+		await instance.select(place.to);
 	}
 
 	async function removeTextTag(slug: string): Promise<void> {
 		if (!instance) return;
 		const body = await invoke<string | null>('strip_body_tag', {
-			body: instance.getSource(),
+			body: instance.doc.text,
 			slug
 		});
 		if (body === null) return;
@@ -825,30 +803,25 @@
 	/*                            Wiring up the editor                            */
 	/* -------------------------------------------------------------------------- */
 
-	/* ----------------------------- Keys and menus ----------------------------- */
+	/* ---------------------------- Keys and plugins ---------------------------- */
+
+	// the shared plugins plus the note's own: the [[ and # menus, and history marks. built once,
+	// since the editor reads its plugins when it mounts; the getters follow the tab's note
+	const notePlugins = [
+		...EDITOR_PLUGINS,
+		noteEditor({
+			vault: () => (handle ? { id: handle.source.id, path: handle.source.path } : null),
+			currentId: () => handle?.id ?? null,
+			historyDelta: () => {
+				const v = history?.version;
+				return v && v === shownVersion ? v.delta : null;
+			}
+		})
+	];
 
 	// lets the app's window handler ask this editor which keys it takes
 	$effect(() => {
 		if (instance) return registerDocumentEditor(instance);
-	});
-
-	// the menus that pop up as you type (note links, tags). they read the vault on each keystroke,
-	// so a tab that swaps its note keeps the same menus
-	$effect(() => {
-		const inst = instance;
-		if (!inst) return;
-		const menus = inst.getInlineMenus();
-		const sources = untrack(() => [
-			menus.addSource(
-				noteLinkMenu({
-					vault: () => (handle ? { id: handle.source.id, path: handle.source.path } : null),
-					currentId: () => handle?.id ?? null,
-					currentText: () => inst.getSource()
-				})
-			),
-			menus.addSource(tagMenu())
-		]);
-		return () => sources.forEach((s) => s.dispose());
 	});
 
 	/* -------------------------- Events and scrolling -------------------------- */
@@ -868,19 +841,19 @@
 		restored = false;
 		// Untracked: serializing reads the document, so tracking it would re-run this whole block
 		// (listeners, restore and all) on every keystroke.
-		savedBody = untrack(() => instance?.getSource() ?? null);
-		const events = instance.getEvents();
+		savedBody = untrack(() => instance?.doc.text ?? null);
 		// any edit commits the paste ledger, not just the paste's own. so an unrelated edit landing
 		// between an image's import and its insertion clears it, which errs toward leaving a stray
 		// file behind rather than deleting one the note still points at
-		const offEdit = events.on('edit', () => {
+		const offEdit = instance.on('edit', () => {
 			pasteImports.commit();
 			scheduleSave();
 		});
-		const offSelection = events.on('selectionChange', (selection) => {
-			if (restored && selection) tab.state.selection = structuredClone(selection);
+		const offSelection = instance.on('selection', () => {
+			const selection = savedSelection();
+			if (restored && selection) tab.state.selection = selection;
 		});
-		const offError = events.on('error', (err) => {
+		const offError = instance.on('error', (err) => {
 			console.error('[editor]', err.origin, err.error, err.context);
 			// A clipboard failure that isn't our own import error means the pasted markdown never
 			// made it in, so any file imported for it is now sitting in the source unreferenced.
@@ -889,7 +862,7 @@
 			}
 		});
 
-		const el = wrapperEl?.querySelector<HTMLElement>('.editor') ?? null;
+		const el = instance.element;
 		scrollEl = el;
 		blocksTop = measureBlocksTop(el);
 		const onScroll = () => {
@@ -926,12 +899,20 @@
 
 	/* ------------------------ Putting the reader back ------------------------- */
 
-	/** The selection stored on the tab, or null if it has nothing this editor could place. */
-	function rememberedSelection(): EditorSelection | null {
-		const stored = $state.snapshot(tab.state.selection) as Partial<EditorSelection> | undefined;
-		if (!stored?.anchor || !stored.focus) return null;
-		return Array.isArray(stored.anchor.path) && Array.isArray(stored.focus.path)
-			? (stored as EditorSelection)
+	/** The editor's selection as it's kept on the tab, or null with nothing selected. */
+	function savedSelection(): SavedSelection | null {
+		const selection = instance?.selection;
+		return selection ? { anchor: selection.anchor, head: selection.head } : null;
+	}
+
+	/**
+	 * The selection stored on the tab, or null if it has nothing this editor could place. A tab
+	 * saved by an older limestone kept its selection in another shape, and opens at the start once.
+	 */
+	function rememberedSelection(): SavedSelection | null {
+		const stored = $state.snapshot(tab.state.selection) as Partial<SavedSelection> | undefined;
+		return typeof stored?.anchor === 'number' && typeof stored.head === 'number'
+			? { anchor: stored.anchor, head: stored.head }
 			: null;
 	}
 
@@ -945,17 +926,18 @@
 
 	export async function focusCaret() {
 		const selection = rememberedSelection();
-		// Restoring can fail (a file edited outside the app may no longer have the block that
-		// selection names), and setSelection reports that by returning false rather than throwing.
-		const placed = selection ? await instance?.setSelection(selection) : false;
-		// It also returns false in cases where the caret did land, so ask the editor before giving
-		// up. An open document has to be typable, and focusing the root leaves no caret, hence last.
-		const hasCaret = placed || (!!selection && instance?.getSelection() != null);
-		if (!hasCaret && !(await instance?.setSelection(DOCUMENT_START))) scrollEl?.focus();
+		// Restoring can fail (a file edited outside the app may be shorter than the selection), and
+		// select reports that by returning false rather than throwing.
+		const placed = selection ? await instance?.select(selection) : false;
+		// It also returns false when the caret landed but couldn't be scrolled into view, so ask the
+		// editor before giving up. An open document has to be typable, and focusing the root leaves
+		// no caret, hence last.
+		const hasCaret = placed || (!!selection && instance?.selection != null);
+		if (!hasCaret && !(await instance?.select(DOCUMENT_START))) scrollEl?.focus();
 	}
 
 	function focusStart() {
-		void instance?.setSelection(DOCUMENT_START);
+		void instance?.select(DOCUMENT_START);
 	}
 
 	async function restore() {
@@ -997,12 +979,9 @@
 		restored = true;
 	}
 
-	/**
-	 * places the caret from a point on screen. DocFace uses it for clicks on blank page space the
-	 * editor never sees, and the editor decides where the caret lands
-	 */
-	export function placeCaretAtPoint(x: number, y: number): boolean {
-		return instance?.placeCaretAtPoint(x, y) ?? false;
+	/** puts the caret at the end of the note. DocFace uses it for clicks below the last line */
+	export function focusEnd(): void {
+		if (instance) void instance.select(instance.doc.text.length);
 	}
 
 	/* -------------------------------------------------------------------------- */
@@ -1054,9 +1033,11 @@
 	// Puts the caret on the heading the link names; false if the note has no such heading
 	async function jumpToHeading(heading: string): Promise<boolean> {
 		const inst = instance;
-		const found = inst ? findHeading(inst.getSource(), heading) : null;
-		if (!found) return false;
-		await inst!.getRects().navigateTo(found.path);
+		const found = inst ? findHeading(inst.doc, heading) : null;
+		if (!found || !inst) return false;
+		// revealed first, so a heading inside a closed <details> opens it
+		await inst.view.reveal(found.from);
+		await inst.select(found.from);
 		return true;
 	}
 
@@ -1129,7 +1110,7 @@
 		const ed = editor;
 		const go = back;
 		const reopen = onRestored;
-		const body = instance?.getSource() ?? editorText.text;
+		const body = instance?.doc.text ?? editorText.text;
 		if (saveTimer) {
 			clearTimeout(saveTimer);
 			saveTimer = null;
@@ -1185,8 +1166,8 @@
 	onDestroy(() => {
 		unregisterFlush();
 		flushSave();
-		const selection = restored ? instance?.getSelection() : null;
-		if (selection) tab.state.selection = structuredClone(selection);
+		const selection = restored ? savedSelection() : null;
+		if (selection) tab.state.selection = selection;
 	});
 </script>
 
@@ -1306,7 +1287,7 @@
 			searchBar={findBar}
 			blockDragHandles={true}
 			searchBarAnchor={flow ? findBarAnchor : undefined}
-			plugins={EDITOR_PLUGINS}
+			plugins={notePlugins}
 			{resolveImageUrl}
 			{onLinkActivate}
 			{onPasteImage}

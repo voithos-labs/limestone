@@ -1,63 +1,49 @@
 /**
  * the editor plugin for [[links]] and #tags, in notes and pdf comments.
  *
- * It finds them as the markdown is parsed and has aragonite draw them with WikiLink.svelte and
- * BodyTag.svelte. Clicking one opens its note or the tag's view, through follow-link.ts. The [[
- * and # menus (note-links.ts, body-tags.ts) use the helpers here to write links and to tell when
- * a # starts a tag.
+ * It finds them as the markdown is read: a link is drawn by WikiLink.svelte, and a tag stays text
+ * the caret can edit, styled as a pill (editor-tokens.css). Clicking one opens its note or the
+ * tag's view, through follow-link.ts. The [[ and # menus (note-links.ts, body-tags.ts) use the
+ * helpers here to write links and to tell when a # starts a tag.
  */
 
-import {
-	definePlugin,
-	declarePluginInlineKind,
-	registerInlineSyntax,
-	registerInlineWidgetKind,
-	INLINE_PRIORITIES,
-	type EditorPlugin,
-	type InlineNode
-} from '@voithos-labs/aragonite/plugin';
+import { definePlugin, inline, type Editor } from '@voithos-labs/aragonite/plugin';
 import { svelteView } from '@voithos-labs/aragonite/svelte';
 import WikiLink from './WikiLink.svelte';
-import BodyTag from './BodyTag.svelte';
-import { parseWikiTarget } from '#lib/services/links.svelte.js';
+import { parseWikiTarget, type WikiTarget } from '#lib/services/links.svelte.js';
 
 /* ------------------------------- The plugin ------------------------------- */
 
-export const WIKILINK_KIND = 'limestone-wikilink';
-export const BODY_TAG_KIND = 'limestone-tag';
+export const wikiLink = inline<WikiTarget>({
+	name: 'link',
+	label: 'Wiki link',
+	prefix: '[[',
+	match: (text, at, end) => recognizeWikiLink(text, at, end)?.end ?? -1,
+	read: (claim) => parseWikiTarget(claim.slice(LINK_OPEN.length, -LINK_CLOSE.length)),
+	sample: '[[Groceries]]',
+	widget: { delete: 'select-first', arrows: 'into', click: 'follow' },
+	draw: svelteView(WikiLink),
+	follow: ({ target, fragment }, editor, event) =>
+		activate(editor, event, { kind: 'wikilink', target, fragment })
+});
 
-export function wikiLinksPlugin(): EditorPlugin {
-	return definePlugin({
-		name: 'limestone-wikilinks',
-		setup() {
-			const link = declarePluginInlineKind(WIKILINK_KIND);
-			registerInlineSyntax(
-				'[',
-				(raw, pos, end): InlineNode | null => {
-					const span = recognizeWikiLink(raw, pos, end);
-					return span ? { kind: link, start: span.start, end: span.end, text: span.inner } : null;
-				},
-				{ prefix: LINK_OPEN, priority: INLINE_PRIORITIES.prefixOverride }
-			);
-			registerInlineWidgetKind(link, {
-				isWidget: () => true,
-				view: svelteView(WikiLink),
-				editing: { revealSource: true, claimsActivationClick: true }
-			});
+export const bodyTag = inline<{ name: string }>({
+	name: 'tag',
+	label: 'Tag',
+	prefix: '#',
+	match: (text, at, end) => recognizeTag(text, at, end)?.end ?? -1,
+	read: (claim) => ({ name: claim.slice(1) }),
+	sample: 'filed under #work',
+	class: 'body-tag',
+	follow: ({ name }, editor, event) => activate(editor, event, { kind: 'tag', target: name })
+});
 
-			const tag = declarePluginInlineKind(BODY_TAG_KIND);
-			registerInlineSyntax('#', (raw, pos, end): InlineNode | null => {
-				const span = recognizeTag(raw, pos, end);
-				return span ? { kind: tag, start: span.start, end: span.end, text: span.name } : null;
-			});
-			registerInlineWidgetKind(tag, {
-				isWidget: () => true,
-				view: svelteView(BodyTag),
-				editing: { revealSource: true, claimsActivationClick: true }
-			});
-		}
-	});
-}
+export const wikiLinks = definePlugin({
+	name: 'limestone-wikilinks',
+	version: '1.0.0',
+	editor: '^0.12.0',
+	contributes: () => ({ inlines: [wikiLink, bodyTag] })
+});
 
 /* --------------------- Recognizing and writing links ---------------------- */
 
@@ -131,6 +117,26 @@ export function isTagQuery(query: string): boolean {
 	return [...query].every((ch) => TAG_CHAR.test(ch));
 }
 
+/* -------------------------- Where a menu opened --------------------------- */
+
+/**
+ * The line a menu's trigger was typed in and where the trigger sits in it, read while the menu is
+ * open, when the caret is just past what's typed after the trigger. The [[ and # menus use it to
+ * look at the character before their trigger.
+ */
+export function triggerSpot(
+	editor: Editor,
+	trigger: string,
+	query: string
+): { text: string; at: number } | null {
+	const head = editor.selection?.head;
+	if (head === undefined) return null;
+	const start = head - query.length - trigger.length;
+	const block = editor.doc.blockAt(start);
+	const at = block?.offsetAt(start);
+	return block && at != null ? { text: block.text, at } : null;
+}
+
 /* ------------------------- Clicking a link or tag ------------------------- */
 
 export interface ActivateDetail {
@@ -142,3 +148,18 @@ export interface ActivateDetail {
 }
 
 export const ACTIVATE_EVENT = 'limestone-activate';
+
+// shift-click opens beside and ctrl-click (cmd on a mac) in a new tab. the event goes up the page
+// from the editor, for whatever hosts it (a note, a pdf's comments) to open
+function activate(
+	editor: Editor,
+	event: MouseEvent | KeyboardEvent,
+	link: Pick<ActivateDetail, 'kind' | 'target' | 'fragment'>
+): void {
+	const detail: ActivateDetail = {
+		...link,
+		side: event.shiftKey,
+		newTab: event.ctrlKey || event.metaKey
+	};
+	editor.element.dispatchEvent(new CustomEvent(ACTIVATE_EVENT, { bubbles: true, detail }));
+}
