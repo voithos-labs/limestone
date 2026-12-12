@@ -22,9 +22,30 @@
 		type Source
 	} from '#lib/models/Source.js';
 	import { select } from '#lib/services/db.js';
+	import {
+		accountStatus,
+		changePassword,
+		cloudAccount,
+		confirmEmail,
+		deleteAccount,
+		listSessions,
+		requestPasswordReset,
+		requestSignInCode,
+		resendConfirmation,
+		resetPassword,
+		signIn,
+		signInWithCode,
+		signOut,
+		signOutEverywhereElse,
+		signOutSession,
+		signUp,
+		type AccountStatus,
+		type CloudSession
+	} from '#lib/services/cloud.js';
 	import { openPath } from '@tauri-apps/plugin-opener';
 	import SourceDialog from '../dialogs/SourceDialog.svelte';
 	import SourceMenu from '../dialogs/SourceMenu.svelte';
+	import ChangePasswordDialog from '../dialogs/ChangePasswordDialog.svelte';
 	import Toggle from '../ui/Toggle.svelte';
 	import FolderStyleTiles from '../ui/FolderStyleTiles.svelte';
 	import { updater } from '#lib/services/updater.svelte.js';
@@ -65,7 +86,9 @@
 		ArrowUp,
 		RotateCw,
 		Scale,
-		Plus
+		Plus,
+		UserRound,
+		Monitor
 	} from '@lucide/svelte';
 
 	let { viewTab, session }: { viewTab: ViewTab; session: Session } = $props();
@@ -83,10 +106,11 @@
 	const GENERAL = 'general';
 	const SOURCES = 'sources';
 	const SHORTCUTS = 'shortcuts';
+	const ACCOUNT = 'account';
 	const CUSTOM = 'custom';
 	const registryTabs = SETTINGS_REGISTRY.filter((c) => c.id !== SOURCES);
 	const sourcesCategory = SETTINGS_REGISTRY.find((c) => c.id === SOURCES);
-	const sectionIds = [GENERAL, ...registryTabs.map((c) => c.id), SHORTCUTS, SOURCES];
+	const sectionIds = [GENERAL, ...registryTabs.map((c) => c.id), SHORTCUTS, SOURCES, ACCOUNT];
 
 	let activeSection = $state('');
 	let contentEl: HTMLElement | null = $state(null);
@@ -153,7 +177,8 @@
 			icon: c.id === 'appearance' ? Palette : c.id === 'editor' ? PenLine : undefined
 		})),
 		{ value: SHORTCUTS, label: 'Shortcuts', icon: Keyboard },
-		{ value: SOURCES, label: 'Sources', icon: FolderInput }
+		{ value: SOURCES, label: 'Sources', icon: FolderInput },
+		{ value: ACCOUNT, label: 'Account', icon: UserRound }
 	];
 
 	let currentItem = $derived(sectionItems.find((i) => i.value === activeSection));
@@ -300,7 +325,292 @@
 		activeSection = saved && sectionIds.includes(saved) ? saved : sectionIds[0];
 		loadSources();
 		loadGeneral();
+		loadAccount();
 	});
+
+	const DEFAULT_SERVER = 'http://localhost:3000';
+	const PASSWORD_MIN = 8;
+	type AuthMode =
+		| 'sign-in'
+		| 'sign-up'
+		| 'reset-request'
+		| 'reset-code'
+		| 'code-request'
+		| 'code-enter';
+
+	let account = $state<{ url: string; email: string } | null>(null);
+	let accountLoaded = $state(false);
+	let status = $state<AccountStatus | null>(null);
+	let statusError = $state('');
+	let authMode = $state<AuthMode>('code-request');
+	let authServer = $state(DEFAULT_SERVER);
+	let authName = $state('');
+	let authEmail = $state('');
+	let authPassword = $state('');
+	let authCode = $state('');
+	let authBusy = $state(false);
+	let authError = $state('');
+	let authNotice = $state('');
+	let sessions = $state<CloudSession[]>([]);
+	let sessionsError = $state('');
+	let manageBusy = $state(false);
+	let passwordOpen = $state(false);
+	let passwordDone = $state(false);
+	let deleting = $state(false);
+	let deletePassword = $state('');
+	let deleteError = $state('');
+
+	const codeStep = $derived(authMode === 'reset-code' || authMode === 'code-enter');
+
+	const authReady = $derived.by(() => {
+		const email = authEmail.trim().length > 0;
+		const fresh = authPassword.length >= PASSWORD_MIN;
+		if (authMode === 'sign-in') return email && authPassword.length > 0;
+		if (authMode === 'sign-up') return email && fresh && authName.trim().length > 0;
+		if (authMode === 'reset-request' || authMode === 'code-request') return email;
+		if (authMode === 'code-enter') return authCode.length === 6;
+		return fresh && authCode.length === 6;
+	});
+
+	const accountHost = $derived.by(() => {
+		try {
+			return account ? new URL(account.url).host : '';
+		} catch {
+			return account?.url ?? '';
+		}
+	});
+
+	const planLabel = $derived.by(() => {
+		const plan = status?.plan ?? 'free';
+		return `${plan[0].toUpperCase()}${plan.slice(1)} plan`;
+	});
+
+	const storageShare = $derived(
+		status && status.storage.limit > 0
+			? Math.min(1, status.storage.used / status.storage.limit)
+			: 0
+	);
+
+	function byteSize(bytes: number): string {
+		const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+		let n = bytes;
+		let i = 0;
+		while (n >= 1024 && i < units.length - 1) {
+			n /= 1024;
+			i++;
+		}
+		return `${n >= 10 || i === 0 ? Math.round(n) : n.toFixed(1)} ${units[i]}`;
+	}
+
+	function describeAuth(e: unknown): string {
+		if (e instanceof TypeError)
+			return "The server couldn't be reached. Check your connection and the server address.";
+		const message = e instanceof Error ? e.message : '';
+		if (!message || /failed with|answered/i.test(message))
+			return 'The server had a problem. Try again in a moment.';
+		if (/too many/i.test(message)) return 'Too many attempts. Send a new code and try again.';
+		if (/otp|code/i.test(message))
+			return /expired/i.test(message)
+				? 'That code has expired. Send a new one and try again.'
+				: "That code isn't right. Check the email and try again.";
+		if (/session|authenticate/i.test(message))
+			return 'For security, sign out and back in, then try again.';
+		return message.endsWith('.') ? message : `${message}.`;
+	}
+
+	function serverUrl(): string {
+		const url = authServer.trim() || DEFAULT_SERVER;
+		return /^https?:\/\//i.test(url) ? url : `https://${url}`;
+	}
+
+	async function loadAccount() {
+		account = await cloudAccount();
+		accountLoaded = true;
+		if (account) return loadStatus();
+		status = null;
+		sessions = [];
+		passwordDone = false;
+		deleting = false;
+		passwordOpen = false;
+		const kept = await getSetting<{ url?: string; email?: string }>('cloud');
+		if (kept?.url) authServer = kept.url;
+		if (kept?.email && !authEmail) authEmail = kept.email;
+	}
+
+	async function loadStatus() {
+		statusError = '';
+		try {
+			status = await accountStatus();
+		} catch (e) {
+			statusError = describeAuth(e);
+			return;
+		}
+		if (status) return loadSessions();
+		authNotice = 'You were signed out. Sign in again to keep syncing.';
+		await loadAccount();
+	}
+
+	function setAuthMode(mode: AuthMode) {
+		authMode = mode;
+		authError = '';
+		authNotice = '';
+		authPassword = '';
+		authCode = '';
+	}
+
+	async function submitAuth(e: SubmitEvent) {
+		e.preventDefault();
+		if (authBusy || !authReady) return;
+		authBusy = true;
+		authError = '';
+		authNotice = '';
+		const url = serverUrl();
+		const email = authEmail.trim();
+		try {
+			if (authMode === 'reset-request') {
+				await requestPasswordReset(url, email);
+				setAuthMode('reset-code');
+				authNotice = `If ${email} has an account, a 6-digit code is on its way.`;
+				return;
+			}
+			if (authMode === 'code-request') {
+				await requestSignInCode(url, email);
+				setAuthMode('code-enter');
+				authNotice = `A 6-digit code is on its way to ${email}.`;
+				return;
+			}
+			if (authMode === 'sign-in') await signIn(url, email, authPassword);
+			else if (authMode === 'sign-up') await signUp(url, authName.trim(), email, authPassword);
+			else if (authMode === 'code-enter') await signInWithCode(url, email, authCode);
+			else await resetPassword(url, email, authCode, authPassword);
+			setAuthMode('code-request');
+			await loadAccount();
+		} catch (err) {
+			authError = describeAuth(err);
+		} finally {
+			authBusy = false;
+		}
+	}
+
+	function onCodeInput(e: Event, submit: boolean) {
+		const input = e.target as HTMLInputElement;
+		authCode = input.value.replace(/\D/g, '').slice(0, 6);
+		input.value = authCode;
+		if (submit && authCode.length === 6) void submitCode();
+	}
+
+	async function submitCode() {
+		if (authBusy || authCode.length !== 6) return;
+		authBusy = true;
+		authError = '';
+		authNotice = '';
+		try {
+			await confirmEmail(authCode);
+			authCode = '';
+			await loadStatus();
+		} catch (e) {
+			authError = describeAuth(e);
+		} finally {
+			authBusy = false;
+		}
+	}
+
+	async function resendCode() {
+		authError = '';
+		authNotice = '';
+		try {
+			if (account) await resendConfirmation();
+			else if (authMode === 'code-enter') await requestSignInCode(serverUrl(), authEmail.trim());
+			else await requestPasswordReset(serverUrl(), authEmail.trim());
+			authNotice = `A new code was sent to ${account?.email ?? authEmail.trim()}.`;
+		} catch (e) {
+			authError = describeAuth(e);
+		}
+	}
+
+	async function signOutAction() {
+		authBusy = true;
+		try {
+			await signOut();
+		} catch (e) {
+			console.error('sign out failed', e);
+		}
+		authBusy = false;
+		setAuthMode('code-request');
+		await loadAccount();
+	}
+
+	function deviceName(agent: string): string {
+		if (/windows/i.test(agent)) return 'Windows';
+		if (/android/i.test(agent)) return 'Android';
+		if (/iphone|ipad/i.test(agent)) return 'iOS';
+		if (/mac os|macintosh/i.test(agent)) return 'Mac';
+		if (/linux/i.test(agent)) return 'Linux';
+		return 'Unknown device';
+	}
+
+	function dayLabel(iso: string): string {
+		return new Date(iso).toLocaleDateString(undefined, {
+			day: 'numeric',
+			month: 'short',
+			year: 'numeric'
+		});
+	}
+
+	async function loadSessions() {
+		try {
+			const rows = await listSessions();
+			sessions = rows.sort(
+				(a, b) => Number(b.current) - Number(a.current) || b.createdAt.localeCompare(a.createdAt)
+			);
+			sessionsError = '';
+		} catch (e) {
+			sessionsError = describeAuth(e);
+		}
+	}
+
+	async function endSessions(id?: string) {
+		if (manageBusy) return;
+		manageBusy = true;
+		let failed = '';
+		try {
+			await (id ? signOutSession(id) : signOutEverywhereElse());
+		} catch (e) {
+			failed = describeAuth(e);
+		}
+		await loadSessions();
+		if (failed) sessionsError = failed;
+		manageBusy = false;
+	}
+
+	async function savePassword(current: string, next: string) {
+		await changePassword(current, next);
+		passwordDone = true;
+		void loadSessions();
+	}
+
+	function cancelDelete() {
+		deleting = false;
+		deletePassword = '';
+		deleteError = '';
+	}
+
+	async function confirmDelete() {
+		if (manageBusy) return;
+		manageBusy = true;
+		deleteError = '';
+		try {
+			await deleteAccount(deletePassword || undefined);
+			cancelDelete();
+			setAuthMode('code-request');
+			await loadAccount();
+			authNotice = 'Your account and its cloud copy were deleted.';
+		} catch (e) {
+			deleteError = describeAuth(e);
+		} finally {
+			manageBusy = false;
+		}
+	}
 
 	// ── Accent ───────────────────────────────────────────────────────────────
 	let accentSetting = $state('default');
@@ -344,6 +654,7 @@
 		confirmingReset = false;
 		stopCapture();
 		saveTabState();
+		if (section === ACCOUNT) void loadAccount();
 	}
 
 	// ── Shortcuts tab ─────────────────────────────────────────────────────────
@@ -1025,6 +1336,318 @@
 						{/each}
 					</section>
 				{/if}
+			{:else if activeSection === ACCOUNT}
+				{#if accountLoaded && !account}
+					<section class="group">
+						{@render groupHead('Account')}
+						<p class="account-lead">
+							{#if authMode === 'code-request'}
+								Enter your email to sign in or create an account, and sync your notes between
+								devices. Everything else in Limestone works without an account.
+							{:else if authMode === 'sign-in'}
+								Sign in with your email and password.
+							{:else if authMode === 'sign-up'}
+								Create an account with a password. Your notes stay on this device either way.
+							{:else if authMode === 'reset-request'}
+								Enter your email and a code to reset your password will be sent to it.
+							{:else if authMode === 'code-enter'}
+								Enter the code from the email to sign in.
+							{:else}
+								Enter the code from the email and choose a new password.
+							{/if}
+						</p>
+						<form class="auth" novalidate onsubmit={submitAuth}>
+							{#if authMode === 'sign-up'}
+								<label class="field">
+									<span>Name</span>
+									<input type="text" autocomplete="name" bind:value={authName} />
+								</label>
+							{/if}
+							{#if codeStep}
+								<label class="field">
+									<span>Code</span>
+									<input
+										class="code"
+										type="text"
+										inputmode="numeric"
+										autocomplete="one-time-code"
+										placeholder="000000"
+										value={authCode}
+										oninput={(e) => onCodeInput(e, false)}
+									/>
+								</label>
+							{:else}
+								<label class="field">
+									<span>Email</span>
+									<input type="email" autocomplete="username" bind:value={authEmail} />
+								</label>
+							{/if}
+							{#if authMode === 'sign-in' || authMode === 'sign-up' || authMode === 'reset-code'}
+								<label class="field">
+									<span>{authMode === 'reset-code' ? 'New password' : 'Password'}</span>
+									<input
+										type="password"
+										autocomplete={authMode === 'sign-in' ? 'current-password' : 'new-password'}
+										bind:value={authPassword}
+									/>
+									{#if authMode !== 'sign-in'}
+										<span class="field-hint">At least {PASSWORD_MIN} characters.</span>
+									{/if}
+								</label>
+							{/if}
+							{#if !codeStep}
+								<label class="field">
+									<span>Server</span>
+									<input
+										type="text"
+										autocomplete="off"
+										spellcheck="false"
+										placeholder={DEFAULT_SERVER}
+										bind:value={authServer}
+									/>
+								</label>
+							{/if}
+							{#if authError}
+								<p class="auth-msg error">{authError}</p>
+							{:else if authNotice}
+								<p class="auth-msg">{authNotice}</p>
+							{/if}
+							<div class="auth-actions">
+								<button class="chip-btn primary" type="submit" disabled={authBusy || !authReady}>
+									{#if authMode === 'sign-in'}
+										Sign in
+									{:else if authMode === 'sign-up'}
+										Create account
+									{:else if authMode === 'reset-request' || authMode === 'code-request'}
+										Send code
+									{:else if authMode === 'code-enter'}
+										Sign in
+									{:else}
+										Set password and sign in
+									{/if}
+								</button>
+								{#if authMode === 'sign-in'}
+									<button class="text-btn" type="button" onclick={() => setAuthMode('sign-up')}>
+										Create an account
+									</button>
+									<button class="text-btn" type="button" onclick={() => setAuthMode('code-request')}>
+										Email me a code instead
+									</button>
+									<button
+										class="text-btn"
+										type="button"
+										onclick={() => setAuthMode('reset-request')}
+									>
+										Forgot password?
+									</button>
+								{:else if authMode === 'code-request'}
+									<button class="text-btn" type="button" onclick={() => setAuthMode('sign-in')}>
+										Use a password instead
+									</button>
+								{:else}
+									{#if codeStep}
+										<button class="text-btn" type="button" onclick={resendCode}>
+											Send a new code
+										</button>
+									{/if}
+									<button
+										class="text-btn"
+										type="button"
+										onclick={() => setAuthMode(authMode === 'code-enter' ? 'code-request' : 'sign-in')}
+									>
+										Back
+									</button>
+								{/if}
+							</div>
+						</form>
+					</section>
+				{:else if account}
+					<section class="group">
+						{@render groupHead('Account')}
+						<div class="row">
+							<span class="source-icon"><UserRound size={14} strokeWidth={1.75} /></span>
+							<div class="row-info">
+								<span class="row-label">{account.email}</span>
+								{#if statusError}
+									<span class="row-desc conflict">{statusError}</span>
+								{:else if !status}
+									<span class="row-desc">Checking account…</span>
+								{:else if !status.confirmed}
+									<span class="row-desc">Email not confirmed · {accountHost}</span>
+								{:else}
+									<span class="row-desc">{planLabel} · {accountHost}</span>
+								{/if}
+							</div>
+							<div class="row-control">
+								{#if statusError}
+									<button class="chip-btn" type="button" onclick={loadStatus}>
+										<RotateCw size={13} strokeWidth={2} />
+										Retry
+									</button>
+								{/if}
+								<button class="chip-btn" type="button" disabled={authBusy} onclick={signOutAction}>
+									Sign out
+								</button>
+							</div>
+						</div>
+						{#if status && !status.confirmed}
+							<div class="row">
+								<div class="row-info">
+									<span class="row-label">Confirm your email</span>
+									{#if authError}
+										<span class="row-desc conflict">{authError}</span>
+									{:else if authNotice}
+										<span class="row-desc">{authNotice}</span>
+									{:else}
+										<span class="row-desc">
+											Enter the 6-digit code sent to {account.email}. Syncing starts once it's
+											confirmed.
+										</span>
+									{/if}
+								</div>
+								<div class="row-control">
+									<button class="chip-btn quiet" type="button" onclick={resendCode}>
+										Send a new code
+									</button>
+									<span class="chip-input code">
+										<input
+											type="text"
+											inputmode="numeric"
+											autocomplete="one-time-code"
+											placeholder="000000"
+											value={authCode}
+											oninput={(e) => onCodeInput(e, true)}
+											onkeydown={(e) => e.key === 'Enter' && submitCode()}
+										/>
+									</span>
+									<button
+										class="chip-btn primary"
+										type="button"
+										disabled={authBusy || authCode.length !== 6}
+										onclick={submitCode}
+									>
+										Confirm
+									</button>
+								</div>
+							</div>
+						{:else if status}
+							<div class="row">
+								<div class="row-info">
+									<span class="row-label">Storage</span>
+									<span class="row-desc">
+										{byteSize(status.storage.used)} of {byteSize(status.storage.limit)} used
+									</span>
+								</div>
+								<div class="row-control">
+									<span class="progress storage">
+										<span class="progress-bar" style:width="{Math.round(storageShare * 100)}%"
+										></span>
+									</span>
+								</div>
+							</div>
+						{/if}
+					</section>
+
+					{#if status}
+						<section class="group">
+							{@render groupHead('Security')}
+							<div class="row">
+								<div class="row-info">
+									<span class="row-label">Password</span>
+									{#if passwordDone}
+										<span class="row-desc">
+											Password changed. Your other devices were signed out.
+										</span>
+									{:else}
+										<span class="row-desc">Changing it signs out your other devices.</span>
+									{/if}
+								</div>
+								<div class="row-control">
+									<button class="chip-btn" type="button" onclick={() => (passwordOpen = true)}>
+										Change password
+									</button>
+								</div>
+							</div>
+						</section>
+
+						{#snippet endOthersButton()}
+							{#if sessions.length > 1}
+								<button
+									class="chip-btn"
+									type="button"
+									disabled={manageBusy}
+									onclick={() => endSessions()}
+								>
+									Sign out everywhere else
+								</button>
+							{/if}
+						{/snippet}
+
+						<section class="group">
+							{@render groupHead('Devices', undefined, endOthersButton)}
+							{#if sessionsError}
+								<p class="source-error">{sessionsError}</p>
+							{/if}
+							{#each sessions as s (s.id)}
+								<div class="row">
+									<span class="source-icon"><Monitor size={14} strokeWidth={1.75} /></span>
+									<div class="row-info">
+										<span class="row-label">
+											{deviceName(s.agent)}
+											{#if s.current}
+												<span class="default-pill">This device</span>
+											{/if}
+										</span>
+										<span class="row-desc">Signed in {dayLabel(s.createdAt)}</span>
+									</div>
+									<div class="row-control">
+										{#if !s.current}
+											<button
+												class="chip-btn quiet"
+												type="button"
+												disabled={manageBusy}
+												onclick={() => endSessions(s.id)}
+											>
+												Sign out
+											</button>
+										{/if}
+									</div>
+								</div>
+							{/each}
+						</section>
+
+						<div class="foot">
+							{#if deleting}
+								<span class="foot-text" class:conflict={!!deleteError}>
+									{deleteError ||
+										'Delete your account and everything it stores in the cloud? Notes on this device stay.'}
+								</span>
+								<span class="chip-input wide">
+									<input
+										type="password"
+										autocomplete="current-password"
+										placeholder="Password"
+										title="Leave empty if you sign in with an email code"
+										bind:value={deletePassword}
+									/>
+								</span>
+								<button class="chip-btn quiet" type="button" onclick={cancelDelete}>Cancel</button>
+								<button
+									class="chip-btn danger"
+									type="button"
+									disabled={manageBusy}
+									onclick={confirmDelete}
+								>
+									Delete account
+								</button>
+							{:else}
+								<button class="text-btn" type="button" onclick={() => (deleting = true)}>
+									Delete account
+								</button>
+							{/if}
+						</div>
+					{/if}
+				{/if}
 			{:else if activeCategory}
 				{#each categoryGroups as group, i (group.label)}
 					<section class="group">
@@ -1086,6 +1709,13 @@
 	onReveal={revealSource}
 	onToggleDefault={toggleDefaultSource}
 	onRemove={removeSourceAction}
+/>
+
+<ChangePasswordDialog
+	bind:open={passwordOpen}
+	minLength={PASSWORD_MIN}
+	onSave={savePassword}
+	describe={describeAuth}
 />
 
 <SourceDialog
@@ -1606,6 +2236,112 @@
 	.foot-text {
 		font-size: 12px;
 		color: var(--color-ui-muted);
+	}
+
+	.account-lead {
+		max-width: 440px;
+		margin: 4px 0 14px;
+		font-size: 13px;
+		line-height: 1.5;
+		color: var(--color-text-secondary);
+	}
+
+	.auth {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		width: 300px;
+		max-width: 100%;
+	}
+
+	.field {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		font-size: 11px;
+		font-weight: 500;
+		color: var(--color-ui-muted);
+	}
+
+	.field input {
+		height: 32px;
+		padding: 0 10px;
+		border: 0;
+		outline: none;
+		border-radius: 6px;
+		background: var(--chip-bg);
+		font-family: var(--font-ui);
+		font-size: 13px;
+		color: var(--color-text-primary);
+		transition: background-color 120ms ease;
+	}
+
+	.field input:hover,
+	.field input:focus {
+		background: var(--chip-bg-hover);
+	}
+
+	.field input::placeholder {
+		color: var(--color-ui-muted);
+		opacity: 0.6;
+	}
+
+	.field input.code,
+	.chip-input.code input {
+		font-family: var(--font-mono);
+		letter-spacing: 0.14em;
+	}
+
+	.chip-input.code {
+		width: 96px;
+	}
+
+	.chip-input.code input {
+		text-align: center;
+	}
+
+	.field-hint {
+		font-weight: 400;
+	}
+
+	.auth-msg {
+		margin: 0;
+		font-size: 12px;
+		line-height: 1.4;
+		color: var(--color-ui-muted);
+	}
+
+	.auth-msg.error {
+		color: var(--error-fg);
+	}
+
+	.auth-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 10px 14px;
+		margin-top: 4px;
+	}
+
+	.auth-actions > * {
+		white-space: nowrap;
+	}
+
+	.chip-input.wide {
+		width: 140px;
+	}
+
+	.foot-text.conflict {
+		color: var(--error-fg);
+	}
+
+	.auth-actions .chip-btn {
+		height: 32px;
+		padding: 0 14px;
+	}
+
+	.progress.storage {
+		margin-top: 0;
 	}
 
 	/* ── Accent ── */

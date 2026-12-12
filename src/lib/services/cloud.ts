@@ -87,6 +87,8 @@ class SignedOut extends Error {}
 
 class Refused extends Error {}
 
+export class Unconfirmed extends Error {}
+
 class Stale extends Error {
 	constructor(readonly epoch: number) {
 		super();
@@ -115,6 +117,13 @@ async function call(cloud: CloudConfig, path: string, init?: RequestInit): Promi
 	});
 	if (res.status === 401) throw new SignedOut();
 	if (res.status === 410) throw new Gone();
+	if (res.status === 403) {
+		const body = await res
+			.clone()
+			.json()
+			.catch(() => null);
+		if (body?.error === 'unconfirmed') throw new Unconfirmed();
+	}
 	return res;
 }
 
@@ -833,6 +842,7 @@ async function attempt(sourceId: string): Promise<SyncResult | null> {
 			await forget();
 			return null;
 		}
+		if (e instanceof Unconfirmed) return null;
 		if (!(e instanceof Stale)) throw e;
 		await invoke('sync_reset', { sourceId, epoch: e.epoch });
 		stores.delete(sourceId);
@@ -976,7 +986,7 @@ async function syncAccount(cloud: CloudConfig, full: boolean): Promise<void> {
 	const kept = record;
 	const keep = () => invoke<void>('account_sync_write', { text: JSON.stringify(kept) });
 	const failed = await syncViews(cloud, kept, keep, full).catch((e) => e);
-	if (failed instanceof SignedOut) throw failed;
+	if (failed instanceof SignedOut || failed instanceof Unconfirmed) throw failed;
 	await syncSettings(cloud, kept, keep, full);
 	if (failed) throw failed;
 }
@@ -1041,7 +1051,8 @@ async function syncViews(
 				const step = uploads ? 'intent' : 'url';
 				const res = await send(cloud, 'POST', `/views/files/${step}`, { name, size: size ?? 0 });
 				if (res.status === 404) continue;
-				if (!res.ok && res.status !== 413) throw new Error(`answered ${res.status}`);
+				if (!res.ok && ![413, 429, 507].includes(res.status))
+					throw new Error(`answered ${res.status}`);
 				const url = res.ok ? (await res.json()).url : null;
 				if (url && uploads) await invoke('global_asset_upload', { name, url });
 				else if (url) {
@@ -1116,7 +1127,10 @@ export function syncAccountNow(): Promise<void> {
 	accountWanted = null;
 	accountRun = cloudConfig()
 		.then((cloud) => (cloud ? syncAccount(cloud, full) : undefined))
-		.catch((e) => (e instanceof SignedOut ? forget() : console.error('account sync failed', e)))
+		.catch((e) => {
+			if (e instanceof SignedOut) return forget();
+			if (!(e instanceof Unconfirmed)) console.error('account sync failed', e);
+		})
 		.finally(() => {
 			accountRun = null;
 			if (accountWanted !== null) requestAccount(accountWanted);
@@ -1127,12 +1141,12 @@ export function syncAccountNow(): Promise<void> {
 /* --------------------------- Signing in and out --------------------------- */
 
 async function enter(
-	kind: 'sign-in' | 'sign-up',
+	kind: 'sign-in/email' | 'sign-up/email' | 'sign-in/email-otp',
 	url: string,
-	body: { name?: string; email: string; password: string }
+	body: { name?: string; email: string; password?: string; otp?: string }
 ): Promise<void> {
 	const base = url.replace(/\/+$/, '');
-	const res = await fetch(`${base}/api/auth/${kind}/email`, {
+	const res = await fetch(`${base}/api/auth/${kind}`, {
 		method: 'POST',
 		cache: 'no-store',
 		headers: { 'content-type': 'application/json' },
@@ -1157,11 +1171,19 @@ async function enter(
 }
 
 export function signIn(url: string, email: string, password: string): Promise<void> {
-	return enter('sign-in', url, { email, password });
+	return enter('sign-in/email', url, { email, password });
 }
 
 export function signUp(url: string, name: string, email: string, password: string): Promise<void> {
-	return enter('sign-up', url, { name, email, password });
+	return enter('sign-up/email', url, { name, email, password });
+}
+
+export async function requestSignInCode(url: string, email: string): Promise<void> {
+	await authPost(url, 'email-otp/send-verification-otp', { email, type: 'sign-in' });
+}
+
+export function signInWithCode(url: string, email: string, code: string): Promise<void> {
+	return enter('sign-in/email-otp', url, { email, otp: code });
 }
 
 async function forget(): Promise<void> {
@@ -1186,6 +1208,180 @@ export async function signOut(): Promise<void> {
 export async function cloudAccount(): Promise<{ url: string; email: string } | null> {
 	const cloud = await invoke<CloudSetting | null>('get_setting', { key: 'cloud' });
 	return cloud?.url && cloud.token ? { url: cloud.url, email: cloud.email ?? '' } : null;
+}
+
+export interface AccountStatus {
+	email: string;
+	confirmed: boolean;
+	plan: string | null;
+	storage: { used: number; limit: number };
+}
+
+export async function accountStatus(): Promise<AccountStatus | null> {
+	const cloud = await cloudConfig();
+	if (!cloud) return null;
+	const res = await call(cloud, '/account').catch((e) => {
+		if (e instanceof SignedOut) return null;
+		throw e;
+	});
+	if (!res) {
+		await forget();
+		return null;
+	}
+	if (!res.ok) throw new Error(`account answered ${res.status}`);
+	return res.json();
+}
+
+export interface StorageOverview {
+	plan: { slug: string; name: string } | null;
+	limit: number;
+	used: number;
+	trash: number;
+	sources: { id: string; title: string; bytes: number; files: number; trash: number }[];
+	largest: { source_id: string; rel_path: string; size: number; trashed: boolean }[];
+}
+
+export async function storageOverview(): Promise<StorageOverview | null> {
+	const cloud = await cloudConfig();
+	if (!cloud) return null;
+	const res = await call(cloud, '/account/storage');
+	if (!res.ok) throw new Error(`storage answered ${res.status}`);
+	return res.json();
+}
+
+export async function clearStorageTrash(): Promise<number> {
+	const cloud = await cloudConfig();
+	if (!cloud) return 0;
+	const res = await call(cloud, '/account/storage/trash', { method: 'DELETE' });
+	if (!res.ok) throw new Error(`clearing the trash answered ${res.status}`);
+	return (await res.json()).freed;
+}
+
+async function authPost(
+	url: string,
+	path: string,
+	body: unknown,
+	token?: string
+): Promise<Response> {
+	const res = await fetch(`${url.replace(/\/+$/, '')}/api/auth/${path}`, {
+		method: 'POST',
+		cache: 'no-store',
+		headers: {
+			'content-type': 'application/json',
+			...(token ? { authorization: `Bearer ${token}` } : {})
+		},
+		body: JSON.stringify(body)
+	});
+	if (res.ok) return res;
+	const message = (await res.json().catch(() => null))?.message;
+	throw new Error(message ?? `${path} failed with ${res.status}`);
+}
+
+async function signedIn(): Promise<{ url: string; token: string; email: string }> {
+	const cloud = await invoke<CloudSetting | null>('get_setting', { key: 'cloud' });
+	if (!cloud?.url || !cloud.token) throw new Error('not signed in');
+	return { url: cloud.url, token: cloud.token, email: cloud.email ?? '' };
+}
+
+export async function changePassword(current: string, next: string): Promise<void> {
+	const { url, token, email } = await signedIn();
+	const body = { currentPassword: current, newPassword: next, revokeOtherSessions: true };
+	const res = await authPost(url, 'change-password', body, token);
+	const fresh = res.headers.get('set-auth-token');
+	if (!fresh) return;
+	const value: CloudSetting = { url, token: fresh, email };
+	await invoke('set_setting_global', { key: 'cloud', value });
+	hangUp();
+	void listen();
+}
+
+export interface CloudSession {
+	id: string;
+	current: boolean;
+	agent: string;
+	createdAt: string;
+	seenAt: string;
+}
+
+interface SessionRow {
+	id: string;
+	token: string;
+	userAgent: string | null;
+	createdAt: string;
+	updatedAt: string;
+}
+
+async function sessionRows(): Promise<{ rows: SessionRow[]; url: string; token: string }> {
+	const { url, token } = await signedIn();
+	const res = await fetch(`${url}/api/auth/list-sessions`, {
+		cache: 'no-store',
+		headers: { authorization: `Bearer ${token}` }
+	});
+	if (!res.ok) throw new Error(`sessions answered ${res.status}`);
+	return { rows: await res.json(), url, token };
+}
+
+export async function listSessions(): Promise<CloudSession[]> {
+	const { rows, token } = await sessionRows();
+	return rows.map((row) => ({
+		id: row.id,
+		current: token.startsWith(row.token),
+		agent: row.userAgent ?? '',
+		createdAt: row.createdAt,
+		seenAt: row.updatedAt
+	}));
+}
+
+export async function signOutSession(id: string): Promise<void> {
+	const { rows, url, token } = await sessionRows();
+	const row = rows.find((r) => r.id === id);
+	if (row) await authPost(url, 'revoke-session', { token: row.token }, token);
+}
+
+export async function signOutEverywhereElse(): Promise<void> {
+	const { url, token } = await signedIn();
+	await authPost(url, 'revoke-other-sessions', {}, token);
+}
+
+export async function deleteAccount(password?: string): Promise<void> {
+	const { url, token } = await signedIn();
+	await authPost(url, 'delete-user', password ? { password } : {}, token);
+	const sources = await invoke<Source[]>('get_sources');
+	for (const source of sources.filter((s) => s.synced)) await disableCloudSync(source.id);
+	await forget();
+}
+
+export async function confirmEmail(code: string): Promise<void> {
+	const cloud = await invoke<CloudSetting | null>('get_setting', { key: 'cloud' });
+	if (!cloud?.url || !cloud.token || !cloud.email) throw new Error('not signed in');
+	await authPost(
+		cloud.url,
+		'email-otp/verify-email',
+		{ email: cloud.email, otp: code },
+		cloud.token
+	);
+	void requestAll();
+}
+
+export async function resendConfirmation(): Promise<void> {
+	const cloud = await invoke<CloudSetting | null>('get_setting', { key: 'cloud' });
+	if (!cloud?.url || !cloud.email) throw new Error('not signed in');
+	const body = { email: cloud.email, type: 'email-verification' };
+	await authPost(cloud.url, 'email-otp/send-verification-otp', body);
+}
+
+export async function requestPasswordReset(url: string, email: string): Promise<void> {
+	await authPost(url, 'email-otp/request-password-reset', { email });
+}
+
+export async function resetPassword(
+	url: string,
+	email: string,
+	code: string,
+	password: string
+): Promise<void> {
+	await authPost(url, 'email-otp/reset-password', { email, otp: code, password });
+	await signIn(url, email, password);
 }
 
 /* --------------------------------- Sources -------------------------------- */
