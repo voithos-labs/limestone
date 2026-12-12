@@ -174,7 +174,11 @@ export interface BodyFile {
  * Apply histroy from the server on top of a local doc
  * ('_')L]
  */
-export async function applyRemoteHistory(ref: DocRef, file: BodyFile): Promise<string[]> {
+export async function applyRemoteHistory(
+	ref: DocRef,
+	remote: string[],
+	file: BodyFile
+): Promise<string[]> {
 	const entry = await historyEntry(ref);
 	const run = entry.chain.then(async () => {
 		const onDisk = await file.read();
