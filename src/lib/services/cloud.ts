@@ -29,7 +29,7 @@ import { folderId, folderIdPath } from '#lib/models/Folder.js';
 import { appViewsReplaced, onAppViewChange, onViewFileChange } from '#lib/models/View.svelte.js';
 import { appSettings, onSettingChange } from '#lib/models/Settings.svelte.js';
 import { sanitizeSegment } from '#lib/util/paths.js';
-import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
+import { cloudStatus, type FileSync } from '#lib/services/cloudStatus.svelte.js';
 import {
 	equal,
 	mergeKeys,
@@ -78,6 +78,7 @@ type Saved = SyncState & { mtime?: number; heads?: string[] };
 const SYNC_DEBOUNCE_MS = 1000; // fuck w this for live, I think around 100ms is what google docs uses
 const SYNC_POLL_MS = 60_000; // backup poll rate
 const LIVE_RETRY_MS = 10_000;
+const REQUEST_MS = 60_000;
 const CLIENT = crypto.randomUUID(); // session id
 
 /* --------------------------------- Errors --------------------------------- */
@@ -87,6 +88,8 @@ class Gone extends Error {}
 class SignedOut extends Error {}
 
 class Refused extends Error {}
+
+class Offline extends Error {}
 
 export class Unconfirmed extends Error {}
 
@@ -114,7 +117,10 @@ async function call(cloud: CloudConfig, path: string, init?: RequestInit): Promi
 	const res = await fetch(cloud.url + path, {
 		...init,
 		cache: 'no-store',
+		signal: AbortSignal.timeout(REQUEST_MS),
 		headers: { ...init?.headers, authorization: `Bearer ${cloud.token}`, 'x-client': CLIENT }
+	}).catch(() => {
+		throw new Offline();
 	});
 	if (res.status === 401) throw new SignedOut();
 	if (res.status === 410) throw new Gone();
@@ -690,10 +696,15 @@ async function round(sourceId: string): Promise<SyncResult | null> {
 	await store.settle();
 	if (result.pulledRows > 0 || result.pulledFolders > 0) requestReconcile(sourceId);
 	if (result.stuck.length) console.error('notes the server turned down', result.stuck);
-	await syncAssets(cloud, sourceId, store).catch((e) => console.error('asset sync failed', e));
+	const files = await syncAssets(cloud, sourceId, store).catch((e): FileSync => {
+		if (e instanceof SignedOut || e instanceof Gone || e instanceof Unconfirmed) throw e;
+		if (!(e instanceof Offline)) console.error('asset sync failed', e);
+		return 'failed';
+	});
 	cloudStatus.done(
 		sourceId,
-		result.stuck.map((s) => s.id)
+		result.stuck.map((s) => s.id),
+		files
 	);
 	return result;
 }
@@ -712,7 +723,19 @@ interface RemoteAsset extends AssetStat {
 	older: string[];
 }
 
-async function syncAssets(cloud: CloudConfig, sourceId: string, store: SourceStore): Promise<void> {
+const FILE_RANK: FileSync[] = ['ok', 'failed', 'paused', 'full'];
+
+async function syncAssets(
+	cloud: CloudConfig,
+	sourceId: string,
+	store: SourceStore
+): Promise<FileSync> {
+	let outcome: FileSync = 'ok';
+	const worse = (next: FileSync) => {
+		if (FILE_RANK.indexOf(next) > FILE_RANK.indexOf(outcome)) outcome = next;
+	};
+	const refused = (status: number) =>
+		worse(status === 507 ? 'full' : status === 429 ? 'paused' : 'failed');
 	const paths = async (query: string) =>
 		new Set((await select<{ rel_path: string }>(query, [sourceId])).map((r) => r.rel_path));
 	const linked = await paths(
@@ -727,7 +750,7 @@ async function syncAssets(cloud: CloudConfig, sourceId: string, store: SourceSto
 	for (const relPath of linked) wanted.add(relPath);
 	const pending = [...wanted].filter((p) => !store.assets.has(p));
 	const dropped = [...store.assets].filter((p) => !wanted.has(p));
-	if (!pending.length && !dropped.length && !store.assetsStale) return;
+	if (!pending.length && !dropped.length && !store.assetsStale) return outcome;
 
 	const post = (path: string, body: unknown) => send(cloud, 'POST', path, body);
 	const listing = await call(cloud, `/sources/${sourceId}/assets`);
@@ -772,10 +795,12 @@ async function syncAssets(cloud: CloudConfig, sourceId: string, store: SourceSto
 				recorded = true;
 			}
 		} catch (e) {
-			console.error('asset sync failed', relPath, e);
+			worse('failed');
+			if (!(e instanceof Offline)) console.error('asset sync failed', relPath, e);
 		}
 	}
 	if (recorded) await invoke('sync_assets_save', { sourceId, state: synced });
+	return outcome;
 
 	async function syncAsset(
 		relPath: string,
@@ -809,7 +834,10 @@ async function syncAssets(cloud: CloudConfig, sourceId: string, store: SourceSto
 			replaces = null;
 		}
 		const res = await post('/assets/url', { source_id: sourceId, hash: theirs!.hash });
-		if (!res.ok) return null;
+		if (!res.ok) {
+			refused(res.status);
+			return null;
+		}
 		const { url } = await res.json();
 		const done = await invoke<boolean>('asset_download', {
 			sourceId,
@@ -818,6 +846,7 @@ async function syncAssets(cloud: CloudConfig, sourceId: string, store: SourceSto
 			hash,
 			replaces
 		});
+		if (!done) worse('failed');
 		return done ? hash : null;
 	}
 
@@ -826,11 +855,18 @@ async function syncAssets(cloud: CloudConfig, sourceId: string, store: SourceSto
 		const loose = !linked.has(relPath);
 		const res = await post('/assets/intent', { ...asset, size: mine.size, loose });
 		if (res.status === 413) return '';
-		if (!res.ok) return null;
+		if (!res.ok) {
+			refused(res.status);
+			return null;
+		}
 		const { url } = await res.json();
 		if (url) {
 			await invoke('asset_upload', { sourceId, relPath, url });
-			if (!(await post('/assets/commit', asset)).ok) return null;
+			const committed = await post('/assets/commit', asset);
+			if (!committed.ok) {
+				refused(committed.status);
+				return null;
+			}
 		}
 		return mine.hash;
 	}
@@ -876,7 +912,7 @@ export function syncNow(sourceId: string): Promise<SyncResult | null> {
 	}
 	const run = attempt(sourceId)
 		.catch((e) => {
-			cloudStatus.failed(sourceId, e instanceof TypeError);
+			cloudStatus.failed(sourceId, e instanceof Offline);
 			throw e;
 		})
 		.finally(() => {
@@ -889,8 +925,8 @@ export function syncNow(sourceId: string): Promise<SyncResult | null> {
 
 async function report(sourceId: string, error: unknown): Promise<void> {
 	const cloud = await cloudConfig().catch(() => null);
-	if (cloud?.sources.includes(sourceId)) console.error('sync failed', error);
-	else stores.delete(sourceId);
+	if (!cloud?.sources.includes(sourceId)) stores.delete(sourceId);
+	else if (!(error instanceof Offline)) console.error('sync failed', error);
 }
 
 export function requestSync(sourceId: string): void {
@@ -924,6 +960,7 @@ interface AccountRecord {
 
 const LOCAL_SETTINGS = [
 	'cloud',
+	'sync',
 	'version',
 	'shortcuts',
 	'indexing',
@@ -966,7 +1003,9 @@ async function syncSettings(
 	keep: () => Promise<void>,
 	full: boolean
 ): Promise<void> {
-	const all = flatSettings(await invoke<object>('get_all_settings'));
+	const raw = await invoke<{ sync?: { settings?: boolean } }>('get_all_settings');
+	if (raw.sync?.settings === false) return;
+	const all = flatSettings(raw);
 	const defaults = flatSettings(await invoke<object>('get_default_settings'));
 	const mine = Object.fromEntries(Object.entries(all).filter(([k, v]) => !equal(v, defaults[k])));
 	if (!full && record.settings && equal(mine, record.settings.base)) return;
@@ -1152,7 +1191,8 @@ export function syncAccountNow(): Promise<void> {
 		.then((cloud) => (cloud ? syncAccount(cloud, full) : undefined))
 		.catch((e) => {
 			if (e instanceof SignedOut) return forget();
-			if (!(e instanceof Unconfirmed)) console.error('account sync failed', e);
+			if (!(e instanceof Unconfirmed || e instanceof Offline))
+				console.error('account sync failed', e);
 		})
 		.finally(() => {
 			accountRun = null;
@@ -1215,7 +1255,7 @@ async function noteAccount(): Promise<void> {
 	const cloud = await invoke<CloudSetting | null>('get_setting', { key: 'cloud' });
 	const sources = await invoke<Source[]>('get_sources');
 	cloudStatus.account(
-		!!(cloud?.url && cloud.token),
+		cloud?.url && cloud.token ? `${cloud.url} ${cloud.email ?? ''}` : null,
 		sources.filter((s) => s.synced).map((s) => s.id)
 	);
 }

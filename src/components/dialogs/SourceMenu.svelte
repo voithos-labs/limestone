@@ -11,6 +11,7 @@
 	import Menu from '../ui/Menu.svelte';
 	import type { MenuEntry } from '#lib/overlays.svelte.js';
 	import type { Source } from '#lib/models/Source.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 
 	let {
 		open = $bindable(false),
@@ -48,6 +49,8 @@
 		if (!open) confirmingRemove = false;
 	});
 
+	const syncing = $derived(!!source && cloudStatus.synced.has(source.id));
+
 	const items: MenuEntry[] = $derived([
 		{ value: 'edit', label: 'Configure', icon: SlidersHorizontal },
 		{ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink },
@@ -60,8 +63,8 @@
 			? [
 					{
 						value: 'sync',
-						label: syncBlocked ?? (source?.synced ? 'Turn off sync' : 'Turn on sync'),
-						icon: source?.synced && !syncBlocked ? CloudOff : Cloud
+						label: syncBlocked ?? (syncing ? 'Turn off sync' : 'Turn on sync'),
+						icon: syncing && !syncBlocked ? CloudOff : Cloud
 					}
 				]
 			: []),

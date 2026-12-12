@@ -44,6 +44,7 @@
 		type AccountStatus,
 		type CloudSession
 	} from '#lib/services/cloud.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import { openPath } from '@tauri-apps/plugin-opener';
 	import SourceDialog from '../dialogs/SourceDialog.svelte';
 	import SourceMenu from '../dialogs/SourceMenu.svelte';
@@ -334,12 +335,7 @@
 	const DEFAULT_SERVER = 'http://localhost:3000';
 	const PASSWORD_MIN = 8;
 	type AuthMode =
-		| 'sign-in'
-		| 'sign-up'
-		| 'reset-request'
-		| 'reset-code'
-		| 'code-request'
-		| 'code-enter';
+		'sign-in' | 'sign-up' | 'reset-request' | 'reset-code' | 'code-request' | 'code-enter';
 
 	let account = $state<{ url: string; email: string } | null>(null);
 	let accountLoaded = $state(false);
@@ -389,9 +385,7 @@
 	});
 
 	const storageShare = $derived(
-		status && status.storage.limit > 0
-			? Math.min(1, status.storage.used / status.storage.limit)
-			: 0
+		status && status.storage.limit > 0 ? Math.min(1, status.storage.used / status.storage.limit) : 0
 	);
 
 	function byteSize(bytes: number): string {
@@ -544,22 +538,19 @@
 	}
 
 	const syncBlocked = $derived(
-		!account
-			? 'Sign in to sync'
-			: status && !status.confirmed
-				? 'Confirm your email to sync'
-				: null
+		!account ? 'Sign in to sync' : status && !status.confirmed ? 'Confirm your email to sync' : null
 	);
 
 	async function toggleSync(s: Source) {
 		if (syncBlocked) return selectSection(ACCOUNT);
+		const syncing = cloudStatus.synced.has(s.id);
 		try {
-			if (s.synced) await disableCloudSync(s.id);
+			if (syncing) await disableCloudSync(s.id);
 			else await enableCloudSync(s.id);
 		} catch (e) {
 			sourceError = describeError(
 				e,
-				s.synced ? "Sync couldn't be turned off." : "Sync couldn't be turned on."
+				syncing ? "Sync couldn't be turned off." : "Sync couldn't be turned on."
 			);
 		}
 		await loadSources();
@@ -1456,7 +1447,11 @@
 									<button class="text-btn" type="button" onclick={() => setAuthMode('sign-up')}>
 										Create an account
 									</button>
-									<button class="text-btn" type="button" onclick={() => setAuthMode('code-request')}>
+									<button
+										class="text-btn"
+										type="button"
+										onclick={() => setAuthMode('code-request')}
+									>
 										Email me a code instead
 									</button>
 									<button
@@ -1479,7 +1474,8 @@
 									<button
 										class="text-btn"
 										type="button"
-										onclick={() => setAuthMode(authMode === 'code-enter' ? 'code-request' : 'sign-in')}
+										onclick={() =>
+											setAuthMode(authMode === 'code-enter' ? 'code-request' : 'sign-in')}
 									>
 										Back
 									</button>
@@ -1595,6 +1591,29 @@
 								</div>
 							</div>
 						</section>
+
+						{#if status.confirmed}
+							<section class="group">
+								{@render groupHead('Sync')}
+								<div class="row">
+									<div class="row-info">
+										<span class="row-label">Sync settings</span>
+										<span class="row-desc">
+											Theme, editor and general preferences follow your account.<br />
+											Shortcuts, window style and interface scale stay on this device.
+										</span>
+									</div>
+									<div class="row-control">
+										<Toggle
+											bind:checked={
+												() => settings.get<boolean>('sync.settings') ?? true,
+												(v) => settings.set('sync.settings', v)
+											}
+										/>
+									</div>
+								</div>
+							</section>
+						{/if}
 
 						{#snippet endOthersButton()}
 							{#if sessions.length > 1}

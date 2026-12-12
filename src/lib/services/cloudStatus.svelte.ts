@@ -3,10 +3,13 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 export type SyncPhase = 'syncing' | 'synced' | 'offline' | 'error' | 'unconfirmed' | 'stopped';
 export type SyncKind = 'none' | 'local' | 'paused' | 'syncing' | 'synced' | 'attention';
 
+export type FileSync = 'ok' | 'full' | 'paused' | 'failed';
+
 export interface SourceSync {
 	phase: SyncPhase;
 	at: number | null;
 	stuck: string[];
+	files: FileSync;
 	note: string;
 }
 
@@ -20,36 +23,45 @@ class CloudStatus {
 	expired = $state(false);
 	readonly synced = new SvelteSet<string>();
 	readonly sources = new SvelteMap<string, SourceSync>();
+	private who: string | null = null;
 
 	private set(id: string, phase: SyncPhase, more: Partial<SourceSync> = {}): void {
 		const was = this.sources.get(id);
 		this.sources.set(id, {
 			at: was?.at ?? null,
 			stuck: was?.stuck ?? [],
+			files: was?.files ?? 'ok',
 			note: '',
 			...more,
 			phase
 		});
 	}
 
-	account(signedIn: boolean, synced: string[]): void {
-		this.signedIn = signedIn;
+	account(who: string | null, synced: string[]): void {
+		this.signedIn = who !== null;
 		for (const id of [...this.synced]) if (!synced.includes(id)) this.synced.delete(id);
 		for (const id of synced) this.synced.add(id);
-		if (!signedIn) for (const id of [...this.sources.keys()]) this.clear(id);
+		if (who !== null && this.who !== null && who !== this.who) this.sources.clear();
+		else if (who === null) for (const id of [...this.sources.keys()]) this.clear(id);
+		if (who !== null) this.who = who;
+	}
+
+	private busy(id: string): void {
+		const phase = this.sources.get(id)?.phase;
+		if (phase !== 'offline' && phase !== 'error') this.set(id, 'syncing');
 	}
 
 	changed(id: string): void {
 		if (!this.signedIn || !this.synced.has(id)) return;
-		if (this.sources.get(id)?.phase !== 'unconfirmed') this.set(id, 'syncing');
+		if (this.sources.get(id)?.phase !== 'unconfirmed') this.busy(id);
 	}
 
 	begin(id: string): void {
-		this.set(id, 'syncing');
+		this.busy(id);
 	}
 
-	done(id: string, stuck: string[]): void {
-		this.set(id, 'synced', { at: Date.now(), stuck });
+	done(id: string, stuck: string[], files: FileSync): void {
+		this.set(id, 'synced', { at: Date.now(), stuck, files });
 	}
 
 	failed(id: string, offline: boolean): void {
@@ -97,6 +109,12 @@ class CloudStatus {
 			return { kind: 'paused', label: 'Offline. Changes sync when you reconnect.' };
 		if (entry.phase === 'error')
 			return { kind: 'paused', label: 'Sync hit a problem. Trying again shortly.' };
+		if (entry.files === 'full')
+			return { kind: 'attention', label: 'Storage is full, so new files are only on this device' };
+		if (entry.files === 'paused')
+			return { kind: 'paused', label: 'File sync is paused. Notes are still syncing.' };
+		if (entry.files === 'failed')
+			return { kind: 'paused', label: 'Some files could not sync. Trying again shortly.' };
 		if (entry.phase === 'syncing' || entry.at === null)
 			return { kind: 'syncing', label: 'Syncing…' };
 		const time = new Date(entry.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
