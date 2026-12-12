@@ -447,7 +447,15 @@
 		const kept = await getSetting<{ url?: string; email?: string }>('cloud');
 		if (kept?.url) authServer = kept.url;
 		if (kept?.email && !authEmail) authEmail = kept.email;
+		if (cloudStatus.expired) authNotice = 'You were signed out. Sign in again to keep syncing.';
 	}
+
+	$effect(() => {
+		const signedIn = cloudStatus.signedIn;
+		untrack(() => {
+			if (accountLoaded && signedIn !== !!account) void loadAccount();
+		});
+	});
 
 	async function loadStatus() {
 		statusError = '';
@@ -458,7 +466,6 @@
 			return;
 		}
 		if (status) return loadSessions();
-		authNotice = 'You were signed out. Sign in again to keep syncing.';
 		await loadAccount();
 	}
 
