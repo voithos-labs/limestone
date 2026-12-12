@@ -29,6 +29,7 @@ import { folderId, folderIdPath } from '#lib/models/Folder.js';
 import { appViewsReplaced, onAppViewChange, onViewFileChange } from '#lib/models/View.svelte.js';
 import { appSettings, onSettingChange } from '#lib/models/Settings.svelte.js';
 import { sanitizeSegment } from '#lib/util/paths.js';
+import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 import {
 	equal,
 	mergeKeys,
@@ -622,7 +623,11 @@ const revive = new Set<string>();
 
 async function round(sourceId: string): Promise<SyncResult | null> {
 	const cloud = await cloudConfig();
-	if (!cloud || !cloud.sources.includes(sourceId)) return null;
+	if (!cloud || !cloud.sources.includes(sourceId)) {
+		cloudStatus.clear(sourceId);
+		return null;
+	}
+	cloudStatus.begin(sourceId);
 	const store = stores.get(sourceId) ?? new SourceStore(sourceId);
 	stores.set(sourceId, store);
 	if (!store.announced) {
@@ -686,6 +691,10 @@ async function round(sourceId: string): Promise<SyncResult | null> {
 	if (result.pulledRows > 0 || result.pulledFolders > 0) requestReconcile(sourceId);
 	if (result.stuck.length) console.error('notes the server turned down', result.stuck);
 	await syncAssets(cloud, sourceId, store).catch((e) => console.error('asset sync failed', e));
+	cloudStatus.done(
+		sourceId,
+		result.stuck.map((s) => s.id)
+	);
 	return result;
 }
 
@@ -836,13 +845,22 @@ async function attempt(sourceId: string): Promise<SyncResult | null> {
 		if (e instanceof Gone || e instanceof Refused) {
 			if (e instanceof Refused) console.error('sync turned off, the server refused this source');
 			await disableCloudSync(sourceId);
+			cloudStatus.stopped(
+				sourceId,
+				e instanceof Refused
+					? 'Sync turned off: this folder belongs to another account'
+					: 'Sync turned off: the cloud copy was deleted'
+			);
 			return null;
 		}
 		if (e instanceof SignedOut) {
 			await forget();
 			return null;
 		}
-		if (e instanceof Unconfirmed) return null;
+		if (e instanceof Unconfirmed) {
+			cloudStatus.unconfirmed(sourceId);
+			return null;
+		}
 		if (!(e instanceof Stale)) throw e;
 		await invoke('sync_reset', { sourceId, epoch: e.epoch });
 		stores.delete(sourceId);
@@ -856,10 +874,15 @@ export function syncNow(sourceId: string): Promise<SyncResult | null> {
 		again.add(sourceId);
 		return active;
 	}
-	const run = attempt(sourceId).finally(() => {
-		running.delete(sourceId);
-		if (again.delete(sourceId)) requestSync(sourceId);
-	});
+	const run = attempt(sourceId)
+		.catch((e) => {
+			cloudStatus.failed(sourceId, e instanceof TypeError);
+			throw e;
+		})
+		.finally(() => {
+			running.delete(sourceId);
+			if (again.delete(sourceId)) requestSync(sourceId);
+		});
 	running.set(sourceId, run);
 	return run;
 }
@@ -1166,6 +1189,8 @@ async function enter(
 	await invoke('set_setting_global', { key: 'cloud', value });
 	stores.clear();
 	hangUp();
+	cloudStatus.expired = false;
+	await noteAccount();
 	void listen();
 	void requestAll();
 }
@@ -1186,7 +1211,16 @@ export function signInWithCode(url: string, email: string, code: string): Promis
 	return enter('sign-in/email-otp', url, { email, otp: code });
 }
 
-async function forget(): Promise<void> {
+async function noteAccount(): Promise<void> {
+	const cloud = await invoke<CloudSetting | null>('get_setting', { key: 'cloud' });
+	const sources = await invoke<Source[]>('get_sources');
+	cloudStatus.account(
+		!!(cloud?.url && cloud.token),
+		sources.filter((s) => s.synced).map((s) => s.id)
+	);
+}
+
+async function forget(expired = true): Promise<void> {
 	const cloud = await invoke<CloudSetting | null>('get_setting', { key: 'cloud' });
 	const value: CloudSetting = { url: cloud?.url, email: cloud?.email };
 	await invoke('set_setting_global', { key: 'cloud', value });
@@ -1195,6 +1229,8 @@ async function forget(): Promise<void> {
 	clearTimeout(accountTimer);
 	stores.clear();
 	hangUp();
+	cloudStatus.expired = expired;
+	await noteAccount();
 }
 
 export async function signOut(): Promise<void> {
@@ -1202,7 +1238,7 @@ export async function signOut(): Promise<void> {
 	if (cloud) {
 		await send(cloud, 'POST', '/api/auth/sign-out', {}).catch(() => {});
 	}
-	await forget();
+	await forget(false);
 }
 
 export async function cloudAccount(): Promise<{ url: string; email: string } | null> {
@@ -1348,7 +1384,7 @@ export async function deleteAccount(password?: string): Promise<void> {
 	await authPost(url, 'delete-user', password ? { password } : {}, token);
 	const sources = await invoke<Source[]>('get_sources');
 	for (const source of sources.filter((s) => s.synced)) await disableCloudSync(source.id);
-	await forget();
+	await forget(false);
 }
 
 export async function confirmEmail(code: string): Promise<void> {
@@ -1403,6 +1439,8 @@ export async function listCloudSources(): Promise<CloudSource[]> {
 export async function enableCloudSync(sourceId: string): Promise<void> {
 	if (!(await cloudConfig())) throw new Error('Not signed in');
 	await invoke('set_source_synced', { id: sourceId, synced: true });
+	await noteAccount();
+	cloudStatus.begin(sourceId);
 	revive.add(sourceId);
 	void listen();
 	requestSync(sourceId);
@@ -1410,6 +1448,8 @@ export async function enableCloudSync(sourceId: string): Promise<void> {
 
 export async function disableCloudSync(sourceId: string): Promise<void> {
 	await invoke('set_source_synced', { id: sourceId, synced: false });
+	cloudStatus.clear(sourceId);
+	await noteAccount();
 	clearTimeout(timers.get(sourceId));
 	timers.delete(sourceId);
 	stores.delete(sourceId);
@@ -1499,13 +1539,18 @@ async function listen(): Promise<void> {
 /* ---------------------------------- Start --------------------------------- */
 
 export function startCloudSync(): () => void {
-	const offAppend = onHistoryAppend(requestSync);
+	const changed = (sourceId: string) => {
+		cloudStatus.changed(sourceId);
+		requestSync(sourceId);
+	};
+	const offAppend = onHistoryAppend(changed);
 	const offReconciled = onSourceReconciled(requestSync);
-	const offViews = onViewFileChange(requestSync);
+	const offViews = onViewFileChange(changed);
 	const offAppViews = onAppViewChange(() => requestAccount(false));
 	const offSettings = onSettingChange(() => requestAccount(false));
 	const poll = setInterval(() => void requestAll(), SYNC_POLL_MS);
 	live = true;
+	void noteAccount();
 	void requestAll();
 	void listen();
 	return () => {

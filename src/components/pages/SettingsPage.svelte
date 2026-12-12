@@ -28,6 +28,8 @@
 		cloudAccount,
 		confirmEmail,
 		deleteAccount,
+		disableCloudSync,
+		enableCloudSync,
 		listSessions,
 		requestPasswordReset,
 		requestSignInCode,
@@ -47,6 +49,7 @@
 	import SourceMenu from '../dialogs/SourceMenu.svelte';
 	import ChangePasswordDialog from '../dialogs/ChangePasswordDialog.svelte';
 	import Toggle from '../ui/Toggle.svelte';
+	import SyncMark from '../ui/SyncMark.svelte';
 	import FolderStyleTiles from '../ui/FolderStyleTiles.svelte';
 	import { updater } from '#lib/services/updater.svelte.js';
 	import Menu from '../ui/Menu.svelte';
@@ -538,6 +541,28 @@
 		authBusy = false;
 		setAuthMode('code-request');
 		await loadAccount();
+	}
+
+	const syncBlocked = $derived(
+		!account
+			? 'Sign in to sync'
+			: status && !status.confirmed
+				? 'Confirm your email to sync'
+				: null
+	);
+
+	async function toggleSync(s: Source) {
+		if (syncBlocked) return selectSection(ACCOUNT);
+		try {
+			if (s.synced) await disableCloudSync(s.id);
+			else await enableCloudSync(s.id);
+		} catch (e) {
+			sourceError = describeError(
+				e,
+				s.synced ? "Sync couldn't be turned off." : "Sync couldn't be turned on."
+			);
+		}
+		await loadSources();
 	}
 
 	function deviceName(agent: string): string {
@@ -1307,6 +1332,7 @@
 								<span class="row-desc path" title={s.path}>{s.path}</span>
 							</div>
 							<div class="row-control">
+								<SyncMark sourceId={s.id} />
 								<span class="count">
 									{#if sourceCounts[s.id] === undefined}
 										…
@@ -1708,6 +1734,8 @@
 	onConfigure={editSource}
 	onReveal={revealSource}
 	onToggleDefault={toggleDefaultSource}
+	{syncBlocked}
+	onToggleSync={toggleSync}
 	onRemove={removeSourceAction}
 />
 

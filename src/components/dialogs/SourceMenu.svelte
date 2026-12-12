@@ -1,5 +1,13 @@
 <script lang="ts">
-	import { SlidersHorizontal, ExternalLink, Star, Trash2, TriangleAlert } from '@lucide/svelte';
+	import {
+		SlidersHorizontal,
+		ExternalLink,
+		Star,
+		Trash2,
+		TriangleAlert,
+		Cloud,
+		CloudOff
+	} from '@lucide/svelte';
 	import Menu from '../ui/Menu.svelte';
 	import type { MenuEntry } from '#lib/overlays.svelte.js';
 	import type { Source } from '#lib/models/Source.js';
@@ -12,6 +20,8 @@
 		missing = false,
 		minWidth = 190,
 		placement,
+		syncBlocked,
+		onToggleSync,
 		onConfigure,
 		onReveal,
 		onToggleDefault,
@@ -24,6 +34,8 @@
 		missing?: boolean;
 		minWidth?: number;
 		placement?: 'bottom' | 'right';
+		syncBlocked?: string | null;
+		onToggleSync?: (s: Source) => void;
 		onConfigure: (s: Source) => void;
 		onReveal: (s: Source) => void;
 		onToggleDefault: (s: Source) => void;
@@ -44,6 +56,15 @@
 			label: source?.id === defaultSourceId ? 'Remove default' : 'Set as default',
 			icon: Star
 		},
+		...(onToggleSync && !missing
+			? [
+					{
+						value: 'sync',
+						label: syncBlocked ?? (source?.synced ? 'Turn off sync' : 'Turn on sync'),
+						icon: source?.synced && !syncBlocked ? CloudOff : Cloud
+					}
+				]
+			: []),
 		{ kind: 'divider' },
 		confirmingRemove
 			? { value: 'confirm-remove', label: 'Confirm remove', icon: Trash2, danger: true }
@@ -61,6 +82,7 @@
 		if (value === 'edit') onConfigure(s);
 		else if (value === 'reveal') onReveal(s);
 		else if (value === 'default') onToggleDefault(s);
+		else if (value === 'sync') onToggleSync?.(s);
 		else if (value === 'confirm-remove') onRemove(s);
 	}
 </script>

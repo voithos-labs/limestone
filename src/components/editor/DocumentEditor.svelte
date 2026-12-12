@@ -100,6 +100,7 @@
 		settings,
 		editor,
 		flow = false,
+		showSync = false,
 		readOnly = false,
 		findBarAnchor,
 		dockTarget,
@@ -114,6 +115,7 @@
 		settings: SettingsState;
 		editor?: EditorStateModel;
 		flow?: boolean;
+		showSync?: boolean;
 		/** Renders the document without a caret, for a history entry or anything else not to edit. */
 		readOnly?: boolean;
 		/** Where the editor should draw its find bar, for a page that scrolls the document itself. */
@@ -1255,6 +1257,7 @@
 			{forward}
 			{onOpenFolder}
 			{showOpenFolder}
+			{showSync}
 			{textTags}
 			onTextTag={findTextTag}
 			onRemoveTextTag={removeTextTag}
@@ -1302,6 +1305,7 @@
 			{forward}
 			{onOpenFolder}
 			{showOpenFolder}
+			{showSync}
 			{textTags}
 			onTextTag={findTextTag}
 			onRemoveTextTag={removeTextTag}

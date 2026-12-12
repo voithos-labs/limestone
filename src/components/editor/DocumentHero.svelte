@@ -32,6 +32,8 @@
 	import { isValidSegment, nameGuard, segmentProblem } from '#lib/util/paths.js';
 	import type { MenuEntry } from '#lib/overlays.svelte.js';
 	import Menu from '../ui/Menu.svelte';
+	import SyncMark from '../ui/SyncMark.svelte';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import TagMenu from '../views/editors/TagMenu.svelte';
 	import MoveDialog from '../dialogs/MoveDialog.svelte';
 	import DocProperties from './DocProperties.svelte';
@@ -82,7 +84,8 @@
 		onEnter,
 		onError = reportError,
 		extra,
-		bar = false
+		bar = false,
+		showSync = false
 	}: {
 		handle: AnyDoc;
 		onDelete?: () => void;
@@ -107,6 +110,7 @@
 		/** extra items for the end of the meta row, like a pdf's edition chip */
 		extra?: Snippet;
 		bar?: boolean;
+		showSync?: boolean;
 	} = $props();
 
 	const isNote = $derived(handle instanceof MarkdownHandle);
@@ -469,11 +473,14 @@
 	});
 	const showProps = $derived(propCount > 0 && !frontmatterError);
 	let rowWidth = $state(0);
+	const hasSync = $derived(cloudStatus.summary(source.id, handle.id).kind !== 'none');
 	const actionsInMenu = $derived(
 		bar
 			? rowWidth > 0 && rowWidth < 760
 			: lineWidth > 0 && titleWidth + 12 + actionsWidth > lineWidth - 30
 	);
+
+	const syncInMenu = $derived(hasSync && (!showSync || actionsInMenu));
 
 	const menuItems: MenuEntry[] = $derived([
 		...((bar ? showProps : actionsInMenu)
@@ -614,6 +621,12 @@
 	{/if}
 {/snippet}
 
+{#snippet syncHeader()}
+	<span class="sync-head">
+		<SyncMark sourceId={source.id} docId={handle.id} size={13} text />
+	</span>
+{/snippet}
+
 <div class="doc-hero">
 	<div class="hero-inner" bind:this={innerEl} bind:clientWidth={innerWidth}>
 		{#if back || forward}{@render backCard()}{/if}
@@ -642,6 +655,11 @@
 				<div class="top-actions">
 					{#if !actionsInMenu}
 						<span class="collapsible" bind:offsetWidth={actionsMeasured}>
+							{#if showSync && hasSync}
+								<span class="props-chip meta-off">
+									<SyncMark sourceId={source.id} docId={handle.id} size={13} />
+								</span>
+							{/if}
 							{#if isNote && !bar}
 								<button
 									class="props-chip history-chip"
@@ -815,6 +833,7 @@
 	items={menuItems}
 	onSelect={onMenuSelect}
 	minWidth={140}
+	header={syncInMenu ? syncHeader : undefined}
 />
 
 <Menu bind:open={fmMenuOpen} anchor={fmAnchor} items={fmItems} onSelect={onFmSelect} minWidth={220}>
@@ -1233,6 +1252,32 @@
 	.props-chip.open {
 		background: var(--chip-bg);
 		color: var(--color-text-primary);
+	}
+
+	.sync-head {
+		display: flex;
+		max-width: 240px;
+		padding: 2px 4px;
+	}
+
+	.props-chip.history-chip {
+		padding: 0 8px;
+		border-radius: 6px;
+		background: var(--chip-bg);
+	}
+
+	.props-chip.history-chip:hover,
+	.props-chip.history-chip.open {
+		background: var(--chip-bg-hover);
+	}
+
+	.props-chip.history-chip.meta-off:hover {
+		background: var(--chip-bg);
+	}
+
+	.head-row.bar .props-chip.history-chip {
+		padding: 0 6px;
+		background: transparent;
 	}
 
 	.props-chip.meta-off {

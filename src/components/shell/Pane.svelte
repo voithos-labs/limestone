@@ -69,7 +69,7 @@
 			{:else if tab.content.type === 'view'}
 				<ViewPage view={tab.content.view} {tab} {editor} settings={session.settings} />
 			{:else if tab.content.type === 'markdown'}
-				<DocumentEditor bind:this={docEditor} {tab} {editor} settings={session.settings} />
+				<DocumentEditor bind:this={docEditor} {tab} {editor} settings={session.settings} showSync />
 			{:else if tab.content.type === 'pdf'}
 				<PdfViewer {tab} {editor} />
 			{:else if tab.content.type === 'home'}
