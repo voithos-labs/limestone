@@ -310,6 +310,13 @@ export function settingEquals(a: SettingValue | null, b: SettingValue | null): b
 	return false;
 }
 
+const settingListeners = new Set<() => void>();
+
+export function onSettingChange(listener: () => void): () => void {
+	settingListeners.add(listener);
+	return () => settingListeners.delete(listener);
+}
+
 export class SettingsState {
 	defaults: Settings = $state({});
 	values: Settings = $state({});
@@ -336,12 +343,14 @@ export class SettingsState {
 	async set(key: string, value: SettingValue): Promise<void> {
 		dotSet(this.values, key, value);
 		await setSetting(key, value);
+		for (const listener of settingListeners) listener();
 	}
 
 	async reset(key: string): Promise<void> {
 		const def = this.getDefault(key);
 		if (def !== null) dotSet(this.values, key, $state.snapshot(def as unknown) as SettingValue);
 		await resetSetting(key);
+		for (const listener of settingListeners) listener();
 	}
 
 	private validateRegistry(): void {

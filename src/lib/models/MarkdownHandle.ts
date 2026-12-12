@@ -33,6 +33,7 @@ import * as yaml from 'js-yaml';
 import { select, execute } from '#lib/services/db.js';
 import {
 	addChangeHistory,
+	historyGen,
 	removeHistory,
 	retargetHistory,
 	settleHistory
@@ -355,8 +356,8 @@ class MarkdownHandle extends Doc {
 		this.recordHistory(body);
 	}
 
-	private recordHistory(body: string): void {
-		addChangeHistory(this, body).catch((e) => console.error('history record failed', e));
+	private recordHistory(body: string, gen?: number): void {
+		addChangeHistory(this, body, gen).catch((e) => console.error('history record failed', e));
 	}
 
 	private async snapshot(body?: string): Promise<void> {
@@ -421,6 +422,7 @@ class MarkdownHandle extends Doc {
 			dropUnit?: string;
 		} = {}
 	): Promise<void> {
+		const gen = historyGen(this.id);
 		await this.refreshMetaFromDisk(); // this is hmm possibly not needed
 		if (opts.unit) {
 			const views = (this.properties.views ?? {}) as Record<string, unknown>;
@@ -455,7 +457,7 @@ class MarkdownHandle extends Doc {
 		noteSelfWrite(this.source.id, this._relPath, mtime);
 		this.hasFile = true;
 		if (rebuild && patch) this.bodyIsFile = false;
-		this.recordHistory(body);
+		this.recordHistory(body, gen);
 	}
 
 	async restore(body: string, overwrite: boolean): Promise<void> {

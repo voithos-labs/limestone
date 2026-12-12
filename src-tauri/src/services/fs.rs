@@ -4,6 +4,7 @@ use serde_json::{Map, Value};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use uuid::Uuid;
 
 fn invalid(what: &str, value: &str) -> io::Error {
@@ -64,6 +65,9 @@ pub struct DocMeta {
     pub mtime: Option<i64>,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub fields: Value,
+    // sync state object
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub sync: Value,
 }
 
 pub fn read_meta(dir: &Path) -> Option<DocMeta> {
@@ -72,6 +76,21 @@ pub fn read_meta(dir: &Path) -> Option<DocMeta> {
 
 pub fn write_meta(dir: &Path, meta: &DocMeta) -> io::Result<()> {
     atomic_write(&dir.join(META_FILE), &serde_json::to_vec(meta)?)
+}
+
+static META_LOCK: Mutex<()> = Mutex::new(());
+
+fn lock_meta() -> MutexGuard<'static, ()> {
+    META_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn set_meta_sync(dir: &Path, seed: Option<DocMeta>, sync: Value) -> io::Result<()> {
+    let _guard = lock_meta();
+    let Some(mut meta) = read_meta(dir).or(seed) else {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "no document meta"));
+    };
+    meta.sync = sync;
+    write_meta(dir, &meta)
 }
 
 pub fn has_history(dir: &Path) -> bool {
@@ -130,6 +149,7 @@ pub fn newest_change_ms(dir: &Path) -> i64 {
 
 pub fn repath_meta(source_path: &Path, doc_id: &str, rel_path: &str) -> io::Result<()> {
     let dir = doc_dir(source_path, doc_id);
+    let _guard = lock_meta();
     match read_meta(&dir) {
         Some(meta) if meta.rel_path != rel_path => write_meta(
             &dir,
@@ -146,10 +166,14 @@ const GITIGNORE: &[u8] = b"docs/\n";
 
 pub fn ensure_writable(source_path: &Path) -> io::Result<()> {
     let ignore = source_path.join(".limestone").join(".gitignore");
-    if fs::read(&ignore).is_ok_and(|current| current == GITIGNORE) {
+    let written = || fs::read(&ignore).is_ok_and(|current| current == GITIGNORE);
+    if written() {
         return Ok(());
     }
-    atomic_write(&ignore, GITIGNORE)
+    match atomic_write(&ignore, GITIGNORE) {
+        Err(_) if written() => Ok(()),
+        result => result,
+    }
 }
 
 pub fn rewrite_meta(
@@ -159,6 +183,7 @@ pub fn rewrite_meta(
     mutate: impl FnOnce(&mut Value),
 ) -> io::Result<()> {
     let dir = doc_dir(source_path, doc_id);
+    let _guard = lock_meta();
     let existing = read_meta(&dir);
     let mut fields = match existing.as_ref().map(|m| &m.fields) {
         Some(Value::Object(map)) => Value::Object(map.clone()),
@@ -179,6 +204,7 @@ pub fn rewrite_meta(
         size: fs::metadata(&file).ok().map(|m| m.len()),
         mtime: mtime_ms(&file),
         fields: if empty { Value::Null } else { fields },
+        sync: existing.as_ref().map_or(Value::Null, |m| m.sync.clone()),
     };
     if existing.as_ref() == Some(&next) {
         return Ok(());
@@ -335,6 +361,48 @@ mod tests {
             })
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn meta_sync_survives_repath_and_field_rewrites() {
+        let root = std::env::temp_dir().join(format!("ls-meta-sync-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.pdf"), b"%PDF-1.7").unwrap();
+        let sync = serde_json::json!({ "rev": 3, "cursor": 41 });
+        let meta = DocMeta {
+            rel_path: "a.pdf".into(),
+            created_at: 5,
+            sync: sync.clone(),
+            ..Default::default()
+        };
+        write_meta(&doc_dir(&root, "doc-1"), &meta).unwrap();
+        repath_meta(&root, "doc-1", "b.pdf").unwrap();
+        fs::rename(root.join("a.pdf"), root.join("b.pdf")).unwrap();
+        rewrite_meta(&root, "doc-1", "b.pdf", |f| {
+            f["tags"] = serde_json::json!(["x"])
+        })
+        .unwrap();
+        let after = read_meta(&doc_dir(&root, "doc-1")).unwrap();
+        assert_eq!(after.rel_path, "b.pdf");
+        assert_eq!(after.fields["tags"][0], "x");
+        assert_eq!(after.sync, sync);
+        let next = serde_json::json!({ "rev": 4, "cursor": 50 });
+        set_meta_sync(&doc_dir(&root, "doc-1"), None, next.clone()).unwrap();
+        let saved = read_meta(&doc_dir(&root, "doc-1")).unwrap();
+        assert_eq!(saved.sync, next);
+        assert_eq!(saved.fields, after.fields);
+        assert_eq!(saved.rel_path, "b.pdf");
+        assert!(set_meta_sync(&doc_dir(&root, "doc-2"), None, next.clone()).is_err());
+        let seed = DocMeta {
+            rel_path: "c.md".into(),
+            created_at: 9,
+            ..Default::default()
+        };
+        set_meta_sync(&doc_dir(&root, "doc-2"), Some(seed), next.clone()).unwrap();
+        let seeded = read_meta(&doc_dir(&root, "doc-2")).unwrap();
+        assert_eq!((seeded.rel_path.as_str(), seeded.sync), ("c.md", next));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -220,9 +220,203 @@ pub async fn delete_source_asset(
     std::fs::remove_file(&target).map_err(OpError::from)
 }
 
+/* ------------------------------- CLoud sync ------------------------------- */
+
+#[derive(serde::Serialize)]
+pub struct AssetStat {
+    hash: String,
+    size: u64,
+}
+
+fn source_file(app: &AppHandle, source_id: Uuid, rel_path: &str) -> Result<PathBuf, OpError> {
+    let source = find_source(app, source_id).map_err(|_| OpError::new("source_missing"))?;
+    resolve_in_source(&source.path, rel_path).map_err(OpError::from)
+}
+
+fn network<E>(_: E) -> OpError {
+    OpError::new("network")
+}
+
+fn http() -> reqwest::Client {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    reqwest::Client::new()
+}
+
+#[tauri::command]
+pub async fn asset_stat(
+    app: AppHandle,
+    source_id: Uuid,
+    rel_path: String,
+) -> Result<Option<AssetStat>, OpError> {
+    let path = source_file(&app, source_id, &rel_path)?;
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let bytes = std::fs::read(&path).map_err(OpError::from)?;
+    Ok(Some(AssetStat {
+        hash: blake3::hash(&bytes).to_hex().to_string(),
+        size: bytes.len() as u64,
+    }))
+}
+
+#[tauri::command]
+pub async fn asset_upload(
+    app: AppHandle,
+    source_id: Uuid,
+    rel_path: String,
+    url: String,
+) -> Result<(), OpError> {
+    put(&source_file(&app, source_id, &rel_path)?, url).await
+}
+
+async fn put(path: &Path, url: String) -> Result<(), OpError> {
+    let bytes = std::fs::read(path).map_err(OpError::from)?;
+    let res = http().put(url).body(bytes).send().await.map_err(network)?;
+    if !res.status().is_success() {
+        return Err(OpError::new("network"));
+    }
+    Ok(())
+}
+
+async fn fetch(path: &Path, url: String, hash: &str) -> Result<(), OpError> {
+    let res = http().get(url).send().await.map_err(network)?;
+    if !res.status().is_success() {
+        return Err(OpError::new("network"));
+    }
+    let bytes = res.bytes().await.map_err(network)?;
+    if blake3::hash(&bytes).to_hex().as_str() != hash {
+        return Err(OpError::new("invalid_data"));
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(OpError::from)?;
+    }
+    atomic_write(path, &bytes).map_err(OpError::from)
+}
+
+fn global_file(app: &AppHandle, name: &str) -> Result<(PathBuf, String), OpError> {
+    let (hash, ext) = name.split_once('.').unwrap_or((name, ""));
+    let hex = hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    if !hex || clean_ext(ext)? != ext {
+        return Err(OpError::new("invalid_name"));
+    }
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| OpError::new("other"))?;
+    Ok((dir.join("assets").join(name), hash.to_string()))
+}
+
+#[tauri::command]
+pub async fn global_asset_size(app: AppHandle, name: String) -> Result<Option<u64>, OpError> {
+    let (path, _) = global_file(&app, &name)?;
+    Ok(std::fs::metadata(path).ok().map(|m| m.len()))
+}
+
+#[tauri::command]
+pub async fn global_asset_upload(app: AppHandle, name: String, url: String) -> Result<(), OpError> {
+    put(&global_file(&app, &name)?.0, url).await
+}
+
+#[tauri::command]
+pub async fn global_asset_download(
+    app: AppHandle,
+    name: String,
+    url: String,
+) -> Result<(), OpError> {
+    let (path, hash) = global_file(&app, &name)?;
+    if path.exists() {
+        return Ok(());
+    }
+    fetch(&path, url, &hash).await
+}
+
+#[tauri::command]
+pub async fn asset_download(
+    app: AppHandle,
+    source_id: Uuid,
+    rel_path: String,
+    url: String,
+    hash: String,
+    replaces: Option<String>,
+) -> Result<bool, OpError> {
+    let path = source_file(&app, source_id, &rel_path)?;
+    if !may_write(&path, replaces.as_deref()) {
+        return Ok(false);
+    }
+    fetch(&path, url, &hash).await?;
+    Ok(true)
+}
+
+fn may_write(path: &Path, replaces: Option<&str>) -> bool {
+    match std::fs::read(path) {
+        Ok(bytes) => replaces == Some(blake3::hash(&bytes).to_hex().as_str()),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+#[tauri::command]
+pub async fn asset_move(
+    app: AppHandle,
+    source_id: Uuid,
+    from: String,
+    to: String,
+) -> Result<bool, OpError> {
+    let source = find_source(&app, source_id).map_err(|_| OpError::new("source_missing"))?;
+    let old = resolve_in_source(&source.path, &from).map_err(OpError::from)?;
+    let new = resolve_in_source(&source.path, &to).map_err(OpError::from)?;
+    if !old.is_file() || new.exists() {
+        return Ok(false);
+    }
+    if let Some(dir) = new.parent() {
+        std::fs::create_dir_all(dir).map_err(OpError::from)?;
+    }
+    std::fs::rename(&old, &new).map_err(OpError::from)?;
+    let mut dir = old;
+    while dir.pop() && dir != source.path && std::fs::remove_dir(&dir).is_ok() {}
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn asset_set_aside(
+    app: AppHandle,
+    source_id: Uuid,
+    rel_path: String,
+) -> Result<String, OpError> {
+    let source = find_source(&app, source_id).map_err(|_| OpError::new("source_missing"))?;
+    let path = resolve_in_source(&source.path, &rel_path).map_err(OpError::from)?;
+    let dir = path.parent().ok_or_else(|| OpError::new("not_found"))?;
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let dest = unique_dest(dir, stem, ext);
+    std::fs::rename(&path, &dest).map_err(OpError::from)?;
+    Ok(dest
+        .strip_prefix(&source.path)
+        .unwrap_or(&dest)
+        .to_string_lossy()
+        .replace('\\', "/"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_only_replaces_the_expected_file() {
+        let dir = std::env::temp_dir().join(format!("limestone-may-write-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.png");
+        assert!(may_write(&path, None));
+        assert!(may_write(&path, Some("anything")));
+        std::fs::write(&path, b"old").unwrap();
+        let old = blake3::hash(b"old").to_hex().to_string();
+        assert!(!may_write(&path, None));
+        assert!(may_write(&path, Some(&old)));
+        std::fs::write(&path, b"changed since").unwrap();
+        assert!(!may_write(&path, Some(&old)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn clean_ext_normalizes() {

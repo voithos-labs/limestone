@@ -127,6 +127,28 @@ pub fn app_view_write(app: AppHandle, id: String, text: String) -> Result<(), Op
     atomic_write(&app_view_path(&app, &id)?, text.as_bytes()).map_err(OpError::from)
 }
 
+fn account_sync_path(app: &AppHandle) -> Result<PathBuf, OpError> {
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|_| OpError::new("other"))?
+        .join("account.sync.json"))
+}
+
+#[tauri::command]
+pub fn account_sync_read(app: AppHandle) -> Result<Option<String>, OpError> {
+    match fs::read_to_string(account_sync_path(&app)?) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(OpError::from(e)),
+    }
+}
+
+#[tauri::command]
+pub fn account_sync_write(app: AppHandle, text: String) -> Result<(), OpError> {
+    atomic_write(&account_sync_path(&app)?, text.as_bytes()).map_err(OpError::from)
+}
+
 #[tauri::command]
 pub fn app_view_remove(app: AppHandle, id: String) -> Result<(), OpError> {
     remove_if_present(&app_view_path(&app, &id)?)

@@ -1,0 +1,1328 @@
+import { invoke } from '@tauri-apps/api/core';
+import { appDataDir, join } from '@tauri-apps/api/path';
+
+import { execute, select } from '#lib/services/db.js';
+import {
+	addChangeHistory,
+	applyRemoteHistory,
+	hasLiveBody,
+	historyText,
+	lastHistoryText,
+	onHistoryAppend,
+	recoverBody,
+	releaseHistory,
+	unpushedHistory,
+	type BodyFile
+} from '#lib/services/history.js';
+import {
+	createSource,
+	getSource,
+	noteSelfWrite,
+	onSourceReconciled,
+	requestReconcile,
+	type Source,
+	type SourceConfig
+} from '#lib/models/Source.js';
+import MarkdownHandle from '#lib/models/MarkdownHandle.js';
+import { tagSlug } from '#lib/models/Tag.js';
+import { folderId, folderIdPath } from '#lib/models/Folder.js';
+import { appViewsReplaced, onAppViewChange, onViewFileChange } from '#lib/models/View.svelte.js';
+import { appSettings, onSettingChange } from '#lib/models/Settings.svelte.js';
+import { sanitizeSegment } from '#lib/util/paths.js';
+import {
+	equal,
+	mergeKeys,
+	syncSource,
+	type Change,
+	type FolderRow,
+	type FolderSync,
+	type Row,
+	type SyncResult,
+	type SyncState,
+	type SyncStore
+} from '#lib/services/sync.js';
+
+/* ---------------------------------- Types --------------------------------- */
+
+interface CloudSetting {
+	url?: string;
+	token?: string;
+	email?: string;
+}
+
+interface CloudConfig {
+	url: string;
+	token: string;
+	account: string;
+	sources: string[];
+}
+
+interface LocalRow {
+	id: string;
+	title: string;
+	rel_path: string;
+	properties: string;
+	tags: string;
+	created_at: number;
+	updated_at: number;
+	accessed_at: number;
+	deleted_at: number | null;
+	mtime: number | null;
+}
+
+type Saved = SyncState & { mtime?: number; heads?: string[] };
+
+/* --------------------------------- Timing --------------------------------- */
+
+const SYNC_DEBOUNCE_MS = 1000; // fuck w this for live, I think around 100ms is what google docs uses
+const SYNC_POLL_MS = 60_000; // backup poll rate
+const LIVE_RETRY_MS = 10_000;
+const CLIENT = crypto.randomUUID(); // session id
+
+/* --------------------------------- Errors --------------------------------- */
+
+class Gone extends Error {}
+
+class SignedOut extends Error {}
+
+class Refused extends Error {}
+
+class Stale extends Error {
+	constructor(readonly epoch: number) {
+		super();
+	}
+}
+
+/* -------------------------------- Requests -------------------------------- */
+
+async function cloudConfig(): Promise<CloudConfig | null> {
+	const cloud = await invoke<CloudSetting | null>('get_setting', { key: 'cloud' });
+	if (!cloud?.url || !cloud.token) return null;
+	const sources = await invoke<Source[]>('get_sources');
+	return {
+		url: cloud.url,
+		token: cloud.token,
+		account: `${cloud.url} ${cloud.email ?? ''}`,
+		sources: sources.filter((s) => s.synced).map((s) => s.id)
+	};
+}
+
+async function call(cloud: CloudConfig, path: string, init?: RequestInit): Promise<Response> {
+	const res = await fetch(cloud.url + path, {
+		...init,
+		cache: 'no-store',
+		headers: { ...init?.headers, authorization: `Bearer ${cloud.token}`, 'x-client': CLIENT }
+	});
+	if (res.status === 401) throw new SignedOut();
+	if (res.status === 410) throw new Gone();
+	return res;
+}
+
+function send(cloud: CloudConfig, method: string, path: string, body: unknown): Promise<Response> {
+	return call(cloud, path, {
+		method,
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify(body)
+	});
+}
+
+/* --------------------------------- Helpers -------------------------------- */
+
+function iso(ms: number | null): string | null {
+	return ms ? new Date(ms).toISOString() : null;
+}
+
+function ms(date: string | null): number | null {
+	return date === null ? null : new Date(date).getTime();
+}
+
+function sameSet(a: string[], b: string[]): boolean {
+	return a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
+}
+
+const NO_FILE: BodyFile = { read: async () => null, write: async () => {}, mark: async () => {} };
+
+/* ------------------------------ Source store ------------------------------ */
+
+interface ListingPart {
+	documents: { id: string }[];
+	folders: { id: string }[];
+	version: number;
+	since: number | null;
+}
+
+interface Listing {
+	version: number;
+	documents: Map<string, { id: string; seq?: number }>;
+	folders: Map<string, { id: string }>;
+}
+
+interface Cursor {
+	id: string;
+	before: number;
+	after: number;
+}
+
+interface Delivered {
+	before: number;
+	after: number;
+	changes: { doc_id: string; seq: number; hash: string; bytes: string }[];
+}
+
+class SourceStore implements SyncStore {
+	private states: Map<string, Saved> | null = null;
+	private local = new Map<string, LocalRow>();
+	private heads = new Map<string, string>();
+	private pendingTags = new Map<string, string[]>();
+	private projectDirs = new Map<string, string>();
+	private projectState = new Map<string, unknown>();
+	private purged = new Map<string, SyncState>();
+	announced = false;
+	epoch: number | null = null;
+	assets = new Set<string>();
+	assetsStale = true;
+	covers = new Set<string>();
+	private source: Promise<Source> | null = null;
+	listing: Listing | null = null;
+	delivered = new Map<string, Delivered>();
+	offline = false;
+	behind = false;
+	private unsaved = new Map<string, Saved>();
+	private fresh = new Map<string, Row>();
+
+	constructor(readonly sourceId: string) {}
+
+	private ref(id: string) {
+		return { id, source: { id: this.sourceId } };
+	}
+
+	private async rows(only: string | null = null): Promise<LocalRow[]> {
+		return select<LocalRow>(
+			`SELECT d.id, d.title, d.rel_path, d.properties, d.created_at, d.updated_at,
+                    d.accessed_at, d.deleted_at, d.mtime,
+                    (SELECT json_group_array(t.slug)
+                     FROM document_tags dt JOIN tags t ON t.id = dt.tag_id
+                     WHERE dt.document_id = d.id) AS tags
+             FROM documents d
+             WHERE d.source_id = ?1 AND d.document_type = 'md'
+               AND (d.mtime IS NOT NULL OR d.deleted_at IS NOT NULL)
+               AND (?2 IS NULL OR d.id = ?2)`,
+			[this.sourceId, only]
+		);
+	}
+
+	private toRow(r: LocalRow): Row {
+		return {
+			id: r.id,
+			source_id: this.sourceId,
+			document_type: 'md',
+			title: r.title,
+			rel_path: r.rel_path,
+			tags: (JSON.parse(r.tags) as string[]).sort(),
+			properties: JSON.parse(r.properties),
+			created_at: iso(r.created_at),
+			updated_at: iso(r.updated_at),
+			accessed_at: iso(r.accessed_at),
+			deleted_at: iso(r.deleted_at),
+			purged_at: null
+		};
+	}
+
+	private file(id: string): BodyFile {
+		let whole = false;
+		return {
+			read: async () => {
+				const r = this.local.get(id);
+				if (!r || r.deleted_at) return null;
+				try {
+					const raw = await invoke<string>('read_document', {
+						sourceId: this.sourceId,
+						relPath: r.rel_path
+					});
+					const { body, error } = MarkdownHandle.deserialize(raw);
+					whole = !!error;
+					return body;
+				} catch {
+					return null;
+				}
+			},
+			write: async (text) => {
+				const r = this.local.get(id)!;
+				const mtime = await invoke<number>('write_document', {
+					sourceId: this.sourceId,
+					relPath: r.rel_path,
+					body: text,
+					patch: null,
+					rebuild: whole,
+					updatedAt: Date.now(),
+					create: false
+				});
+				noteSelfWrite(this.sourceId, r.rel_path, mtime);
+			},
+			mark: (heads) => this.persist(id, { ...this.states!.get(id)!, heads })
+		};
+	}
+
+	private async persist(id: string, saved: Saved): Promise<void> {
+		await invoke('sync_save', { sourceId: this.sourceId, docId: id, sync: saved });
+		this.states!.set(id, saved);
+	}
+
+	private async mtimeOf(id: string): Promise<number | null> {
+		const [row] = await select<{ mtime: number | null }>(
+			`SELECT mtime FROM documents WHERE id = ?1`,
+			[id]
+		);
+		return row?.mtime || null;
+	}
+
+	async docs(): Promise<{ row: Row; sync: SyncState | null }[]> {
+		const first = this.states === null;
+		this.states ??= new Map(
+			Object.entries(await invoke<Record<string, Saved>>('sync_load', { sourceId: this.sourceId }))
+		);
+		const states = this.states;
+		const rows = await this.rows();
+		this.source = null;
+		this.fresh.clear();
+		this.local = new Map(rows.map((r) => [r.id, r]));
+		this.heads.clear();
+		if (first) {
+			for (const [id, saved] of states) {
+				if (!saved.heads || !this.local.has(id)) continue;
+				await recoverBody(this.ref(id), saved.heads, this.file(id));
+				const { heads: _heads, mtime: _mtime, ...rest } = saved;
+				await this.persist(id, rest);
+				await releaseHistory(id);
+			}
+		}
+		const out: { row: Row; sync: SyncState | null }[] = rows
+			.filter((r) => !r.deleted_at || states.has(r.id))
+			.map((r) => {
+				const saved = states.get(r.id);
+				const sync = saved
+					? { rev: saved.rev, cursor: saved.cursor, pushed: saved.pushed, base: saved.base }
+					: null;
+				return { row: this.toRow(r), sync };
+			});
+		this.purged.clear();
+		const purged = await invoke<Record<string, SyncState>>('sync_purged_load', {
+			sourceId: this.sourceId
+		});
+		for (const [id, sync] of Object.entries(purged)) {
+			if (this.local.has(id)) continue;
+			if (!sync.base || sync.base.purged_at) {
+				await invoke('sync_purged_set', { sourceId: this.sourceId, docId: id, sync: null });
+				continue;
+			}
+			const at = new Date().toISOString();
+			this.purged.set(id, sync);
+			states.delete(id);
+			out.push({
+				row: { ...sync.base, deleted_at: sync.base.deleted_at ?? at, purged_at: at },
+				sync: { rev: sync.rev, cursor: sync.cursor, pushed: sync.pushed, base: sync.base }
+			});
+		}
+		return out;
+	}
+
+	async unpushed(id: string, pushed: string[]): Promise<{ heads: string[]; changes: Change[] }> {
+		const r = this.local.get(id);
+		const saved = this.states!.get(id);
+		if (!r) return { heads: pushed, changes: [] };
+		if (!this.heads.has(id) && saved?.mtime !== undefined && saved.mtime === r.mtime) {
+			return { heads: pushed, changes: [] };
+		}
+		if (!this.heads.has(id) && !hasLiveBody(id)) {
+			const body = await this.file(id).read();
+			if (body !== null) await addChangeHistory(this.ref(id), body);
+		}
+		const out = await unpushedHistory(this.ref(id), pushed);
+		this.heads.set(id, out.heads.join());
+		if (saved && out.changes.length === 0 && saved.mtime !== r.mtime) {
+			this.unsaved.set(id, { ...saved, mtime: r.mtime || undefined });
+		}
+		return out;
+	}
+
+	private async materialize(id: string): Promise<void> {
+		const row = this.fresh.get(id);
+		if (!row) return;
+		const text = await historyText(this.ref(id));
+		const source = await (this.source ??= getSource(this.sourceId));
+		const create = () =>
+			MarkdownHandle.create(source, row.title, row.rel_path, [], row.properties, row.id);
+		const doc = await create().catch(async () => {
+			await execute(`DELETE FROM documents WHERE id = ?1 AND mtime IS NULL`, [id]);
+			return create();
+		});
+		const createdAt = ms(row.created_at);
+		if (createdAt !== null) {
+			await execute(`UPDATE documents SET created_at = ?2 WHERE id = ?1`, [id, createdAt]);
+		}
+		await doc.saveContent(text).catch((e) => {
+			requestReconcile(this.sourceId);
+			throw e;
+		});
+		const [made] = await this.rows(id);
+		if (made) this.local.set(id, made);
+		this.fresh.delete(id);
+		this.pendingTags.set(id, row.tags);
+	}
+
+	async applyChanges(id: string, changes: string[]): Promise<string[]> {
+		if (this.fresh.has(id)) {
+			const heads = await applyRemoteHistory(this.ref(id), changes, NO_FILE);
+			await this.materialize(id);
+			this.heads.set(id, heads.join());
+			return heads;
+		}
+		if (!this.local.has(id)) return [];
+		const heads = await applyRemoteHistory(this.ref(id), changes, this.file(id));
+		this.heads.set(id, heads.join());
+		return heads;
+	}
+
+	async saveSync(id: string, sync: SyncState): Promise<void> {
+		await this.materialize(id);
+		const r = this.local.get(id);
+		if (!r) {
+			const done = !!sync.base?.purged_at;
+			if (!done && !this.purged.has(id)) return;
+			await invoke('sync_purged_set', {
+				sourceId: this.sourceId,
+				docId: id,
+				sync: done ? null : sync
+			});
+			return;
+		}
+		this.unsaved.delete(id);
+		await this.applyTags(id);
+		const was = this.states!.get(id);
+		const known = this.heads.get(id);
+		const clean =
+			known !== undefined
+				? known === sync.pushed.join()
+				: was?.mtime !== undefined && was.mtime === r.mtime;
+		const mtime = clean ? await this.mtimeOf(id) : null;
+		await this.persist(id, {
+			rev: sync.rev,
+			cursor: sync.cursor,
+			pushed: sync.pushed,
+			base: sync.base,
+			...(mtime === null ? {} : { mtime })
+		});
+		await releaseHistory(id);
+	}
+
+	async settle(): Promise<void> {
+		for (const [id, saved] of this.unsaved) {
+			await this.persist(id, saved);
+			await releaseHistory(id);
+		}
+		this.unsaved.clear();
+	}
+
+	private async applyTags(id: string): Promise<void> {
+		const want = this.pendingTags.get(id);
+		this.pendingTags.delete(id);
+		const r = this.local.get(id);
+		if (!want || !r || r.deleted_at) return;
+		const have = await invoke<{ metadata: string[]; body: string[] }>('read_document_tags', {
+			sourceId: this.sourceId,
+			relPath: r.rel_path,
+			id
+		});
+		const inBody = new Set(have.body.map(tagSlug));
+		const tags = want.filter((t) => !inBody.has(t));
+		if (sameSet(tags, have.metadata.map(tagSlug))) return;
+		await invoke('set_document_tags', { id, sourceId: this.sourceId, relPath: r.rel_path, tags });
+	}
+
+	async applyRow(row: Row): Promise<void> {
+		const cur = this.local.get(row.id);
+		const createdAt = ms(row.created_at);
+		if (row.purged_at) {
+			this.fresh.delete(row.id);
+			if (!cur) return;
+			const kept = cur.deleted_at || (await (await MarkdownHandle.fromID(row.id)).delete());
+			if (kept) await invoke('purge_document', { id: row.id });
+			this.local.delete(row.id);
+			this.states?.delete(row.id);
+			return;
+		}
+		if (!cur) {
+			if (row.deleted_at) this.fresh.delete(row.id);
+			else this.fresh.set(row.id, row);
+			return;
+		}
+
+		if (row.deleted_at && !cur.deleted_at) {
+			const kept = await (await MarkdownHandle.fromID(row.id)).delete();
+			if (kept) cur.deleted_at = Date.now();
+			else this.local.delete(row.id);
+			if (!kept) return;
+		}
+		if (row.deleted_at) {
+			const deletedAt = ms(row.deleted_at);
+			if (deletedAt !== cur.deleted_at) {
+				await execute(`UPDATE documents SET deleted_at = ?2 WHERE id = ?1`, [row.id, deletedAt]);
+				cur.deleted_at = deletedAt;
+			}
+			if (row.rel_path !== cur.rel_path) {
+				await execute(`UPDATE documents SET rel_path = ?2, title = ?3 WHERE id = ?1`, [
+					row.id,
+					row.rel_path,
+					row.title
+				]);
+				cur.rel_path = row.rel_path;
+			}
+			return;
+		}
+		if (cur.deleted_at) {
+			const doc = await MarkdownHandle.fromID(row.id);
+			await doc.restore((await lastHistoryText(this.ref(row.id))) ?? '', false);
+			cur.deleted_at = null;
+			cur.rel_path = doc.relPath;
+		}
+		if (row.rel_path !== cur.rel_path) {
+			await invoke('move_document', {
+				sourceId: this.sourceId,
+				relPath: cur.rel_path,
+				newRelPath: row.rel_path
+			});
+			await this.prune(cur.rel_path.split('/').slice(0, -1).join('/'));
+			cur.rel_path = row.rel_path;
+			cur.title = row.title;
+			await MarkdownHandle.syncSource(this.sourceId);
+		}
+		if (createdAt !== null && createdAt !== cur.created_at) {
+			const mtime = await invoke<number>('save_document_meta', {
+				id: row.id,
+				sourceId: this.sourceId,
+				relPath: cur.rel_path,
+				createdAt: row.created_at,
+				updatedAt: null
+			});
+			noteSelfWrite(this.sourceId, cur.rel_path, mtime);
+			cur.created_at = createdAt;
+		}
+		if (!equal(row.properties, JSON.parse(cur.properties))) {
+			const mtime = await invoke<number>('set_document_properties', {
+				id: row.id,
+				sourceId: this.sourceId,
+				relPath: cur.rel_path,
+				properties: row.properties
+			});
+			noteSelfWrite(this.sourceId, cur.rel_path, mtime);
+			cur.properties = JSON.stringify(row.properties);
+		}
+		const updatedAt = ms(row.updated_at);
+		if (updatedAt !== null && updatedAt > cur.updated_at) {
+			await execute(`UPDATE documents SET updated_at = ?2 WHERE id = ?1`, [row.id, updatedAt]);
+			cur.updated_at = updatedAt;
+		}
+		this.pendingTags.set(row.id, row.tags);
+	}
+
+	private async prune(relDir: string): Promise<void> {
+		if (!relDir) return;
+		const source = await getSource(this.sourceId);
+		await invoke('remove_empty_dirs', { path: source.path, rel: relDir });
+	}
+
+	async folders(): Promise<{ row: FolderRow; sync: FolderSync | null }[]> {
+		const state =
+			(await invoke<Record<string, FolderSync> | null>('sync_folders_load', {
+				sourceId: this.sourceId
+			})) ?? {};
+		const marked = await select<{ id: string }>(
+			`SELECT id FROM folders WHERE view = 1 AND id LIKE ?1`,
+			[`${folderId(this.sourceId, '')}%`]
+		);
+		this.projectDirs.clear();
+		this.covers.clear();
+		const out: { row: FolderRow; sync: FolderSync | null }[] = [];
+		for (const { id: unit } of marked) {
+			const relDir = folderIdPath(unit);
+			const text = await invoke<string | null>('view_file_read', {
+				sourceId: this.sourceId,
+				relDir
+			}).catch(() => null);
+			let json: Record<string, unknown> | null = null;
+			try {
+				json = text ? JSON.parse(text) : null;
+			} catch {
+				json = null;
+			}
+			if (!json || typeof json.id !== 'string' || this.projectDirs.has(json.id)) continue;
+			const { id, unit: _unit, state: mine, ...config } = json;
+			this.projectDirs.set(id, relDir);
+			this.projectState.set(id, mine);
+			const cover = typeof config.cover === 'string' ? config.cover.split('?')[0] : '';
+			if (cover && !/^[a-z][a-z0-9+.-]*:/i.test(cover)) this.covers.add(cover);
+			out.push({
+				row: { id, source_id: this.sourceId, rel_dir: relDir, config, deleted_at: null },
+				sync: state[id] ?? null
+			});
+		}
+		for (const [id, sync] of Object.entries(state)) {
+			if (this.projectDirs.has(id) || !sync.base) continue;
+			const deleted_at = sync.base.deleted_at ?? new Date().toISOString();
+			out.push({ row: { ...sync.base, deleted_at }, sync });
+		}
+		return out;
+	}
+
+	async applyFolder(row: FolderRow): Promise<void> {
+		const was = this.projectDirs.get(row.id);
+		if (was !== undefined && (row.deleted_at || was !== row.rel_dir)) {
+			await invoke('view_file_remove', { sourceId: this.sourceId, relDir: was });
+			this.projectDirs.delete(row.id);
+			if (!row.deleted_at) await this.prune(was);
+		}
+		if (row.deleted_at) return;
+		for (const [id, dir] of this.projectDirs) if (dir === row.rel_dir) this.projectDirs.delete(id);
+		const source = await getSource(this.sourceId);
+		if (row.rel_dir) await invoke('make_dir', { path: source.path, rel: row.rel_dir });
+		const unit = folderId(this.sourceId, row.rel_dir);
+		await invoke('view_file_write', {
+			sourceId: this.sourceId,
+			relDir: row.rel_dir,
+			text: JSON.stringify(
+				{ id: row.id, unit, ...row.config, state: this.projectState.get(row.id) ?? {} },
+				null,
+				2
+			)
+		});
+		this.projectDirs.set(row.id, row.rel_dir);
+	}
+
+	async saveFolders(state: Record<string, FolderSync>): Promise<void> {
+		await invoke('sync_folders_save', { sourceId: this.sourceId, state });
+	}
+}
+
+/* ------------------------------- Sync round ------------------------------- */
+
+const stores = new Map<string, SourceStore>();
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+const running = new Map<string, Promise<SyncResult | null>>();
+const again = new Set<string>();
+const revive = new Set<string>();
+
+async function round(sourceId: string): Promise<SyncResult | null> {
+	const cloud = await cloudConfig();
+	if (!cloud || !cloud.sources.includes(sourceId)) return null;
+	const store = stores.get(sourceId) ?? new SourceStore(sourceId);
+	stores.set(sourceId, store);
+	if (!store.announced) {
+		const source = await getSource(sourceId);
+		const res = await send(cloud, 'PUT', `/sources/${sourceId}`, {
+			title: source.title,
+			config: { note_location: source.note_location, asset_location: source.asset_location },
+			revive: revive.delete(sourceId)
+		});
+		if (res.status === 403) throw new Refused();
+		if (!res.ok) throw new Error(`source upsert failed with ${res.status}`);
+		store.announced = true;
+	}
+	const result = await syncSource(cloud.url, sourceId, store, async (url, init) => {
+		const path = String(url).slice(cloud.url.length);
+		const rows = path.endsWith('/documents');
+		const held = rows ? store.listing : null;
+		const local = held && store.offline && !store.behind;
+		if (rows) store.offline = store.behind = false;
+		if (local) {
+			return Response.json({
+				documents: [...held.documents.values()],
+				folders: [...held.folders.values()]
+			});
+		}
+		if (path === '/changes') {
+			const { since } = JSON.parse(String(init?.body)) as { since: Record<string, number> };
+			const parts = Object.entries(since).map(([id, cursor]) => {
+				const got = store.delivered.get(id);
+				store.delivered.delete(id);
+				return got?.before === cursor ? got.changes : null;
+			});
+			if (parts.every((part) => part !== null))
+				return Response.json({ changes: parts.flat(), more: false });
+		}
+		const res = await call(cloud, held ? `${path}?since=${held.version}` : path, init);
+		if (res.status === 403) throw new Refused();
+		const epoch = res.headers.get('x-epoch');
+		store.epoch ??= await invoke<number>('sync_epoch', { sourceId });
+		if (epoch !== null && Number(epoch) !== store.epoch) {
+			store.listing = null;
+			throw new Stale(Number(epoch));
+		}
+		if (!rows || !res.ok) return res;
+		const part: ListingPart = await res.json();
+		const whole = (part.since === null ? null : held) ?? {
+			version: 0,
+			documents: new Map(),
+			folders: new Map()
+		};
+		for (const row of part.documents) whole.documents.set(row.id, row);
+		for (const row of part.folders) whole.folders.set(row.id, row);
+		whole.version = part.version;
+		store.listing = whole;
+		return Response.json({
+			documents: [...whole.documents.values()],
+			folders: [...whole.folders.values()]
+		});
+	});
+	await store.settle();
+	if (result.pulledRows > 0 || result.pulledFolders > 0) requestReconcile(sourceId);
+	if (result.stuck.length) console.error('notes the server turned down', result.stuck);
+	await syncAssets(cloud, sourceId, store).catch((e) => console.error('asset sync failed', e));
+	return result;
+}
+
+/* ---------------------------------- Files --------------------------------- */
+
+interface AssetStat {
+	hash: string;
+	size: number;
+}
+
+interface RemoteAsset extends AssetStat {
+	rel_path: string;
+	released: boolean;
+	loose: boolean;
+	older: string[];
+}
+
+async function syncAssets(cloud: CloudConfig, sourceId: string, store: SourceStore): Promise<void> {
+	const paths = async (query: string) =>
+		new Set((await select<{ rel_path: string }>(query, [sourceId])).map((r) => r.rel_path));
+	const linked = await paths(
+		`SELECT a.rel_path FROM asset_refs a JOIN documents d ON d.id = a.document_id
+         WHERE d.source_id = ?1 AND d.deleted_at IS NULL`
+	);
+	const wanted = await paths(
+		`SELECT rel_path FROM documents
+         WHERE source_id = ?1 AND document_type != 'md' AND deleted_at IS NULL AND mtime IS NOT NULL`
+	);
+	for (const relPath of store.covers) linked.add(relPath);
+	for (const relPath of linked) wanted.add(relPath);
+	const pending = [...wanted].filter((p) => !store.assets.has(p));
+	const dropped = [...store.assets].filter((p) => !wanted.has(p));
+	if (!pending.length && !dropped.length && !store.assetsStale) return;
+
+	const post = (path: string, body: unknown) => send(cloud, 'POST', path, body);
+	const listing = await call(cloud, `/sources/${sourceId}/assets`);
+	if (!listing.ok) throw new Error(`asset listing failed with ${listing.status}`);
+	const remote = new Map<string, RemoteAsset>(
+		((await listing.json()).assets as RemoteAsset[]).map((a) => [a.rel_path, a])
+	);
+	const synced = await invoke<Record<string, string>>('sync_assets', { sourceId });
+	const stat = (relPath: string) => invoke<AssetStat | null>('asset_stat', { sourceId, relPath });
+
+	const release: string[] = [];
+	const incoming: string[] = [];
+	for (const a of remote.values()) {
+		if (a.released || wanted.has(a.rel_path)) continue;
+		if (!a.loose) release.push(a.rel_path);
+		else if (!synced[a.rel_path]) incoming.push(a.rel_path);
+		else if (!(await stat(a.rel_path))) release.push(a.rel_path);
+	}
+	const keep = [...remote.values()]
+		.filter((a) => a.released && linked.has(a.rel_path))
+		.map((a) => a.rel_path);
+	for (const [rel_paths, released] of [[release, true] as const, [keep, false] as const]) {
+		if (!rel_paths.length) continue;
+		const res = await post('/assets/release', { source_id: sourceId, rel_paths, released });
+		if (!res.ok) throw new Error(`asset release failed with ${res.status}`);
+	}
+	for (const relPath of dropped) store.assets.delete(relPath);
+
+	const behind = [...wanted].filter(
+		(p) =>
+			store.assetsStale && store.assets.has(p) && remote.has(p) && remote.get(p)!.hash !== synced[p]
+	);
+	store.assetsStale = false;
+	let recorded = false;
+	for (const relPath of [...pending, ...behind, ...incoming]) {
+		try {
+			const hash = await syncAsset(relPath, remote.get(relPath));
+			if (hash === null) continue;
+			if (wanted.has(relPath)) store.assets.add(relPath);
+			if (hash && synced[relPath] !== hash) {
+				synced[relPath] = hash;
+				recorded = true;
+			}
+		} catch (e) {
+			console.error('asset sync failed', relPath, e);
+		}
+	}
+	if (recorded) await invoke('sync_assets_save', { sourceId, state: synced });
+
+	async function syncAsset(
+		relPath: string,
+		theirs: RemoteAsset | undefined
+	): Promise<string | null> {
+		const mine = await stat(relPath);
+		if (!mine && !theirs) return null;
+		if (!mine && theirs!.released && !linked.has(relPath)) return '';
+		if (mine && theirs && mine.hash === theirs.hash) return mine.hash;
+		const last = synced[relPath];
+		if (mine && (!theirs || (mine.hash !== last && theirs.hash === last)))
+			return upload(relPath, mine);
+
+		const hash = theirs!.hash;
+		const from = mine
+			? undefined
+			: Object.keys(synced).find(
+					(p) => synced[p] === hash && (!wanted.has(p) || remote.get(p)?.released)
+				);
+		if (from && (await stat(from))?.hash === hash) {
+			if (await invoke<boolean>('asset_move', { sourceId, from, to: relPath })) {
+				delete synced[from];
+				requestReconcile(sourceId);
+				return hash;
+			}
+		}
+
+		let replaces = mine?.hash ?? null;
+		if (mine && mine.hash !== last && !theirs!.older.includes(mine.hash)) {
+			await invoke('asset_set_aside', { sourceId, relPath });
+			replaces = null;
+		}
+		const res = await post('/assets/url', { source_id: sourceId, hash: theirs!.hash });
+		if (!res.ok) return null;
+		const { url } = await res.json();
+		const done = await invoke<boolean>('asset_download', {
+			sourceId,
+			relPath,
+			url,
+			hash,
+			replaces
+		});
+		return done ? hash : null;
+	}
+
+	async function upload(relPath: string, mine: AssetStat): Promise<string | null> {
+		const asset = { source_id: sourceId, rel_path: relPath, hash: mine.hash };
+		const loose = !linked.has(relPath);
+		const res = await post('/assets/intent', { ...asset, size: mine.size, loose });
+		if (res.status === 413) return '';
+		if (!res.ok) return null;
+		const { url } = await res.json();
+		if (url) {
+			await invoke('asset_upload', { sourceId, relPath, url });
+			if (!(await post('/assets/commit', asset)).ok) return null;
+		}
+		return mine.hash;
+	}
+}
+
+/* ------------------------------- Scheduling ------------------------------- */
+
+async function attempt(sourceId: string): Promise<SyncResult | null> {
+	try {
+		return await round(sourceId);
+	} catch (e) {
+		if (e instanceof Gone || e instanceof Refused) {
+			if (e instanceof Refused) console.error('sync turned off, the server refused this source');
+			await disableCloudSync(sourceId);
+			return null;
+		}
+		if (e instanceof SignedOut) {
+			await forget();
+			return null;
+		}
+		if (!(e instanceof Stale)) throw e;
+		await invoke('sync_reset', { sourceId, epoch: e.epoch });
+		stores.delete(sourceId);
+		return attempt(sourceId);
+	}
+}
+
+export function syncNow(sourceId: string): Promise<SyncResult | null> {
+	const active = running.get(sourceId);
+	if (active) {
+		again.add(sourceId);
+		return active;
+	}
+	const run = attempt(sourceId).finally(() => {
+		running.delete(sourceId);
+		if (again.delete(sourceId)) requestSync(sourceId);
+	});
+	running.set(sourceId, run);
+	return run;
+}
+
+async function report(sourceId: string, error: unknown): Promise<void> {
+	const cloud = await cloudConfig().catch(() => null);
+	if (cloud?.sources.includes(sourceId)) console.error('sync failed', error);
+	else stores.delete(sourceId);
+}
+
+export function requestSync(sourceId: string): void {
+	clearTimeout(timers.get(sourceId));
+	timers.set(
+		sourceId,
+		setTimeout(() => {
+			timers.delete(sourceId);
+			syncNow(sourceId).catch((e) => report(sourceId, e));
+		}, SYNC_DEBOUNCE_MS)
+	);
+}
+
+async function requestAll(): Promise<void> {
+	const cloud = await cloudConfig();
+	for (const id of cloud?.sources ?? []) requestSync(id);
+	if (cloud) requestAccount(true);
+}
+
+/* ----------------------- Account: views and settings ---------------------- */
+
+type ViewConfig = Record<string, unknown>;
+
+interface AccountRecord {
+	account: string;
+	views: Record<string, { rev: number; base: ViewConfig | null }>;
+	files: string[];
+	refused?: string[];
+	settings?: { rev: number; base: ViewConfig };
+}
+
+const LOCAL_SETTINGS = [
+	'cloud',
+	'version',
+	'shortcuts',
+	'indexing',
+	'appearance.mica',
+	'appearance.window_style',
+	'appearance.ui_scale_percent'
+];
+
+const VIEW_FILE = /^[0-9a-f]{64}(\.[a-z0-9]+)?$/;
+const VIEW_TRIES = 3;
+
+function sharedView(json: ViewConfig): ViewConfig {
+	const { state: _state, accessed_at: _accessed, temporary: _temporary, ...config } = json;
+	return config;
+}
+
+function mergeView(
+	mine: ViewConfig | null,
+	base: ViewConfig | null,
+	theirs: ViewConfig | null
+): ViewConfig | null {
+	if (!base || !mine || equal(mine, base)) return theirs;
+	if (!theirs) return mine;
+	return mergeKeys(mine, base, theirs);
+}
+
+function flatSettings(value: object, prefix = '', out: ViewConfig = {}): ViewConfig {
+	for (const [name, v] of Object.entries(value)) {
+		const key = prefix + name;
+		if (LOCAL_SETTINGS.includes(key)) continue;
+		if (v && typeof v === 'object' && !Array.isArray(v)) flatSettings(v, `${key}.`, out);
+		else out[key] = v;
+	}
+	return out;
+}
+
+async function syncSettings(
+	cloud: CloudConfig,
+	record: AccountRecord,
+	keep: () => Promise<void>,
+	full: boolean
+): Promise<void> {
+	const all = flatSettings(await invoke<object>('get_all_settings'));
+	const defaults = flatSettings(await invoke<object>('get_default_settings'));
+	const mine = Object.fromEntries(Object.entries(all).filter(([k, v]) => !equal(v, defaults[k])));
+	if (!full && record.settings && equal(mine, record.settings.base)) return;
+
+	for (let tries = 0; tries < VIEW_TRIES; tries++) {
+		const res = await call(cloud, '/settings');
+		if (!res.ok) throw new Error(`settings failed with ${res.status}`);
+		const theirs = (await res.json()) as { config: ViewConfig; rev: number };
+		const saved = record.settings;
+		const behind = theirs.rev !== saved?.rev;
+		if (saved && !behind && equal(mine, saved.base)) return;
+		let merged = mine;
+		if (!saved) merged = { ...mine, ...theirs.config };
+		else if (behind) merged = mergeKeys(mine, saved.base, theirs.config);
+		let rev = theirs.rev;
+		if (!equal(merged, theirs.config)) {
+			const put = await send(cloud, 'PUT', '/settings', { config: merged, rev });
+			if (put.status === 409) continue;
+			if (!put.ok) throw new Error(`settings push failed with ${put.status}`);
+			rev = (await put.json()).rev;
+		}
+		const differing = [...new Set([...Object.keys(mine), ...Object.keys(merged)])].filter(
+			(key) => !equal(mine[key], merged[key])
+		);
+		for (const key of differing) {
+			if (key in merged) await invoke('set_setting_global', { key, value: merged[key] });
+			else await invoke('reset_setting_global', { key });
+		}
+		if (differing.length) await appSettings?.load();
+		record.settings = { rev, base: merged };
+		await keep();
+		return;
+	}
+}
+
+async function syncAccount(cloud: CloudConfig, full: boolean): Promise<void> {
+	const text = await invoke<string | null>('account_sync_read');
+	let record: AccountRecord | null = text ? JSON.parse(text) : null;
+	if (record?.account !== cloud.account) record = { account: cloud.account, views: {}, files: [] };
+	const kept = record;
+	const keep = () => invoke<void>('account_sync_write', { text: JSON.stringify(kept) });
+	const failed = await syncViews(cloud, kept, keep, full).catch((e) => e);
+	if (failed instanceof SignedOut) throw failed;
+	await syncSettings(cloud, kept, keep, full);
+	if (failed) throw failed;
+}
+
+async function syncViews(
+	cloud: CloudConfig,
+	record: AccountRecord,
+	keep: () => Promise<void>,
+	full: boolean
+): Promise<void> {
+	const saved = record.views;
+
+	const local = new Map<string, ViewConfig>();
+	for (const file of await invoke<string[]>('app_views_read')) {
+		try {
+			const json = JSON.parse(file);
+			if (typeof json?.id === 'string') local.set(json.id, json);
+		} catch {
+			continue;
+		}
+	}
+	const shared = (id: string) => (local.has(id) ? sharedView(local.get(id)!) : null);
+	const cover = (json: ViewConfig) =>
+		typeof json.cover === 'string' ? json.cover.split('?')[0] : '';
+	const edited = [...new Set([...local.keys(), ...Object.keys(saved)])].some(
+		(id) => !record.refused?.includes(id) && !equal(shared(id), saved[id]?.base ?? null)
+	);
+	const unsent = [...local.values()].some(
+		(json) => VIEW_FILE.test(cover(json)) && !record.files.includes(cover(json))
+	);
+	if (!full && !edited && !unsent) return;
+
+	const listing = await call(cloud, '/views');
+	if (!listing.ok) throw new Error(`view listing failed with ${listing.status}`);
+	type Remote = { config: ViewConfig | null; rev: number };
+	const remote = new Map<string, Remote>(
+		((await listing.json()).views as (Remote & { id: string })[]).map((v) => [v.id, v])
+	);
+
+	let replaced = false;
+	const write = async (id: string, config: ViewConfig | null) => {
+		const mine = local.get(id);
+		if (config) {
+			const json: ViewConfig = { ...config, state: mine?.state ?? {} };
+			if (mine?.accessed_at) json.accessed_at = mine.accessed_at;
+			await invoke('app_view_write', { id, text: JSON.stringify(json, null, 2) });
+			local.set(id, json);
+		} else {
+			await invoke('app_view_remove', { id });
+			local.delete(id);
+		}
+		replaced = true;
+	};
+
+	const coverFiles = async (uploads: boolean) => {
+		for (const json of local.values()) {
+			const name = cover(json);
+			if (!VIEW_FILE.test(name) || record.files.includes(name)) continue;
+			try {
+				const size = await invoke<number | null>('global_asset_size', { name });
+				if ((size !== null) !== uploads) continue;
+				const step = uploads ? 'intent' : 'url';
+				const res = await send(cloud, 'POST', `/views/files/${step}`, { name, size: size ?? 0 });
+				if (res.status === 404) continue;
+				if (!res.ok && res.status !== 413) throw new Error(`answered ${res.status}`);
+				const url = res.ok ? (await res.json()).url : null;
+				if (url && uploads) await invoke('global_asset_upload', { name, url });
+				else if (url) {
+					await invoke('global_asset_download', { name, url });
+					replaced = true;
+				}
+				record.files.push(name);
+				await keep();
+			} catch (e) {
+				console.error('view file sync failed', name, e);
+			}
+		}
+	};
+	await coverFiles(true);
+
+	for (const [id, json] of [...local]) {
+		if (saved[id] || remote.has(id) || typeof json.unit !== 'string') continue;
+		const twin = [...remote.values()].some((v) => v.config?.unit === json.unit);
+		if (twin) await write(id, null);
+	}
+
+	for (const id of new Set([...local.keys(), ...remote.keys(), ...Object.keys(saved)])) {
+		for (let tries = 0; tries < VIEW_TRIES && !record.refused?.includes(id); tries++) {
+			const theirs = remote.get(id);
+			if (!theirs) delete saved[id];
+			const base = saved[id]?.base ?? null;
+			const mine = shared(id);
+			const behind = !!theirs && theirs.rev !== saved[id]?.rev;
+			if (equal(mine, base) && !behind) break;
+			const merged = behind ? mergeView(mine, base, theirs.config) : mine;
+			let rev = theirs?.rev ?? 0;
+			if (!theirs || !equal(merged, theirs.config)) {
+				const res = await send(cloud, 'PUT', `/views/${id}`, { config: merged, rev });
+				if (res.status === 409) {
+					const { current } = await res.json();
+					if (current) remote.set(id, current);
+					else remote.delete(id);
+					continue;
+				}
+				if (res.status === 403) {
+					record.refused = [...(record.refused ?? []), id];
+					await keep();
+					break;
+				}
+				if (!res.ok) throw new Error(`view push failed with ${res.status}`);
+				rev = (await res.json()).rev;
+			}
+			if (!equal(merged, mine)) await write(id, merged);
+			saved[id] = { rev, base: merged };
+			await keep();
+			break;
+		}
+	}
+
+	await coverFiles(false);
+	if (replaced) appViewsReplaced();
+}
+
+let accountTimer: ReturnType<typeof setTimeout> | undefined;
+let accountRun: Promise<void> | null = null;
+let accountWanted: boolean | null = null;
+
+function requestAccount(full: boolean): void {
+	accountWanted = full || accountWanted === true;
+	clearTimeout(accountTimer);
+	accountTimer = setTimeout(() => void syncAccountNow(), SYNC_DEBOUNCE_MS);
+}
+
+export function syncAccountNow(): Promise<void> {
+	if (accountRun) return accountRun;
+	const full = accountWanted ?? true;
+	accountWanted = null;
+	accountRun = cloudConfig()
+		.then((cloud) => (cloud ? syncAccount(cloud, full) : undefined))
+		.catch((e) => (e instanceof SignedOut ? forget() : console.error('account sync failed', e)))
+		.finally(() => {
+			accountRun = null;
+			if (accountWanted !== null) requestAccount(accountWanted);
+		});
+	return accountRun;
+}
+
+/* --------------------------- Signing in and out --------------------------- */
+
+async function enter(
+	kind: 'sign-in' | 'sign-up',
+	url: string,
+	body: { name?: string; email: string; password: string }
+): Promise<void> {
+	const base = url.replace(/\/+$/, '');
+	const res = await fetch(`${base}/api/auth/${kind}/email`, {
+		method: 'POST',
+		cache: 'no-store',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify(body)
+	});
+	const token = res.headers.get('set-auth-token');
+	if (!res.ok || !token) {
+		const message = (await res.json().catch(() => null))?.message;
+		throw new Error(message ?? `${kind} failed with ${res.status}`);
+	}
+	const was = await invoke<CloudSetting | null>('get_setting', { key: 'cloud' });
+	if (was?.email && (was.email !== body.email || was.url !== base)) {
+		const sources = await invoke<Source[]>('get_sources');
+		for (const source of sources.filter((s) => s.synced)) await disableCloudSync(source.id);
+	}
+	const value: CloudSetting = { url: base, token, email: body.email };
+	await invoke('set_setting_global', { key: 'cloud', value });
+	stores.clear();
+	hangUp();
+	void listen();
+	void requestAll();
+}
+
+export function signIn(url: string, email: string, password: string): Promise<void> {
+	return enter('sign-in', url, { email, password });
+}
+
+export function signUp(url: string, name: string, email: string, password: string): Promise<void> {
+	return enter('sign-up', url, { name, email, password });
+}
+
+async function forget(): Promise<void> {
+	const cloud = await invoke<CloudSetting | null>('get_setting', { key: 'cloud' });
+	const value: CloudSetting = { url: cloud?.url, email: cloud?.email };
+	await invoke('set_setting_global', { key: 'cloud', value });
+	for (const timer of timers.values()) clearTimeout(timer);
+	timers.clear();
+	clearTimeout(accountTimer);
+	stores.clear();
+	hangUp();
+}
+
+export async function signOut(): Promise<void> {
+	const cloud = await cloudConfig();
+	if (cloud) {
+		await send(cloud, 'POST', '/api/auth/sign-out', {}).catch(() => {});
+	}
+	await forget();
+}
+
+export async function cloudAccount(): Promise<{ url: string; email: string } | null> {
+	const cloud = await invoke<CloudSetting | null>('get_setting', { key: 'cloud' });
+	return cloud?.url && cloud.token ? { url: cloud.url, email: cloud.email ?? '' } : null;
+}
+
+/* --------------------------------- Sources -------------------------------- */
+
+export interface CloudSource {
+	id: string;
+	title: string;
+	config?: Partial<SourceConfig>;
+}
+
+export async function listCloudSources(): Promise<CloudSource[]> {
+	const cloud = await cloudConfig();
+	if (!cloud) throw new Error('Not signed in');
+	const res = await call(cloud, '/sources');
+	if (!res.ok) throw new Error(`source listing failed with ${res.status}`);
+	return (await res.json()).sources;
+}
+
+export async function enableCloudSync(sourceId: string): Promise<void> {
+	if (!(await cloudConfig())) throw new Error('Not signed in');
+	await invoke('set_source_synced', { id: sourceId, synced: true });
+	revive.add(sourceId);
+	void listen();
+	requestSync(sourceId);
+}
+
+export async function disableCloudSync(sourceId: string): Promise<void> {
+	await invoke('set_source_synced', { id: sourceId, synced: false });
+	clearTimeout(timers.get(sourceId));
+	timers.delete(sourceId);
+	stores.delete(sourceId);
+}
+
+export async function deleteCloudSource(sourceId: string): Promise<void> {
+	const cloud = await cloudConfig();
+	if (!cloud) return;
+	await disableCloudSync(sourceId);
+	await running.get(sourceId)?.catch(() => {});
+	const res = await call(cloud, `/sources/${sourceId}`, { method: 'DELETE' });
+	if (!res.ok) throw new Error(`source delete failed with ${res.status}`);
+}
+
+export async function joinCloudSource(remote: CloudSource, path?: string): Promise<void> {
+	const name = sanitizeSegment(remote.title) || 'Synced';
+	const target = path ?? (await join(await appDataDir(), 'synced', remote.id, name));
+	const usable =
+		(await invoke<boolean>('is_empty_dir', { path: target })) ||
+		(await invoke<boolean>('is_source_folder', { path: target, id: remote.id }));
+	if (!usable) throw new Error('A synced source needs an empty folder');
+	const config = {
+		note_location: remote.config?.note_location ?? '',
+		asset_location: remote.config?.asset_location ?? ''
+	};
+	await createSource(target, remote.title, config, remote.id);
+	await enableCloudSync(remote.id);
+}
+
+/* ------------------------------- Live socket ------------------------------ */
+
+function deliver(
+	store: SourceStore,
+	cursors: Cursor[],
+	changes: { doc_id: string; hash: string; bytes: string }[]
+): void {
+	const listing = store.listing;
+	if (!listing || !cursors.every((c) => listing.documents.has(c.id))) return;
+	for (const { id, before, after } of cursors) {
+		const got = changes.filter((c) => c.doc_id === id).map((c) => ({ ...c, seq: after }));
+		const held = store.delivered.get(id);
+		const joins = held?.after === before;
+		store.delivered.set(id, {
+			before: joins ? held.before : before,
+			after,
+			changes: joins ? [...held.changes, ...got] : got
+		});
+		const row = listing.documents.get(id)!;
+		row.seq = Math.max(row.seq ?? 0, after);
+	}
+	store.offline = true;
+}
+
+let socket: WebSocket | null = null;
+let live = false;
+
+function hangUp(): void {
+	const ws = socket;
+	socket = null;
+	ws?.close();
+}
+
+async function listen(): Promise<void> {
+	const cloud = await cloudConfig();
+	if (!live || socket || !cloud) return;
+	const ws = new WebSocket(
+		`${cloud.url.replace(/^http/, 'ws')}/live?client=${CLIENT}&token=${encodeURIComponent(cloud.token)}`
+	);
+	socket = ws;
+	ws.onopen = () => void requestAll();
+	ws.onmessage = (e) => {
+		const { source, assets, account, cursors, changes } = JSON.parse(e.data);
+		if (account) return requestAccount(true);
+		if (assets && stores.has(source)) stores.get(source)!.assetsStale = true;
+		const store = stores.get(source);
+		if (store && changes) deliver(store, cursors, changes);
+		else if (store) store.behind = true;
+		syncNow(source).catch((err) => report(source, err));
+	};
+	ws.onclose = () => {
+		if (socket !== ws) return;
+		socket = null;
+		if (live) setTimeout(() => void listen(), LIVE_RETRY_MS);
+	};
+}
+
+/* ---------------------------------- Start --------------------------------- */
+
+export function startCloudSync(): () => void {
+	const offAppend = onHistoryAppend(requestSync);
+	const offReconciled = onSourceReconciled(requestSync);
+	const offViews = onViewFileChange(requestSync);
+	const offAppViews = onAppViewChange(() => requestAccount(false));
+	const offSettings = onSettingChange(() => requestAccount(false));
+	const poll = setInterval(() => void requestAll(), SYNC_POLL_MS);
+	live = true;
+	void requestAll();
+	void listen();
+	return () => {
+		offAppend();
+		offReconciled();
+		offViews();
+		offAppViews();
+		offSettings();
+		clearInterval(poll);
+		clearTimeout(accountTimer);
+		live = false;
+		hangUp();
+		for (const timer of timers.values()) clearTimeout(timer);
+		timers.clear();
+	};
+}

@@ -99,9 +99,57 @@ async function historyDoc(ref: DocRef): Promise<Doc> {
 	return entry.doc;
 }
 
-async function changeHistory(ref: DocRef, fn: Automerge.ChangeFn<DocHistoryShape>): Promise<void> {
+const gens = new Map<string, number>();
+
+export function historyGen(docId: string): number {
+	return gens.get(docId) ?? 0;
+}
+
+export interface LiveBody {
+	read(): string | null;
+	write(text: string): void;
+}
+
+const liveBodies = new Map<string, Set<LiveBody>>();
+
+export function registerLiveBody(docId: string, live: LiveBody): () => void {
+	const set = liveBodies.get(docId) ?? new Set<LiveBody>();
+	liveBodies.set(docId, set.add(live));
+	return () => {
+		set.delete(live);
+		if (set.size === 0 && liveBodies.get(docId) === set) liveBodies.delete(docId);
+	};
+}
+
+export function hasLiveBody(docId: string): boolean {
+	return liveBodies.has(docId);
+}
+
+const appendListeners = new Set<(sourceId: string) => void>();
+
+export function onHistoryAppend(cb: (sourceId: string) => void): () => void {
+	appendListeners.add(cb);
+	return () => appendListeners.delete(cb);
+}
+
+function appendChange(entry: HistoryEntry, docId: string, bytes: Uint8Array): Promise<void> {
+	const { hash } = Automerge.decodeChange(bytes);
+	return invoke('history_append', {
+		sourceId: entry.sourceId,
+		docId,
+		hash,
+		data: toBase64(bytes)
+	});
+}
+
+async function changeHistory(
+	ref: DocRef,
+	fn: Automerge.ChangeFn<DocHistoryShape>,
+	gen?: number
+): Promise<void> {
 	const entry = await historyEntry(ref);
 	const run = entry.chain.then(async () => {
+		if (gen !== undefined && gen !== historyGen(ref.id)) return;
 		const before = Automerge.getHeads(entry.doc).join();
 		const next = Automerge.change(entry.doc, fn);
 		const heads = Automerge.getHeads(next);
@@ -110,9 +158,106 @@ async function changeHistory(ref: DocRef, fn: Automerge.ChangeFn<DocHistoryShape
 		const data = toBase64(Automerge.getLastLocalChange(next)!);
 		await invoke('history_append', { sourceId: entry.sourceId, docId: ref.id, hash, data });
 		entry.doc = next;
+		for (const cb of appendListeners) cb(entry.sourceId);
 	});
 	entry.chain = run.catch(() => {});
 	await run;
+}
+
+export interface BodyFile {
+	read(): Promise<string | null>;
+	write(text: string): Promise<void>;
+	mark(heads: string[]): Promise<void>;
+}
+
+/**
+ * Apply histroy from the server on top of a local doc
+ * ('_')L]
+ */
+export async function applyRemoteHistory(ref: DocRef, file: BodyFile): Promise<string[]> {
+	const entry = await historyEntry(ref);
+	const run = entry.chain.then(async () => {
+		const onDisk = await file.read();
+		const live = [...(liveBodies.get(ref.id) ?? [])];
+		const shown = live.map((l) => l.read()).find((b) => b !== null);
+		const body = shown ?? onDisk;
+		let doc = entry.doc;
+		const appends: Uint8Array[] = [];
+		if (body !== null && body !== doc.text) {
+			doc = Automerge.change(doc, (d) => Automerge.updateText(d, ['text'], body));
+			appends.push(Automerge.getLastLocalChange(doc)!);
+		}
+		const base = Automerge.getHeads(doc);
+		for (const bytes of remote.map(fromBase64)) {
+			if (Automerge.hasHeads(doc, [Automerge.decodeChange(bytes).hash])) continue;
+			appends.push(bytes);
+			[doc] = Automerge.applyChanges(doc, [bytes]);
+		}
+		const merged = doc.text;
+		const moved = body !== null && merged !== body;
+		if (moved && shown !== undefined) {
+			gens.set(ref.id, historyGen(ref.id) + 1);
+			for (const l of live) l.write(merged);
+		}
+		entry.doc = doc;
+		try {
+			if (moved) await file.mark(base);
+			for (const bytes of appends) await appendChange(entry, ref.id, bytes);
+			if (moved) await file.write(merged);
+		} catch (e) {
+			if (entries.get(ref.id)) entries.delete(ref.id);
+			throw e;
+		}
+		return Automerge.getHeads(doc);
+	});
+	entry.chain = run.catch(() => {});
+	return run;
+}
+
+export async function recoverBody(ref: DocRef, heads: string[], file: BodyFile): Promise<void> {
+	const entry = await historyEntry(ref);
+	const run = entry.chain.then(async () => {
+		const body = await file.read();
+		if (body === null || !Automerge.hasHeads(entry.doc, heads)) return;
+		if (body !== Automerge.view(entry.doc, heads).text) {
+			const { newDoc } = Automerge.changeAt(entry.doc, heads, (d) =>
+				Automerge.updateText(d, ['text'], body)
+			);
+			await appendChange(entry, ref.id, Automerge.getLastLocalChange(newDoc)!);
+			entry.doc = newDoc;
+		}
+		if (entry.doc.text !== body) await file.write(entry.doc.text);
+	});
+	entry.chain = run.catch(() => {});
+	await run;
+}
+
+export interface UnpushedChange {
+	hash: string;
+	deps: string[];
+	bytes: string;
+}
+
+// determine and return the history not yet syhnced
+export async function unpushedHistory(
+	ref: DocRef,
+	pushed: string[]
+): Promise<{ heads: string[]; changes: UnpushedChange[] }> {
+	const doc = await historyDoc(ref);
+	const known = pushed.filter((h) => Automerge.hasHeads(doc, [h]));
+	const changes: UnpushedChange[] = [];
+	for (const bytes of Automerge.getChangesSince(doc, known)) {
+		const { hash, deps, actor } = Automerge.decodeChange(bytes);
+		if (actor !== GENESIS_ACTOR) changes.push({ hash, deps, bytes: toBase64(bytes) });
+	}
+	return { heads: Automerge.getHeads(doc), changes };
+}
+
+export async function releaseHistory(docId: string): Promise<void> {
+	const entry = entries.get(docId);
+	if (!entry || liveBodies.has(docId)) return;
+	await settled(entry);
+	if (!liveBodies.has(docId) && entries.get(docId) === entry) entries.delete(docId);
 }
 
 function settled(entry: Promise<HistoryEntry>): Promise<unknown> {
@@ -133,6 +278,7 @@ export async function removeHistory(ref: DocRef): Promise<void> {
 	entries.delete(ref.id);
 	if (entry) await settled(entry);
 	await invoke('history_remove', { sourceId: ref.source.id, docId: ref.id });
+	for (const cb of appendListeners) cb(ref.source.id);
 }
 
 interface HistoryOrphan {
@@ -176,6 +322,10 @@ void listen<HistoryOrphan>('history-orphan', (e) => {
 	adoptHistory(e.payload).catch((err) => console.error('history adopt failed', err));
 });
 
+export async function historyText(ref: DocRef): Promise<string> {
+	return (await historyDoc(ref)).text;
+}
+
 export async function lastHistoryText(ref: DocRef): Promise<string | null> {
 	try {
 		const last = (await historyCheckpoints(ref)).at(-1);
@@ -199,8 +349,8 @@ export async function retargetHistory(docId: string, newSourceId: string): Promi
 /**
  * Add change to history via Automerge `updateText`
  */
-export function addChangeHistory(ref: DocRef, newBody: string): Promise<void> {
-	return changeHistory(ref, (d) => Automerge.updateText(d, ['text'], newBody));
+export function addChangeHistory(ref: DocRef, newBody: string, gen?: number): Promise<void> {
+	return changeHistory(ref, (d) => Automerge.updateText(d, ['text'], newBody), gen);
 }
 // endregion
 // region checkpoints

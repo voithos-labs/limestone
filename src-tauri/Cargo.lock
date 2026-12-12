@@ -2562,6 +2562,8 @@ dependencies = [
  "notify",
  "notify-debouncer-full",
  "rayon",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "serde_yml",

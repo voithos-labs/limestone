@@ -18,6 +18,7 @@
 	import { runStartupUpdateCheck, notePostUpdate } from '#lib/services/updater.svelte.js';
 	import { toasts } from '#lib/overlays.svelte.js';
 	import { startWatching, onSourceReconciled } from '#lib/models/Source.js';
+	import { startCloudSync } from '#lib/services/cloud.js';
 	import MarkdownHandle from '#lib/models/MarkdownHandle.js';
 
 	let session = $state<Session>();
@@ -147,6 +148,8 @@
 			{ timeout: 10000 }
 		);
 	}
+
+	onMount(() => startCloudSync());
 
 	onMount(() => {
 		const win = getCurrentWindow();

@@ -88,6 +88,8 @@ pub struct SourceRecord {
     pub id: Uuid,
     pub created_at: DateTime<Utc>,
     pub accessed_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub synced: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -97,6 +99,7 @@ pub struct Source {
     pub id: Uuid,
     pub created_at: DateTime<Utc>,
     pub accessed_at: DateTime<Utc>,
+    pub synced: bool,
     pub note_location: String,
     pub asset_location: String,
     pub ignore: Vec<String>,
@@ -111,6 +114,7 @@ impl Source {
             id: Uuid::new_v4(),
             created_at: now,
             accessed_at: now,
+            synced: false,
         };
         Self::from_parts(record, SourceConfig::default())
     }
@@ -122,6 +126,7 @@ impl Source {
             id: record.id,
             created_at: record.created_at,
             accessed_at: record.accessed_at,
+            synced: record.synced,
             note_location: config.note_location,
             asset_location: config.asset_location,
             ignore: config.ignore,
@@ -135,6 +140,7 @@ impl Source {
             id: self.id,
             created_at: self.created_at,
             accessed_at: self.accessed_at,
+            synced: self.synced,
         }
     }
 

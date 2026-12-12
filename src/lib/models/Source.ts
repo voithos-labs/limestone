@@ -8,6 +8,7 @@ export interface Source {
 	path: string;
 	created_at: string;
 	accessed_at: string;
+	synced: boolean;
 	note_location: string;
 	asset_location: string;
 	ignore: string[];
@@ -69,13 +70,15 @@ export async function removeSource(id: string): Promise<void> {
 export async function createSource(
 	path: string,
 	title: string,
-	config: SourceConfig
+	config: SourceConfig,
+	id?: string
 ): Promise<Source> {
 	const source = await invoke<Source>('create_source', {
 		path,
 		title,
 		noteLocation: config.note_location,
-		assetLocation: config.asset_location
+		assetLocation: config.asset_location,
+		id
 	});
 	await syncWatchers();
 	return source;
@@ -247,9 +250,12 @@ export function onDocChanged(
 	});
 }
 
-export function onSourceReconciled(cb: (sourceId: string) => void): () => void {
-	const unlisten = listen<{ source_id: string; skipped: number }>('source-reconciled', (e) =>
-		cb(e.payload.source_id)
+export function onSourceReconciled(
+	cb: (sourceId: string, unreachable: boolean) => void
+): () => void {
+	const unlisten = listen<{ source_id: string; skipped: number; unreachable: boolean }>(
+		'source-reconciled',
+		(e) => cb(e.payload.source_id, e.payload.unreachable)
 	);
 	return () => {
 		unlisten.then((f) => f());

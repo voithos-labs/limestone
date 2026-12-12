@@ -171,13 +171,20 @@ pub fn create_source(
     title: String,
     note_location: Option<String>,
     asset_location: Option<String>,
+    id: Option<Uuid>,
 ) -> Result<Source, String> {
     let candidate = PathBuf::from(&path);
     let mut data = load_sources_file(&app);
     check_source_conflict(&candidate, &data.sources)?;
+    if let Some(existing) = data.sources.iter().find(|s| Some(s.id) == id) {
+        return Err(format!("\"{}\" is already this source", existing.title));
+    }
 
-    let source = services::create_source(Some(title), candidate, note_location, asset_location)
+    let mut source = services::create_source(Some(title), candidate, note_location, asset_location)
         .map_err(|e| e.to_string())?;
+    if let Some(id) = id {
+        source.id = id;
+    }
 
     // add fs access to new source dir
     let _ = app.fs_scope().allow_directory(&source.path, true);
@@ -261,6 +268,31 @@ pub fn update_source_path(app: AppHandle, id: Uuid, path: String) -> Result<(), 
         .asset_protocol_scope()
         .allow_directory(&source.path, true);
     save_sources_file(&app, &data)
+}
+
+#[tauri::command]
+pub fn set_source_synced(app: AppHandle, id: Uuid, synced: bool) -> Result<(), String> {
+    let mut data = load_sources_file(&app);
+    let source = data
+        .sources
+        .iter_mut()
+        .find(|s| s.id == id)
+        .ok_or_else(|| "source not found".to_string())?;
+    source.synced = synced;
+    if synced {
+        let dir = source.path.join(".limestone");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join(SYNCED_FILE), id.to_string()).map_err(|e| e.to_string())?;
+    }
+    save_sources_file(&app, &data)
+}
+
+const SYNCED_FILE: &str = "synced";
+
+#[tauri::command]
+pub fn is_source_folder(path: String, id: Uuid) -> bool {
+    let marker = Path::new(&path).join(".limestone").join(SYNCED_FILE);
+    std::fs::read_to_string(marker).is_ok_and(|text| text.trim() == id.to_string())
 }
 
 #[tauri::command]
@@ -589,6 +621,18 @@ fn restore_from_trash(_full: &Path) -> Result<(), FolderOpError> {
 pub fn make_dir(path: String, rel: String) -> Result<(), String> {
     let dir = resolve_in_source(Path::new(&path), &rel).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn remove_empty_dirs(path: String, rel: String) -> Result<(), String> {
+    let root = Path::new(&path);
+    let mut dir = resolve_in_source(root, &rel).map_err(|e| e.to_string())?;
+    while dir != root && dir.starts_with(root) && std::fs::remove_dir(&dir).is_ok() {
+        if !dir.pop() {
+            break;
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]

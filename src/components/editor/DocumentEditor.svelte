@@ -58,7 +58,7 @@
 		MIME_EXTS,
 		encodeDestination
 	} from '#lib/services/assets.js';
-	import { lastHistoryText } from '#lib/services/history.js';
+	import { lastHistoryText, registerLiveBody } from '#lib/services/history.js';
 	import { joinRel } from '#lib/services/links.svelte.js';
 	import { registerFlush } from '#lib/services/platform.js';
 	import { currentThemeType } from '#lib/services/theme.svelte.js';
@@ -456,7 +456,7 @@
 		const body =
 			deleted || unavailable
 				? null
-				: (opts.body ?? liveBody ?? (instance ?? pendingEditor)?.getSource() ?? null);
+				: (opts.body ?? liveBody ?? shownBody(instance ?? pendingEditor));
 		pendingEditor = null;
 		// A frontmatter rebuild writes even an unchanged body: the repair is in the part of the file
 		// the editor never holds.
@@ -468,10 +468,12 @@
 			return;
 		// savedBody moves only once the write lands: setting it earlier would mark a failed save as
 		// saved, and the next attempt would be skipped as a no-op
+		const swaps = remoteSwaps;
 		const write: Promise<void> = handle
 			.saveContent(body, opts)
 			.then(() => {
 				savedBody = body;
+				if (swaps !== remoteSwaps) scheduleSave();
 				saveAttempts = 0;
 				if (saveProblem && problem === saveProblem) problem = null;
 				saveProblem = null;
@@ -519,6 +521,35 @@
 			offDisk();
 			offSelf();
 		};
+	});
+
+	let remoteSwaps = 0;
+	let remoteSwap: { from: string; to: string } | null = null;
+
+	function shownBody(editor: EditorInstance | null | undefined): string | null {
+		const shown = editor?.getSource() ?? null;
+		if (remoteSwap && shown === remoteSwap.from) return remoteSwap.to;
+		remoteSwap = null;
+		return shown;
+	}
+
+	$effect(() => {
+		const h = handle;
+		if (!h) return;
+		return registerLiveBody(h.id, {
+			read: () => (deleted || unavailable || !loaded ? null : (liveBody ?? shownBody(instance))),
+			write: (text) => {
+				savedBody = text;
+				remoteSwaps++;
+				if (liveBody !== null) {
+					liveBody = text;
+					return;
+				}
+				const from = instance?.getSource();
+				remoteSwap = from === undefined || from === text ? null : { from, to: text };
+				swapContent(text, null);
+			}
+		});
 	});
 
 	/** Whether an edit here is still on its way to disk, so nothing from disk may replace it. */

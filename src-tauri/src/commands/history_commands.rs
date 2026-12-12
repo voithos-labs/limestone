@@ -1,5 +1,6 @@
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
+use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use uuid::Uuid;
 use crate::commands::source_commands::find_source;
 use crate::services::fs::{
     atomic_write, doc_dir, docs_root, has_history, move_dir, newest_change_ms, read_meta,
-    write_meta, DocMeta, META_FILE,
+    set_meta_sync, write_meta, DocMeta, META_FILE,
 };
 use crate::services::Source;
 use crate::AppData;
@@ -98,22 +99,184 @@ pub async fn history_append(
     let bytes = B64.decode(data.as_bytes()).map_err(|e| e.to_string())?;
     atomic_write(&dir.join(hash), &bytes).map_err(|e| e.to_string())?;
     if !dir.join(META_FILE).exists() {
-        let row: Option<(String, i64)> =
-            sqlx::query_as("SELECT rel_path, created_at FROM documents WHERE id = ?1")
-                .bind(&doc_id)
-                .fetch_optional(&app_data.db)
-                .await
-                .map_err(|e| e.to_string())?;
-        if let Some((rel_path, created_at)) = row {
-            let meta = DocMeta {
-                rel_path,
-                created_at,
-                ..Default::default()
-            };
+        if let Some(meta) = seed_meta(&app_data.db, &doc_id).await? {
             write_meta(&dir, &meta).map_err(|e| e.to_string())?;
         }
     }
     Ok(())
+}
+
+async fn seed_meta(pool: &sqlx::SqlitePool, doc_id: &str) -> Result<Option<DocMeta>, String> {
+    let row: Option<(String, i64)> =
+        sqlx::query_as("SELECT rel_path, created_at FROM documents WHERE id = ?1")
+            .bind(doc_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+    Ok(row.map(|(rel_path, created_at)| DocMeta {
+        rel_path,
+        created_at,
+        ..Default::default()
+    }))
+}
+
+#[tauri::command]
+pub fn sync_load(app: AppHandle, source_id: String) -> Result<HashMap<String, Value>, String> {
+    let root = source_root(&app, &source_id)?;
+    let mut out = HashMap::new();
+    for entry in fs::read_dir(docs_root(&root))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let Some(meta) = read_meta(&entry.path()) else {
+            continue;
+        };
+        if !meta.sync.is_null() {
+            out.insert(entry.file_name().to_string_lossy().into_owned(), meta.sync);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn sync_save(
+    app_data: State<'_, AppData>,
+    app: AppHandle,
+    source_id: String,
+    doc_id: String,
+    sync: Value,
+) -> Result<(), String> {
+    let root = source_root(&app, &source_id)?;
+    ensure_writable(&root)?;
+    let dir = dir_of(&root, &doc_id)?;
+    let seed = if dir.join(META_FILE).exists() {
+        None
+    } else {
+        seed_meta(&app_data.db, &doc_id).await?
+    };
+    set_meta_sync(&dir, seed, sync).map_err(|e| e.to_string())
+}
+
+fn epoch_file(root: &Path) -> PathBuf {
+    root.join(".limestone").join("epoch")
+}
+
+#[tauri::command]
+pub fn sync_epoch(app: AppHandle, source_id: String) -> Result<i64, String> {
+    let path = epoch_file(&source_root(&app, &source_id)?);
+    Ok(fs::read_to_string(path)
+        .ok()
+        .and_then(|text| text.trim().parse().ok())
+        .unwrap_or(0))
+}
+
+#[tauri::command]
+pub fn sync_reset(app: AppHandle, source_id: String, epoch: i64) -> Result<(), String> {
+    let root = source_root(&app, &source_id)?;
+    ensure_writable(&root)?;
+    for entry in fs::read_dir(docs_root(&root))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if read_meta(&entry.path()).is_some_and(|meta| !meta.sync.is_null()) {
+            set_meta_sync(&entry.path(), None, Value::Null).map_err(|e| e.to_string())?;
+        }
+    }
+    let _ = fs::remove_file(folders_file(&root));
+    let _ = fs::remove_file(purged_file(&root));
+    let _ = fs::remove_file(assets_file(&root));
+    atomic_write(&epoch_file(&root), epoch.to_string().as_bytes()).map_err(|e| e.to_string())
+}
+
+fn folders_file(root: &Path) -> PathBuf {
+    root.join(".limestone").join("folders.json")
+}
+
+#[tauri::command]
+pub fn sync_folders_load(app: AppHandle, source_id: String) -> Result<Value, String> {
+    let path = folders_file(&source_root(&app, &source_id)?);
+    Ok(fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or(Value::Null))
+}
+
+#[tauri::command]
+pub fn sync_folders_save(app: AppHandle, source_id: String, state: Value) -> Result<(), String> {
+    let root = source_root(&app, &source_id)?;
+    ensure_writable(&root)?;
+    let path = folders_file(&root);
+    fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec(&state).map_err(|e| e.to_string())?;
+    atomic_write(&path, &bytes).map_err(|e| e.to_string())
+}
+
+fn assets_file(root: &Path) -> PathBuf {
+    root.join(".limestone").join("assets.json")
+}
+
+#[tauri::command]
+pub fn sync_assets(app: AppHandle, source_id: String) -> Result<Value, String> {
+    let path = assets_file(&source_root(&app, &source_id)?);
+    Ok(fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_else(|| Value::Object(Default::default())))
+}
+
+#[tauri::command]
+pub fn sync_assets_save(app: AppHandle, source_id: String, state: Value) -> Result<(), String> {
+    let root = source_root(&app, &source_id)?;
+    ensure_writable(&root)?;
+    let path = assets_file(&root);
+    fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec(&state).map_err(|e| e.to_string())?;
+    atomic_write(&path, &bytes).map_err(|e| e.to_string())
+}
+
+static PURGED_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn purged_file(root: &Path) -> PathBuf {
+    root.join(".limestone").join("purged.json")
+}
+
+fn read_purged(root: &Path) -> serde_json::Map<String, Value> {
+    fs::read(purged_file(root))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn set_purged(root: &Path, doc_id: &str, sync: Option<Value>) -> Result<(), String> {
+    let _guard = PURGED_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut purged = read_purged(root);
+    match sync {
+        Some(sync) => purged.insert(doc_id.to_string(), sync),
+        None => purged.remove(doc_id),
+    };
+    let path = purged_file(root);
+    fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec(&purged).map_err(|e| e.to_string())?;
+    atomic_write(&path, &bytes).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn sync_purged_load(app: AppHandle, source_id: String) -> Result<Value, String> {
+    Ok(Value::Object(read_purged(&source_root(&app, &source_id)?)))
+}
+
+#[tauri::command]
+pub fn sync_purged_set(
+    app: AppHandle,
+    source_id: String,
+    doc_id: String,
+    sync: Option<Value>,
+) -> Result<(), String> {
+    set_purged(&source_root(&app, &source_id)?, &doc_id, sync)
 }
 
 #[tauri::command]
@@ -188,7 +351,11 @@ pub(crate) async fn purge_row(
     source_path: &Path,
     doc_id: &str,
 ) -> Result<(), String> {
-    match fs::remove_dir_all(dir_of(source_path, doc_id)?) {
+    let dir = dir_of(source_path, doc_id)?;
+    if let Some(sync) = read_meta(&dir).map(|m| m.sync).filter(|s| !s.is_null()) {
+        set_purged(source_path, doc_id, Some(sync))?;
+    }
+    match fs::remove_dir_all(dir) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.to_string()),

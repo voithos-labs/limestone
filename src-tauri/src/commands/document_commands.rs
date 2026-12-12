@@ -1,7 +1,9 @@
 use crate::commands::history_commands::{ensure_writable, move_doc_dir};
-use crate::commands::source_commands::source_root;
+use crate::commands::source_commands::{find_source, source_root};
 use crate::commands::OpError;
-use crate::services::body::{merge_body_tags, rewrite_tags, tag_mentions};
+use crate::services::body::{
+    asset_rel_path, merge_body_tags, rewrite_tags, scan_asset_refs, tag_mentions,
+};
 use crate::services::fs::{
     atomic_write, doc_dir, has_history, is_taken, move_file, mtime_ms, read_meta, read_text,
     repath_meta, resolve_in_source, rewrite_meta, touch_meta, validate_file_name, write_text,
@@ -46,6 +48,14 @@ fn root_of(app: &AppHandle, source_id: &str) -> Result<std::path::PathBuf, OpErr
         Ok(root) if root.is_dir() => Ok(root),
         _ => Err(OpError::new("source_missing")),
     }
+}
+
+fn asset_location_of(app: &AppHandle, source_id: &str) -> String {
+    uuid::Uuid::parse_str(source_id)
+        .ok()
+        .and_then(|id| find_source(app, id).ok())
+        .map(|s| s.asset_location)
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Serialize)]
@@ -194,7 +204,8 @@ pub async fn write_document(
     .await
     .map_err(OpError::from)?;
     if let Some(doc_id) = doc_id {
-        index_body(&mut tx, &source_id, &doc_id, &rel_path, &head, body).await?;
+        let loc = asset_location_of(&app, &source_id);
+        index_body(&mut tx, &source_id, &doc_id, &rel_path, &loc, &head, body).await?;
     }
 
     tx.commit().await.map_err(OpError::from)?;
@@ -206,9 +217,26 @@ async fn index_body(
     source_id: &str,
     doc_id: &str,
     rel_path: &str,
+    asset_location: &str,
     head: &Head,
     body: &str,
 ) -> Result<(), OpError> {
+    sqlx::query("DELETE FROM asset_refs WHERE document_id = ?1")
+        .bind(doc_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(OpError::from)?;
+    for target in scan_asset_refs(body) {
+        let Some(asset) = asset_rel_path(&target, asset_location) else {
+            continue;
+        };
+        sqlx::query("INSERT OR IGNORE INTO asset_refs (document_id, rel_path) VALUES (?1, ?2)")
+            .bind(doc_id)
+            .bind(asset)
+            .execute(&mut **tx)
+            .await
+            .map_err(OpError::from)?;
+    }
     if !head.broken() {
         let mut tags = metadata::tags(head.value());
         merge_body_tags(&mut tags, body);
@@ -294,7 +322,8 @@ pub async fn restore_document(
     if revived == 0 {
         return Err(OpError::new("not_found"));
     }
-    index_body(&mut tx, &source_id, &id, &rel_path, &head, body).await?;
+    let loc = asset_location_of(&app, &source_id);
+    index_body(&mut tx, &source_id, &id, &rel_path, &loc, &head, body).await?;
     tx.commit().await.map_err(OpError::from)?;
     repath_meta(&root, &id, &rel_path).map_err(OpError::from)
 }
@@ -343,6 +372,34 @@ pub async fn set_document_tags(
     .map_err(OpError::from)?;
 
     sync_file_tags(&app_data.db, &id, &full_path, tags).await
+}
+
+#[tauri::command]
+pub async fn set_document_properties(
+    app_data: State<'_, AppData>,
+    app: AppHandle,
+    id: String,
+    source_id: String,
+    rel_path: String,
+    properties: serde_json::Map<String, Value>,
+) -> Result<i64, OpError> {
+    let root = root_of(&app, &source_id)?;
+    let full_path = resolve_in_source(&root, &rel_path).map_err(OpError::from)?;
+    metadata::rewrite(&root, &id, &rel_path, |meta| {
+        metadata::set_properties(meta, &properties)
+    })
+    .map_err(OpError::from)?;
+
+    let mtime = mtime(&full_path);
+    let stored = metadata::properties(&Value::Object(properties));
+    sqlx::query("UPDATE documents SET properties = ?1, mtime = ?2 WHERE id = ?3")
+        .bind(stored)
+        .bind(mtime)
+        .bind(&id)
+        .execute(&app_data.db)
+        .await
+        .map_err(OpError::from)?;
+    Ok(mtime)
 }
 
 #[derive(Serialize)]
