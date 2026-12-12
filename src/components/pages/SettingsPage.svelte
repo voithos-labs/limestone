@@ -1,5 +1,10 @@
 <script lang="ts">
-	import { addSourceRequest, describeError, reportError } from '#lib/overlays.svelte.js';
+	import {
+		addSourceRequest,
+		describeError,
+		reportError,
+		settingsRequest
+	} from '#lib/overlays.svelte.js';
 	import {
 		resetAllSettings,
 		getAppInfo,
@@ -67,7 +72,7 @@
 		SHORTCUT_CATEGORIES,
 		type Action
 	} from '#lib/shortcuts.js';
-	import { onDestroy, onMount, type Component } from 'svelte';
+	import { onDestroy, onMount, untrack, type Component } from 'svelte';
 	import {
 		RotateCcw,
 		Search,
@@ -332,6 +337,12 @@
 		loadAccount();
 	});
 
+	$effect(() => {
+		if (!settingsRequest.section || !activeSection) return;
+		const section = settingsRequest.take();
+		if (section && sectionIds.includes(section)) untrack(() => selectSection(section));
+	});
+
 	const DEFAULT_SERVER = 'http://localhost:3000';
 	const PASSWORD_MIN = 8;
 	type AuthMode =
@@ -386,6 +397,10 @@
 
 	const storageShare = $derived(
 		status && status.storage.limit > 0 ? Math.min(1, status.storage.used / status.storage.limit) : 0
+	);
+
+	const storagePercent = $derived(
+		storageShare > 0 && storageShare < 0.01 ? '<1%' : `${Math.round(storageShare * 100)}%`
 	);
 
 	function byteSize(bytes: number): string {
@@ -1561,6 +1576,7 @@
 									</span>
 								</div>
 								<div class="row-control">
+									<span class="count">{storagePercent}</span>
 									<span class="progress storage">
 										<span class="progress-bar" style:width="{Math.round(storageShare * 100)}%"
 										></span>

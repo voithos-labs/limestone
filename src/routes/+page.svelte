@@ -11,7 +11,8 @@
 	import Palette from '../components/overlays/Palette.svelte';
 	import MoveConflictDialog from '../components/dialogs/MoveConflictDialog.svelte';
 	import WelcomeDialog from '../components/dialogs/WelcomeDialog.svelte';
-	import { addSourceRequest } from '#lib/overlays.svelte.js';
+	import { addSourceRequest, settingsRequest } from '#lib/overlays.svelte.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import ContextMenu from '../components/overlays/ContextMenu.svelte';
 	import { actionForKey, keyCapture } from '#lib/shortcuts.js';
 	import { editorTakesKey } from '#lib/shortcuts.js';
@@ -31,6 +32,29 @@
 
 	$effect(() => {
 		if (addSourceRequest.pending) untrack(() => session?.editors[0].focusTab({ kind: 'settings' }));
+	});
+
+	$effect(() => {
+		if (settingsRequest.section) untrack(() => session?.editors[0].focusTab({ kind: 'settings' }));
+	});
+
+	const signedOut = $derived(cloudStatus.expired && !cloudStatus.signedIn);
+	const storageFull = $derived([...cloudStatus.sources.values()].some((s) => s.files === 'full'));
+
+	$effect(() => {
+		if (!signedOut) return;
+		toasts.push('You were signed out, so your notes have stopped syncing.', {
+			variant: 'info',
+			action: { label: 'Sign in', run: () => settingsRequest.open('account') }
+		});
+	});
+
+	$effect(() => {
+		if (!storageFull) return;
+		toasts.push('Your cloud storage is full, so new files are staying on this device.', {
+			variant: 'info',
+			action: { label: 'Manage storage', run: () => settingsRequest.open('account') }
+		});
 	});
 
 	$effect(() => onSourceReconciled((id) => void MarkdownHandle.syncSource(id)));
