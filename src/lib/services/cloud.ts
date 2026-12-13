@@ -954,6 +954,7 @@ interface AccountRecord {
 	account: string;
 	views: Record<string, { rev: number; base: ViewConfig | null }>;
 	files: string[];
+	seen?: string[];
 	refused?: string[];
 	settings?: { rev: number; base: ViewConfig };
 }
@@ -1050,7 +1051,36 @@ async function syncAccount(cloud: CloudConfig, full: boolean): Promise<void> {
 	const failed = await syncViews(cloud, kept, keep, full).catch((e) => e);
 	if (failed instanceof SignedOut || failed instanceof Unconfirmed) throw failed;
 	await syncSettings(cloud, kept, keep, full);
+	if (full) await joinMissing(cloud, kept, keep);
 	if (failed) throw failed;
+}
+
+async function joinMissing(
+	cloud: CloudConfig,
+	record: AccountRecord,
+	keep: () => Promise<void>
+): Promise<void> {
+	const res = await call(cloud, '/sources');
+	if (!res.ok) throw new Error(`source listing failed with ${res.status}`);
+	const remote: CloudSource[] = (await res.json()).sources;
+	const local = new Set((await invoke<Source[]>('get_sources')).map((s) => s.id));
+	const seen = new Set(record.seen ?? []);
+	const before = seen.size;
+	for (const source of remote) {
+		if (seen.has(source.id)) continue;
+		if (!local.has(source.id)) {
+			try {
+				await joinCloudSource(source);
+			} catch (e) {
+				console.error('joining a source failed', source.id, e);
+				continue;
+			}
+		}
+		seen.add(source.id);
+	}
+	if (seen.size === before) return;
+	record.seen = [...seen];
+	await keep();
 }
 
 async function syncViews(

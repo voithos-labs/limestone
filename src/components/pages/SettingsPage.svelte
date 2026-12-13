@@ -264,6 +264,13 @@
 
 	let defaultSourceId: string | null = $state(null);
 
+	$effect(() => {
+		const count = cloudStatus.synced.size;
+		untrack(() => {
+			if (activeSection && count !== sources.filter((s) => s.synced).length) void loadSources();
+		});
+	});
+
 	async function toggleDefaultSource(s: Source) {
 		try {
 			await setDefaultSource(s.id === defaultSourceId ? null : s.id);
