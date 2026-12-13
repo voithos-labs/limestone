@@ -1239,8 +1239,8 @@ export function signIn(url: string, email: string, password: string): Promise<vo
 	return enter('sign-in/email', url, { email, password });
 }
 
-export function signUp(url: string, name: string, email: string, password: string): Promise<void> {
-	return enter('sign-up/email', url, { name, email, password });
+export function signUp(url: string, email: string, password: string): Promise<void> {
+	return enter('sign-up/email', url, { name: '', email, password });
 }
 
 export async function requestSignInCode(url: string, email: string): Promise<void> {
@@ -1369,6 +1369,21 @@ export async function changePassword(current: string, next: string): Promise<voi
 	await invoke('set_setting_global', { key: 'cloud', value });
 	hangUp();
 	void listen();
+}
+
+export async function displayName(): Promise<string> {
+	const { url, token } = await signedIn();
+	const res = await fetch(`${url}/api/auth/get-session`, {
+		cache: 'no-store',
+		headers: { authorization: `Bearer ${token}` }
+	});
+	if (!res.ok) throw new Error(`session answered ${res.status}`);
+	return (await res.json())?.user?.name ?? '';
+}
+
+export async function setDisplayName(name: string): Promise<void> {
+	const { url, token } = await signedIn();
+	await authPost(url, 'update-user', { name }, token);
 }
 
 export interface CloudSession {

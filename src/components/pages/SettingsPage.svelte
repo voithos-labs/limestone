@@ -30,6 +30,8 @@
 	import {
 		accountStatus,
 		changePassword,
+		displayName,
+		setDisplayName,
 		cloudAccount,
 		confirmEmail,
 		deleteAccount,
@@ -343,7 +345,24 @@
 		if (section && sectionIds.includes(section)) untrack(() => selectSection(section));
 	});
 
-	const DEFAULT_SERVER = 'http://localhost:3000';
+	const DEFAULT_SERVER = 'https://api.limestone.app';
+	const SYNC_ART = [
+		'           ___',
+		'          (___)',
+		'   ____',
+		' _\\___ \\  |\\_/|',
+		'\\     \\ \\/ , , \\ ___',
+		' \\__   \\ \\ ="= //|||\\',
+		'  |===  \\/____)_)||||',
+		'  \\______|    | |||||',
+		'      _/_|  | | =====',
+		'     (_/  \\_)_) snd',
+		'  _________________',
+		' (                _)',
+		"  (__   '          )",
+		'    (___    _____)',
+		"        '--'"
+	].join('\n');
 	const PASSWORD_MIN = 8;
 	type AuthMode =
 		'sign-in' | 'sign-up' | 'reset-request' | 'reset-code' | 'code-request' | 'code-enter';
@@ -353,8 +372,9 @@
 	let status = $state<AccountStatus | null>(null);
 	let statusError = $state('');
 	let authMode = $state<AuthMode>('code-request');
-	let authServer = $state(DEFAULT_SERVER);
-	let authName = $state('');
+	let nameDraft = $state('');
+	let nameSaved = $state('');
+	let nameError = $state('');
 	let authEmail = $state('');
 	let authPassword = $state('');
 	let authCode = $state('');
@@ -376,18 +396,10 @@
 		const email = authEmail.trim().length > 0;
 		const fresh = authPassword.length >= PASSWORD_MIN;
 		if (authMode === 'sign-in') return email && authPassword.length > 0;
-		if (authMode === 'sign-up') return email && fresh && authName.trim().length > 0;
+		if (authMode === 'sign-up') return email && fresh;
 		if (authMode === 'reset-request' || authMode === 'code-request') return email;
 		if (authMode === 'code-enter') return authCode.length === 6;
 		return fresh && authCode.length === 6;
-	});
-
-	const accountHost = $derived.by(() => {
-		try {
-			return account ? new URL(account.url).host : '';
-		} catch {
-			return account?.url ?? '';
-		}
 	});
 
 	const planLabel = $derived.by(() => {
@@ -430,11 +442,6 @@
 		return message.endsWith('.') ? message : `${message}.`;
 	}
 
-	function serverUrl(): string {
-		const url = authServer.trim() || DEFAULT_SERVER;
-		return /^https?:\/\//i.test(url) ? url : `https://${url}`;
-	}
-
 	async function loadAccount() {
 		account = await cloudAccount();
 		accountLoaded = true;
@@ -445,7 +452,6 @@
 		deleting = false;
 		passwordOpen = false;
 		const kept = await getSetting<{ url?: string; email?: string }>('cloud');
-		if (kept?.url) authServer = kept.url;
 		if (kept?.email && !authEmail) authEmail = kept.email;
 		if (cloudStatus.expired) authNotice = 'You were signed out. Sign in again to keep syncing.';
 	}
@@ -465,8 +471,34 @@
 			statusError = describeAuth(e);
 			return;
 		}
-		if (status) return loadSessions();
+		if (status) {
+			void loadName();
+			return loadSessions();
+		}
 		await loadAccount();
+	}
+
+	async function loadName() {
+		try {
+			nameSaved = await displayName();
+			nameDraft = nameSaved;
+			nameError = '';
+		} catch {
+			nameError = '';
+		}
+	}
+
+	async function saveName() {
+		const next = nameDraft.trim();
+		nameDraft = next;
+		if (next === nameSaved) return;
+		try {
+			await setDisplayName(next);
+			nameSaved = next;
+			nameError = '';
+		} catch (e) {
+			nameError = describeAuth(e);
+		}
 	}
 
 	function setAuthMode(mode: AuthMode) {
@@ -483,7 +515,7 @@
 		authBusy = true;
 		authError = '';
 		authNotice = '';
-		const url = serverUrl();
+		const url = DEFAULT_SERVER;
 		const email = authEmail.trim();
 		try {
 			if (authMode === 'reset-request') {
@@ -499,7 +531,7 @@
 				return;
 			}
 			if (authMode === 'sign-in') await signIn(url, email, authPassword);
-			else if (authMode === 'sign-up') await signUp(url, authName.trim(), email, authPassword);
+			else if (authMode === 'sign-up') await signUp(url, email, authPassword);
 			else if (authMode === 'code-enter') await signInWithCode(url, email, authCode);
 			else await resetPassword(url, email, authCode, authPassword);
 			setAuthMode('code-request');
@@ -539,8 +571,8 @@
 		authNotice = '';
 		try {
 			if (account) await resendConfirmation();
-			else if (authMode === 'code-enter') await requestSignInCode(serverUrl(), authEmail.trim());
-			else await requestPasswordReset(serverUrl(), authEmail.trim());
+			else if (authMode === 'code-enter') await requestSignInCode(DEFAULT_SERVER, authEmail.trim());
+			else await requestPasswordReset(DEFAULT_SERVER, authEmail.trim());
 			authNotice = `A new code was sent to ${account?.email ?? authEmail.trim()}.`;
 		} catch (e) {
 			authError = describeAuth(e);
@@ -1378,132 +1410,127 @@
 			{:else if activeSection === ACCOUNT}
 				{#if accountLoaded && !account}
 					<section class="group">
-						{@render groupHead('Account')}
-						<p class="account-lead">
-							{#if authMode === 'code-request'}
-								Enter your email to sign in or create an account, and sync your notes between
-								devices. Everything else in Limestone works without an account.
-							{:else if authMode === 'sign-in'}
-								Sign in with your email and password.
-							{:else if authMode === 'sign-up'}
-								Create an account with a password. Your notes stay on this device either way.
-							{:else if authMode === 'reset-request'}
-								Enter your email and a code to reset your password will be sent to it.
-							{:else if authMode === 'code-enter'}
-								Enter the code from the email to sign in.
-							{:else}
-								Enter the code from the email and choose a new password.
-							{/if}
-						</p>
-						<form class="auth" novalidate onsubmit={submitAuth}>
-							{#if authMode === 'sign-up'}
-								<label class="field">
-									<span>Name</span>
-									<input type="text" autocomplete="name" bind:value={authName} />
-								</label>
-							{/if}
-							{#if codeStep}
-								<label class="field">
-									<span>Code</span>
-									<input
-										class="code"
-										type="text"
-										inputmode="numeric"
-										autocomplete="one-time-code"
-										placeholder="000000"
-										value={authCode}
-										oninput={(e) => onCodeInput(e, false)}
-									/>
-								</label>
-							{:else}
-								<label class="field">
-									<span>Email</span>
-									<input type="email" autocomplete="username" bind:value={authEmail} />
-								</label>
-							{/if}
-							{#if authMode === 'sign-in' || authMode === 'sign-up' || authMode === 'reset-code'}
-								<label class="field">
-									<span>{authMode === 'reset-code' ? 'New password' : 'Password'}</span>
-									<input
-										type="password"
-										autocomplete={authMode === 'sign-in' ? 'current-password' : 'new-password'}
-										bind:value={authPassword}
-									/>
-									{#if authMode !== 'sign-in'}
-										<span class="field-hint">At least {PASSWORD_MIN} characters.</span>
-									{/if}
-								</label>
-							{/if}
-							{#if !codeStep}
-								<label class="field">
-									<span>Server</span>
-									<input
-										type="text"
-										autocomplete="off"
-										spellcheck="false"
-										placeholder={DEFAULT_SERVER}
-										bind:value={authServer}
-									/>
-								</label>
-							{/if}
-							{#if authError}
-								<p class="auth-msg error">{authError}</p>
-							{:else if authNotice}
-								<p class="auth-msg">{authNotice}</p>
-							{/if}
-							<div class="auth-actions">
-								<button class="chip-btn primary" type="submit" disabled={authBusy || !authReady}>
-									{#if authMode === 'sign-in'}
-										Sign in
-									{:else if authMode === 'sign-up'}
-										Create account
-									{:else if authMode === 'reset-request' || authMode === 'code-request'}
-										Send code
-									{:else if authMode === 'code-enter'}
-										Sign in
-									{:else}
-										Set password and sign in
-									{/if}
-								</button>
-								{#if authMode === 'sign-in'}
-									<button class="text-btn" type="button" onclick={() => setAuthMode('sign-up')}>
-										Create an account
-									</button>
-									<button
-										class="text-btn"
-										type="button"
-										onclick={() => setAuthMode('code-request')}
-									>
-										Email me a code instead
-									</button>
-									<button
-										class="text-btn"
-										type="button"
-										onclick={() => setAuthMode('reset-request')}
-									>
-										Forgot password?
-									</button>
-								{:else if authMode === 'code-request'}
-									<button class="text-btn" type="button" onclick={() => setAuthMode('sign-in')}>
-										Use a password instead
-									</button>
-								{:else}
-									{#if codeStep}
-										<button class="text-btn" type="button" onclick={resendCode}>
-											Send a new code
-										</button>
-									{/if}
-									<button
-										class="text-btn"
-										type="button"
-										onclick={() =>
-											setAuthMode(authMode === 'code-enter' ? 'code-request' : 'sign-in')}
-									>
-										Back
-									</button>
-								{/if}
+						<div class="tiles">
+							<div class="tile perks">
+								<pre class="art" aria-hidden="true">{SYNC_ART}</pre>
+								<div class="perk-text">
+									<span class="perk-title">Sync</span>
+									<span class="perk-desc">Your notes, projects, etc., but everywhere!</span>
+								</div>
 							</div>
-						</form>
+							<div class="tile sign">
+								<p class="account-lead">
+									{#if authMode === 'code-request'}
+										Enter your email to sign in <u>or</u> create an account.
+									{:else if authMode === 'sign-in'}
+										Sign in with your email and password.
+									{:else if authMode === 'sign-up'}
+										Create an account with a password. Your notes stay on this device either way.
+									{:else if authMode === 'reset-request'}
+										Enter your email and a code to reset your password will be sent to it.
+									{:else if authMode === 'code-enter'}
+										Enter the code from the email to sign in.
+									{:else}
+										Enter the code from the email and choose a new password.
+									{/if}
+								</p>
+								<form class="auth" novalidate onsubmit={submitAuth}>
+									{#if codeStep}
+										<label class="field">
+											<span>Code</span>
+											<input
+												class="code"
+												type="text"
+												inputmode="numeric"
+												autocomplete="one-time-code"
+												placeholder="000000"
+												value={authCode}
+												oninput={(e) => onCodeInput(e, false)}
+											/>
+										</label>
+									{:else}
+										<label class="field">
+											<span>Email</span>
+											<input type="email" autocomplete="username" bind:value={authEmail} />
+										</label>
+									{/if}
+									{#if authMode === 'sign-in' || authMode === 'sign-up' || authMode === 'reset-code'}
+										<label class="field">
+											<span>{authMode === 'reset-code' ? 'New password' : 'Password'}</span>
+											<input
+												type="password"
+												autocomplete={authMode === 'sign-in' ? 'current-password' : 'new-password'}
+												bind:value={authPassword}
+											/>
+											{#if authMode !== 'sign-in'}
+												<span class="field-hint">At least {PASSWORD_MIN} characters.</span>
+											{/if}
+										</label>
+									{/if}
+									{#if authError}
+										<p class="auth-msg error">{authError}</p>
+									{:else if authNotice}
+										<p class="auth-msg">{authNotice}</p>
+									{/if}
+									<div class="auth-actions">
+										<button
+											class="chip-btn primary"
+											type="submit"
+											disabled={authBusy || !authReady}
+										>
+											{#if authMode === 'sign-in'}
+												Sign in
+											{:else if authMode === 'sign-up'}
+												Create account
+											{:else if authMode === 'reset-request' || authMode === 'code-request'}
+												Send code
+											{:else if authMode === 'code-enter'}
+												Sign in
+											{:else}
+												Set password and sign in
+											{/if}
+										</button>
+										{#if authMode === 'sign-in'}
+											<button class="text-btn" type="button" onclick={() => setAuthMode('sign-up')}>
+												Create an account
+											</button>
+											<button
+												class="text-btn"
+												type="button"
+												onclick={() => setAuthMode('code-request')}
+											>
+												Email me a code instead
+											</button>
+											<button
+												class="text-btn"
+												type="button"
+												onclick={() => setAuthMode('reset-request')}
+											>
+												Forgot password?
+											</button>
+										{:else if authMode === 'code-request'}
+											<button class="text-btn" type="button" onclick={() => setAuthMode('sign-in')}>
+												Use a password instead
+											</button>
+										{:else}
+											{#if codeStep}
+												<button class="text-btn" type="button" onclick={resendCode}>
+													Send a new code
+												</button>
+											{/if}
+											<button
+												class="text-btn"
+												type="button"
+												onclick={() =>
+													setAuthMode(authMode === 'code-enter' ? 'code-request' : 'sign-in')}
+											>
+												Back
+											</button>
+										{/if}
+									</div>
+								</form>
+							</div>
+						</div>
 					</section>
 				{:else if account}
 					<section class="group">
@@ -1517,9 +1544,9 @@
 								{:else if !status}
 									<span class="row-desc">Checking account…</span>
 								{:else if !status.confirmed}
-									<span class="row-desc">Email not confirmed · {accountHost}</span>
+									<span class="row-desc">Email not confirmed</span>
 								{:else}
-									<span class="row-desc">{planLabel} · {accountHost}</span>
+									<span class="row-desc">{planLabel}</span>
 								{/if}
 							</div>
 							<div class="row-control">
@@ -1534,6 +1561,29 @@
 								</button>
 							</div>
 						</div>
+						{#if status}
+							<div class="row">
+								<div class="row-info">
+									<span class="row-label">Display Name</span>
+									{#if nameError}
+										<span class="row-desc conflict">{nameError}</span>
+									{/if}
+								</div>
+								<div class="row-control">
+									<span class="chip-input wide name">
+										<input
+											type="text"
+											autocomplete="name"
+											placeholder="Add a name"
+											maxlength={80}
+											bind:value={nameDraft}
+											onchange={saveName}
+											onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+										/>
+									</span>
+								</div>
+							</div>
+						{/if}
 						{#if status && !status.confirmed}
 							<div class="row">
 								<div class="row-info">
@@ -2308,6 +2358,72 @@
 		color: var(--color-ui-muted);
 	}
 
+	.tiles {
+		display: grid;
+		gap: 12px;
+		margin-top: 4px;
+	}
+
+	.tile {
+		min-width: 0;
+		padding: 16px;
+	}
+
+	.tile.perks {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 14px;
+		text-align: center;
+	}
+
+	.tile.sign {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+	}
+
+	.tile.sign .account-lead {
+		width: 300px;
+		max-width: 100%;
+		margin-top: 0;
+	}
+
+	.art {
+		margin: 0;
+		font-family: var(--font-mono);
+		font-size: 11px;
+		line-height: 1.15;
+		text-align: left;
+		color: var(--color-ui-muted);
+		user-select: none;
+	}
+
+	.perk-text {
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+		min-width: 0;
+	}
+
+	.perk-title {
+		font-size: 13px;
+		font-weight: 500;
+		color: var(--color-ui-muted);
+		white-space: nowrap;
+	}
+
+	.perk-desc {
+		font-size: 12px;
+		color: var(--color-ui-muted);
+	}
+
+	.account-lead u {
+		text-underline-offset: 2px;
+	}
+
 	.account-lead {
 		max-width: 440px;
 		margin: 4px 0 14px;
@@ -2399,6 +2515,10 @@
 
 	.chip-input.wide {
 		width: 140px;
+	}
+
+	.chip-input.wide.name {
+		width: 200px;
 	}
 
 	.foot-text.conflict {
