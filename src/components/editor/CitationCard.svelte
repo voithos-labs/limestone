@@ -3,8 +3,9 @@
 	 * a citation, drawn as a card inside a note.
 	 *
 	 * It finds the annotation note the citation names and shows its passage (a quote or a crop) and
-	 * its comment, kept current as that note changes. Clicking it opens the pdf at the annotation.
-	 * A citation naming no annotation note shows as plain text.
+	 * its comment, kept current as that note changes. Clicking its header opens the pdf at the
+	 * annotation (citation-embeds.ts decides the click). A citation naming no annotation note shows
+	 * as plain text.
 	 */
 
 	/* -------------------------------------------------------------------------- */
@@ -13,7 +14,7 @@
 
 	import { invoke } from '@tauri-apps/api/core';
 	import { Pin } from '@lucide/svelte';
-	import { imeOwnsKey, type InlineWidgetComponentProps } from '@voithos-labs/aragonite/plugin';
+	import type { WidgetProps } from '@voithos-labs/aragonite/plugin';
 	import { select } from '#lib/services/db.js';
 	import MarkdownHandle from '#lib/models/MarkdownHandle.js';
 	import { onSelfWrite, onSourceReconciled } from '#lib/models/Source.js';
@@ -32,14 +33,18 @@
 	import Comment from '../pdf/Comment.svelte';
 	import { IN_CARD_PLUGINS } from './editor-plugins';
 	import PdfIcon from '../ui/PdfIcon.svelte';
-	import { OPEN_ANNOTATION_EVENT, type OpenAnnotationDetail } from './citation-embeds';
+	import {
+		OPEN_ANNOTATION_EVENT,
+		OPEN_CITATION_EVENT,
+		type OpenAnnotationDetail
+	} from './citation-embeds';
 
 	/* -------------------------------------------------------------------------- */
 	/*                                   Props                                    */
 	/* -------------------------------------------------------------------------- */
 
 	/** A citation of a PDF annotation, drawn as its quote or region with the shared comment. */
-	let { source, isActivationClick, getPresentationMode }: InlineWidgetComponentProps = $props();
+	let { source, mode }: WidgetProps<{ target: string }> = $props();
 
 	/* -------------------------------------------------------------------------- */
 	/*                        Finding the annotation note                         */
@@ -187,7 +192,7 @@
 	/* -------------------------------------------------------------------------- */
 
 	const EXCERPT_LEAD = 0.08;
-	const reading = $derived(getPresentationMode() === 'reading');
+	const reading = $derived(!mode.editable);
 
 	function open(): void {
 		if (!found?.fields.pdf || !el) return;
@@ -201,20 +206,12 @@
 		el.dispatchEvent(new CustomEvent(OPEN_ANNOTATION_EVENT, { bubbles: true, detail }));
 	}
 
-	function onClick(e: MouseEvent): void {
-		if (!isActivationClick(e) || !(e.target as Element).closest('.head')) return;
-		e.preventDefault();
-		open();
-	}
-
-	function onKeydown(e: KeyboardEvent): void {
-		if (imeOwnsKey(e)) return;
-		if (e.key === 'Enter' || e.key === ' ') {
-			e.preventDefault();
-			e.stopPropagation();
-			open();
-		}
-	}
+	$effect(() => {
+		const node = el;
+		if (!node) return;
+		node.addEventListener(OPEN_CITATION_EVENT, open);
+		return () => node.removeEventListener(OPEN_CITATION_EVENT, open);
+	});
 </script>
 
 {#if missing}
@@ -234,8 +231,6 @@
 		aria-label="{pdfTitle}, page {page}"
 		tabindex={reading ? 0 : undefined}
 		style:--ann={fields ? annotationRgb(fields) : undefined}
-		onclick={onClick}
-		onkeydown={onKeydown}
 	>
 		<span class="head">
 			<PdfIcon size={12} />
