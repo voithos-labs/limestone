@@ -99,7 +99,8 @@
 		Scale,
 		Plus,
 		UserRound,
-		Monitor
+		Monitor,
+		Send
 	} from '@lucide/svelte';
 
 	let { viewTab, session }: { viewTab: ViewTab; session: Session } = $props();
@@ -1432,8 +1433,8 @@
 							<div class="tile perks">
 								<pre class="art" aria-hidden="true">{SYNC_ART}</pre>
 								<div class="perk-text">
-									<span class="perk-title">Sync</span>
-									<span class="perk-desc">Your notes, projects, etc., but everywhere!</span>
+									<span class="perk-title">Turn on Sync!</span>
+									<!-- <span class="perk-desc">Your notes, projects, etc., but everywhere!</span> -->
 								</div>
 							</div>
 							<div class="tile sign">
@@ -1468,8 +1469,13 @@
 										</label>
 									{:else}
 										<label class="field">
-											<span>Email</span>
-											<input type="email" autocomplete="username" bind:value={authEmail} />
+											<input
+												type="email"
+												autocomplete="username"
+												placeholder="Email"
+												aria-label="Email"
+												bind:value={authEmail}
+											/>
 										</label>
 									{/if}
 									{#if authMode === 'sign-in' || authMode === 'sign-up' || authMode === 'reset-code'}
@@ -1501,6 +1507,7 @@
 											{:else if authMode === 'sign-up'}
 												Create account
 											{:else if authMode === 'reset-request' || authMode === 'code-request'}
+												<Send size={13} strokeWidth={2.25} />
 												Send code
 											{:else if authMode === 'code-enter'}
 												Sign in
@@ -1527,7 +1534,11 @@
 												Forgot password?
 											</button>
 										{:else if authMode === 'code-request'}
-											<button class="text-btn" type="button" onclick={() => setAuthMode('sign-in')}>
+											<button
+												class="text-btn end"
+												type="button"
+												onclick={() => setAuthMode('sign-in')}
+											>
 												Use a password instead
 											</button>
 										{:else}
@@ -2412,7 +2423,7 @@
 	.art {
 		margin: 0;
 		font-family: var(--font-mono);
-		font-size: 11px;
+		font-size: clamp(6px, min(1.6vw, 2vh), 11px);
 		line-height: 1.15;
 		text-align: left;
 		color: var(--color-ui-muted);
@@ -2529,6 +2540,11 @@
 
 	.auth-actions > * {
 		white-space: nowrap;
+	}
+
+	.auth-actions .end {
+		margin-left: auto;
+		padding-right: 8px;
 	}
 
 	.chip-input.wide {
