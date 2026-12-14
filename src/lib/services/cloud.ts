@@ -349,11 +349,14 @@ class SourceStore implements SyncStore {
 		if (!this.heads.has(id) && saved?.mtime !== undefined && saved.mtime === r.mtime) {
 			return { heads: pushed, changes: [] };
 		}
+		if (pushed.length && this.heads.get(id) === pushed.join())
+			return { heads: pushed, changes: [] };
 		if (!this.heads.has(id) && !hasLiveBody(id)) {
 			const body = await this.file(id).read();
 			if (body !== null) await addChangeHistory(this.ref(id), body);
 		}
 		const out = await unpushedHistory(this.ref(id), pushed);
+		await releaseHistory(id);
 		this.heads.set(id, out.heads.join());
 		if (saved && out.changes.length === 0 && saved.mtime !== r.mtime) {
 			this.unsaved.set(id, { ...saved, mtime: r.mtime || undefined });
@@ -1600,13 +1603,12 @@ function hangUp(): void {
 async function listen(): Promise<void> {
 	const cloud = await cloudConfig();
 	if (!live || socket || !cloud) return;
-	const ws = new WebSocket(
-		`${cloud.url.replace(/^http/, 'ws')}/live?client=${CLIENT}&token=${encodeURIComponent(cloud.token)}`
-	);
+	const ws = new WebSocket(`${cloud.url.replace(/^http/, 'ws')}/live?client=${CLIENT}`);
 	socket = ws;
-	ws.onopen = () => void requestAll();
+	ws.onopen = () => ws.send(cloud.token);
 	ws.onmessage = (e) => {
-		const { source, assets, account, cursors, changes } = JSON.parse(e.data);
+		const { ready, source, assets, account, cursors, changes } = JSON.parse(e.data);
+		if (ready) return void requestAll();
 		if (account) return requestAccount(true);
 		if (assets && stores.has(source)) stores.get(source)!.assetsStale = true;
 		const store = stores.get(source);

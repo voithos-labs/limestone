@@ -58,7 +58,7 @@ pub(crate) fn move_doc_dir(old_root: &Path, new_root: &Path, doc_id: &str) -> st
     move_dir(&from, &doc_dir(new_root, doc_id))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn history_load(
     app: AppHandle,
     source_id: String,
@@ -120,7 +120,7 @@ async fn seed_meta(pool: &sqlx::SqlitePool, doc_id: &str) -> Result<Option<DocMe
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sync_load(app: AppHandle, source_id: String) -> Result<HashMap<String, Value>, String> {
     let root = source_root(&app, &source_id)?;
     let mut out = HashMap::new();
@@ -162,7 +162,7 @@ fn epoch_file(root: &Path) -> PathBuf {
     root.join(".limestone").join("epoch")
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sync_epoch(app: AppHandle, source_id: String) -> Result<i64, String> {
     let path = epoch_file(&source_root(&app, &source_id)?);
     Ok(fs::read_to_string(path)
@@ -264,7 +264,7 @@ fn set_purged(root: &Path, doc_id: &str, sync: Option<Value>) -> Result<(), Stri
     atomic_write(&path, &bytes).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sync_purged_load(app: AppHandle, source_id: String) -> Result<Value, String> {
     Ok(Value::Object(read_purged(&source_root(&app, &source_id)?)))
 }
@@ -466,6 +466,7 @@ pub(crate) async fn sweep_orphans(app: &AppHandle, pool: &sqlx::SqlitePool, sour
                 .ok()
                 .flatten();
         match holder {
+            Some(holder_source_id) if holder_source_id == source_id => {}
             Some(holder_source_id) => {
                 let _ = app.emit(
                     "history-orphan",

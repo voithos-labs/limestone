@@ -271,6 +271,17 @@
 		});
 	});
 
+	const countedAt = new Map<string, number>();
+
+	$effect(() => {
+		for (const s of sources) {
+			const at = cloudStatus.sources.get(s.id)?.at;
+			if (!at || countedAt.get(s.id) === at) continue;
+			countedAt.set(s.id, at);
+			untrack(() => void countSource(s.id));
+		}
+	});
+
 	async function toggleDefaultSource(s: Source) {
 		try {
 			await setDefaultSource(s.id === defaultSourceId ? null : s.id);

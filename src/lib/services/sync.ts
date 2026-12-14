@@ -268,10 +268,17 @@ export async function syncSource(
 	const docs = new Map((await store.docs()).map((d) => [d.row.id, d]));
 	const stale = new Set<string>(); // docs whose sync state needs saving
 
+	const keys = new Map<string, string>();
+	const keyOf = (path: string) => {
+		let key = keys.get(path);
+		if (key === undefined) keys.set(path, (key = pathKey(path)));
+		return key;
+	};
+
 	// moves a local doc out of the way when another doc is about to take its path
 	const vacate = async (path: string, forId: string) => {
 		const at = (d: { row: Row }, p: string) =>
-			!d.row.deleted_at && pathKey(d.row.rel_path) === pathKey(p);
+			!d.row.deleted_at && keyOf(d.row.rel_path) === keyOf(p);
 		const taken = (p: string, by: string) =>
 			[...docs.values()].some((d) => d.row.id !== by && at(d, p));
 		const holder = [...docs.values()].find((d) => d.row.id !== forId && at(d, path));

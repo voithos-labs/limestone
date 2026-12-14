@@ -91,7 +91,7 @@ fn read_in_source<T>(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_document(
     app: AppHandle,
     source_id: String,
@@ -408,7 +408,7 @@ pub struct DocumentTags {
     body: Vec<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_document_tags(
     app: AppHandle,
     source_id: String,
