@@ -106,6 +106,27 @@ export async function updateSource(id: string, config: SourceConfig): Promise<vo
 	});
 }
 
+export async function moveSource(
+	id: string,
+	path: string,
+	joining?: string,
+	guest = false
+): Promise<void> {
+	const held = new Set([id, joining]);
+	const rest = (await listSources()).filter((s) => !held.has(s.id));
+	const [kept, dropped] = guest && joining ? [joining, id] : [id, joining];
+	const takesDefault = !!dropped && (await getDefaultSourceId()) === dropped;
+	await invoke('set_watched_paths', { targets: rest.map((s) => ({ id: s.id, path: s.path })) });
+	try {
+		await invoke('move_source', { id, path, joining, guest: kept !== id });
+		if (dropped) await invoke('delete_source', { id: dropped });
+		if (takesDefault) await setDefaultSource(kept);
+	} finally {
+		await syncWatchers();
+	}
+	requestReconcile(kept);
+}
+
 export async function updateSourcePath(id: string, path: string): Promise<void> {
 	await invoke('update_source_path', { id, path });
 	await syncWatchers();

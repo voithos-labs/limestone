@@ -16,6 +16,7 @@ import {
 } from '#lib/services/history.js';
 import {
 	createSource,
+	moveSource,
 	removeSource,
 	getSource,
 	noteSelfWrite,
@@ -629,6 +630,7 @@ const stores = new Map<string, SourceStore>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const running = new Map<string, Promise<SyncResult | null>>();
 const again = new Set<string>();
+const moving = new Map<string, Promise<void>>();
 const revive = new Set<string>();
 
 async function round(sourceId: string): Promise<SyncResult | null> {
@@ -910,7 +912,34 @@ async function attempt(sourceId: string): Promise<SyncResult | null> {
 	}
 }
 
+export async function relocateSource(
+	sourceId: string,
+	path: string,
+	joining?: string,
+	guest = false
+): Promise<void> {
+	const kept = guest && joining ? joining : sourceId;
+	clearTimeout(timers.get(kept));
+	timers.delete(kept);
+	const settled = (running.get(kept) ?? Promise.resolve(null)).catch(() => null);
+	const move = settled.then(() => moveSource(sourceId, path, joining, guest));
+	moving.set(
+		kept,
+		move.catch(() => {})
+	);
+	try {
+		await move;
+	} finally {
+		moving.delete(kept);
+		stores.delete(kept);
+		const cloud = await cloudConfig().catch(() => null);
+		if (cloud?.sources.includes(kept)) requestSync(kept);
+	}
+}
+
 export function syncNow(sourceId: string): Promise<SyncResult | null> {
+	const held = moving.get(sourceId);
+	if (held) return held.then(() => syncNow(sourceId));
 	const active = running.get(sourceId);
 	if (active) {
 		again.add(sourceId);

@@ -4,7 +4,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_fs::FsExt;
 use uuid::Uuid;
 
-use crate::services::fs::{clean_location, repath_meta, resolve_in_source};
+use crate::services::fs::{clean_location, merge_source, repath_meta, resolve_in_source};
 use crate::services::{self, dot_get, JsonSettingsStore, Source, SourceRecord, Sources};
 use crate::AppData;
 
@@ -268,6 +268,43 @@ pub fn update_source_path(app: AppHandle, id: Uuid, path: String) -> Result<(), 
         .asset_protocol_scope()
         .allow_directory(&source.path, true);
     save_sources_file(&app, &data)
+}
+
+#[tauri::command(async)]
+pub fn move_source(
+    app: AppHandle,
+    id: Uuid,
+    path: PathBuf,
+    joining: Option<Uuid>,
+    guest: bool,
+) -> Result<(), super::OpError> {
+    let mut data = load_sources_file(&app);
+    let others: Vec<SourceRecord> = data
+        .sources
+        .iter()
+        .filter(|s| s.id != id && Some(s.id) != joining)
+        .cloned()
+        .collect();
+    check_source_conflict(&path, &others).map_err(|_| super::OpError::new("other"))?;
+    let source = data
+        .sources
+        .iter_mut()
+        .find(|s| s.id == id)
+        .ok_or_else(|| super::OpError::new("source_missing"))?;
+    let (from, to) = (normalize_path(&source.path), normalize_path(&path));
+    if !from.is_dir() {
+        return Err(super::OpError::new("source_missing"));
+    }
+    if to.starts_with(&from) || from.starts_with(&to) {
+        return Err(super::OpError::new("other"));
+    }
+    merge_source(&source.path, &path, &id.to_string(), guest)?;
+    source.path = path;
+    let _ = app.fs_scope().allow_directory(&source.path, true);
+    let _ = app
+        .asset_protocol_scope()
+        .allow_directory(&source.path, true);
+    save_sources_file(&app, &data).map_err(|_| super::OpError::new("other"))
 }
 
 #[tauri::command]
