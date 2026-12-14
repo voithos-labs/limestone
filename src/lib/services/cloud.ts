@@ -78,6 +78,7 @@ type Saved = SyncState & { mtime?: number; heads?: string[] };
 /* --------------------------------- Timing --------------------------------- */
 
 const SYNC_DEBOUNCE_MS = 1000; // fuck w this for live, I think around 100ms is what google docs uses
+const SYNC_ALONE_MS = 5000;
 const SYNC_POLL_MS = 60_000; // backup poll rate
 const LIVE_RETRY_MS = 10_000;
 const REQUEST_MS = 60_000;
@@ -700,6 +701,7 @@ async function round(sourceId: string): Promise<SyncResult | null> {
 		});
 	});
 	await store.settle();
+	if (heard) store.offline = true;
 	if (result.pulledRows > 0 || result.pulledFolders > 0) requestReconcile(sourceId);
 	if (result.stuck.length) console.error('notes the server turned down', result.stuck);
 	const files = await syncAssets(cloud, sourceId, store).catch((e): FileSync => {
@@ -964,19 +966,25 @@ async function report(sourceId: string, error: unknown): Promise<void> {
 	else if (!(error instanceof Offline)) console.error('sync failed', error);
 }
 
-export function requestSync(sourceId: string): void {
+export function requestSync(sourceId: string, edit = false): void {
+	const alone = edit && !together;
+	if (alone && timers.has(sourceId)) return;
 	clearTimeout(timers.get(sourceId));
 	timers.set(
 		sourceId,
-		setTimeout(() => {
-			timers.delete(sourceId);
-			syncNow(sourceId).catch((e) => report(sourceId, e));
-		}, SYNC_DEBOUNCE_MS)
+		setTimeout(
+			() => {
+				timers.delete(sourceId);
+				syncNow(sourceId).catch((e) => report(sourceId, e));
+			},
+			alone ? SYNC_ALONE_MS : SYNC_DEBOUNCE_MS
+		)
 	);
 }
 
 async function requestAll(): Promise<void> {
 	const cloud = await cloudConfig();
+	for (const store of stores.values()) store.behind = true;
 	for (const id of cloud?.sources ?? []) requestSync(id);
 	if (cloud) requestAccount(true);
 }
@@ -1614,9 +1622,9 @@ function deliver(
 	store: SourceStore,
 	cursors: Cursor[],
 	changes: { doc_id: string; hash: string; bytes: string }[]
-): void {
+): boolean {
 	const listing = store.listing;
-	if (!listing || !cursors.every((c) => listing.documents.has(c.id))) return;
+	if (!listing || !cursors.every((c) => listing.documents.has(c.id))) return false;
 	for (const { id, before, after } of cursors) {
 		const got = changes.filter((c) => c.doc_id === id).map((c) => ({ ...c, seq: after }));
 		const held = store.delivered.get(id);
@@ -1630,14 +1638,23 @@ function deliver(
 		row.seq = Math.max(row.seq ?? 0, after);
 	}
 	store.offline = true;
+	return true;
 }
 
 let socket: WebSocket | null = null;
 let live = false;
+let heard = false;
+let together = false;
+
+function unheard(): void {
+	heard = together = false;
+	for (const store of stores.values()) store.behind = true;
+}
 
 function hangUp(): void {
 	const ws = socket;
 	socket = null;
+	unheard();
 	ws?.close();
 }
 
@@ -1648,18 +1665,26 @@ async function listen(): Promise<void> {
 	socket = ws;
 	ws.onopen = () => ws.send(cloud.token);
 	ws.onmessage = (e) => {
-		const { ready, source, assets, account, cursors, changes } = JSON.parse(e.data);
-		if (ready) return void requestAll();
+		const { ready, devices, source, assets, account, cursors, changes } = JSON.parse(e.data);
+		if (ready) {
+			heard = true;
+			return void requestAll();
+		}
+		if (devices) {
+			together = devices > 1;
+			if (together) for (const id of [...timers.keys()]) requestSync(id);
+			return;
+		}
 		if (account) return requestAccount(true);
 		if (assets && stores.has(source)) stores.get(source)!.assetsStale = true;
 		const store = stores.get(source);
-		if (store && changes) deliver(store, cursors, changes);
-		else if (store) store.behind = true;
+		if (store && !(changes && deliver(store, cursors, changes))) store.behind = true;
 		syncNow(source).catch((err) => report(source, err));
 	};
 	ws.onclose = () => {
 		if (socket !== ws) return;
 		socket = null;
+		unheard();
 		if (live) setTimeout(() => void listen(), LIVE_RETRY_MS);
 	};
 }
@@ -1669,10 +1694,10 @@ async function listen(): Promise<void> {
 export function startCloudSync(): () => void {
 	const changed = (sourceId: string) => {
 		cloudStatus.changed(sourceId);
-		requestSync(sourceId);
+		requestSync(sourceId, true);
 	};
 	const offAppend = onHistoryAppend(changed);
-	const offReconciled = onSourceReconciled(requestSync);
+	const offReconciled = onSourceReconciled((sourceId) => requestSync(sourceId, true));
 	const offViews = onViewFileChange(changed);
 	const offAppViews = onAppViewChange(() => requestAccount(false));
 	const offSettings = onSettingChange(() => requestAccount(false));
