@@ -169,6 +169,9 @@ html {
 
 :root[data-window-corners] body {
 	background: var(--color-backdrop, var(--color-bg));
+	/* Greyscale, like GNOME's own apps. WebKitGTK blends subpixel text wrongly in scrolling areas,
+	   which makes it look bold */
+	-webkit-font-smoothing: antialiased;
 }
 
 :root[data-window-corners='rounded'] body {
