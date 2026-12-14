@@ -158,6 +158,37 @@ html {
 	background: linear-gradient(to bottom, var(--mica-wash, transparent), transparent 140px);
 }
 
+/* Linux on Wayland: the window is transparent and GTK draws the shadow (linux_frame.rs sets the
+   attribute, and its radius matches). The clip also catches fixed-position overlays. */
+:root[data-window-corners] {
+	--window-radius: 15px;
+	/* A see-through image, not `transparent`: with no background here the browser paints body's
+	   over the whole window, corners included */
+	background: linear-gradient(transparent, transparent) !important;
+}
+
+:root[data-window-corners] body {
+	background: var(--color-backdrop, var(--color-bg));
+	/* Greyscale, like GNOME's own apps. WebKitGTK blends subpixel text wrongly in scrolling areas,
+	   which makes it look bold */
+	-webkit-font-smoothing: antialiased;
+}
+
+:root[data-window-corners='rounded'] body {
+	clip-path: inset(0 round var(--window-radius));
+}
+
+/* libadwaita's highlight just inside the window edge */
+:root[data-window-corners='rounded'] body::after {
+	content: '';
+	position: fixed;
+	inset: 0;
+	z-index: 2147483647;
+	border-radius: var(--window-radius);
+	box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+	pointer-events: none;
+}
+
 body {
 	color: var(--color-text-primary);
 	font-family: var(--font-ui);
