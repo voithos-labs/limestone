@@ -62,9 +62,11 @@ export async function touchSource(id: string): Promise<void> {
 	await invoke('touch_source', { id });
 }
 
-export async function removeSource(id: string): Promise<void> {
+export async function removeSource(id: string, trash = false): Promise<void> {
+	const source = trash ? (await listSources()).find((s) => s.id === id) : undefined;
 	await invoke('delete_source', { id });
 	await syncWatchers();
+	if (source) await invoke('trash_folder', { path: source.path });
 }
 
 export async function createSource(

@@ -6,7 +6,9 @@
 		Trash2,
 		TriangleAlert,
 		Cloud,
-		CloudOff
+		CloudOff,
+		CircleMinus,
+		MonitorX
 	} from '@lucide/svelte';
 	import Menu from '../ui/Menu.svelte';
 	import type { MenuEntry } from '#lib/overlays.svelte.js';
@@ -26,7 +28,8 @@
 		onConfigure,
 		onReveal,
 		onToggleDefault,
-		onRemove
+		onRemove,
+		onDelete
 	}: {
 		open?: boolean;
 		anchor: HTMLElement | null;
@@ -41,13 +44,8 @@
 		onReveal: (s: Source) => void;
 		onToggleDefault: (s: Source) => void;
 		onRemove: (s: Source) => void;
+		onDelete: (s: Source) => void;
 	} = $props();
-
-	let confirmingRemove = $state(false);
-
-	$effect(() => {
-		if (!open) confirmingRemove = false;
-	});
 
 	const syncing = $derived(!!source && cloudStatus.synced.has(source.id));
 
@@ -69,16 +67,15 @@
 				]
 			: []),
 		{ kind: 'divider' },
-		confirmingRemove
-			? { value: 'confirm-remove', label: 'Confirm remove', icon: Trash2, danger: true }
-			: { value: 'remove', label: 'Remove', icon: Trash2, keepOpen: true }
+		{
+			value: 'remove',
+			label: syncing ? 'Remove from this device' : 'Remove from Limestone',
+			icon: syncing ? MonitorX : CircleMinus
+		},
+		{ value: 'delete', label: 'Delete', icon: Trash2, danger: true }
 	]);
 
 	function onSelect(value: string) {
-		if (value === 'remove') {
-			confirmingRemove = true;
-			return;
-		}
 		open = false;
 		const s = source;
 		if (!s) return;
@@ -86,7 +83,8 @@
 		else if (value === 'reveal') onReveal(s);
 		else if (value === 'default') onToggleDefault(s);
 		else if (value === 'sync') onToggleSync?.(s);
-		else if (value === 'confirm-remove') onRemove(s);
+		else if (value === 'remove') onRemove(s);
+		else if (value === 'delete') onDelete(s);
 	}
 </script>
 

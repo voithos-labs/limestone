@@ -16,6 +16,7 @@ import {
 } from '#lib/services/history.js';
 import {
 	createSource,
+	removeSource,
 	getSource,
 	noteSelfWrite,
 	onSourceReconciled,
@@ -881,15 +882,17 @@ async function attempt(sourceId: string): Promise<SyncResult | null> {
 	try {
 		return await round(sourceId);
 	} catch (e) {
-		if (e instanceof Gone || e instanceof Refused) {
-			if (e instanceof Refused) console.error('sync turned off, the server refused this source');
-			await disableCloudSync(sourceId);
-			cloudStatus.stopped(
-				sourceId,
-				e instanceof Refused
-					? 'Sync turned off: this folder belongs to another account'
-					: 'Sync turned off: the cloud copy was deleted'
+		if (e instanceof Gone) {
+			await removeSource(sourceId, true).catch((err) =>
+				console.error('removing a deleted source failed', sourceId, err)
 			);
+			await dropSync(sourceId);
+			return null;
+		}
+		if (e instanceof Refused) {
+			console.error('sync turned off, the server refused this source');
+			await disableCloudSync(sourceId);
+			cloudStatus.stopped(sourceId, 'Sync turned off: this folder belongs to another account');
 			return null;
 		}
 		if (e instanceof SignedOut) {
@@ -1536,6 +1539,10 @@ export async function enableCloudSync(sourceId: string): Promise<void> {
 
 export async function disableCloudSync(sourceId: string): Promise<void> {
 	await invoke('set_source_synced', { id: sourceId, synced: false });
+	await dropSync(sourceId);
+}
+
+async function dropSync(sourceId: string): Promise<void> {
 	cloudStatus.clear(sourceId);
 	await noteAccount();
 	clearTimeout(timers.get(sourceId));
@@ -1543,13 +1550,18 @@ export async function disableCloudSync(sourceId: string): Promise<void> {
 	stores.delete(sourceId);
 }
 
+export async function removeSyncedSource(sourceId: string): Promise<void> {
+	await disableCloudSync(sourceId).catch(() => dropSync(sourceId));
+	await running.get(sourceId)?.catch(() => {});
+	await removeSource(sourceId, true);
+}
+
 export async function deleteCloudSource(sourceId: string): Promise<void> {
 	const cloud = await cloudConfig();
-	if (!cloud) return;
-	await disableCloudSync(sourceId);
-	await running.get(sourceId)?.catch(() => {});
+	if (!cloud) throw new Error('Not signed in');
 	const res = await call(cloud, `/sources/${sourceId}`, { method: 'DELETE' });
-	if (!res.ok) throw new Error(`source delete failed with ${res.status}`);
+	if (!res.ok && res.status !== 404) throw new Error(`source delete failed with ${res.status}`);
+	await removeSyncedSource(sourceId);
 }
 
 export async function joinCloudSource(remote: CloudSource, path?: string): Promise<void> {

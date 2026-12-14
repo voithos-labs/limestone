@@ -284,6 +284,7 @@ pub fn run() {
             commands::source_commands::update_source,
             commands::source_commands::create_source,
             commands::source_commands::delete_source,
+            commands::source_commands::trash_folder,
             commands::source_commands::touch_source,
             commands::source_commands::set_source_synced,
             commands::source_commands::get_default_source_id,

@@ -35,8 +35,12 @@
 		cloudAccount,
 		confirmEmail,
 		deleteAccount,
+		deleteCloudSource,
 		disableCloudSync,
 		enableCloudSync,
+		joinCloudSource,
+		listCloudSources,
+		removeSyncedSource,
 		listSessions,
 		requestPasswordReset,
 		requestSignInCode,
@@ -49,6 +53,7 @@
 		signOutSession,
 		signUp,
 		type AccountStatus,
+		type CloudSource,
 		type CloudSession
 	} from '#lib/services/cloud.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
@@ -56,6 +61,7 @@
 	import SourceDialog from '../dialogs/SourceDialog.svelte';
 	import SourceMenu from '../dialogs/SourceMenu.svelte';
 	import ChangePasswordDialog from '../dialogs/ChangePasswordDialog.svelte';
+	import ConfirmDialog from '../dialogs/ConfirmDialog.svelte';
 	import Toggle from '../ui/Toggle.svelte';
 	import SyncMark from '../ui/SyncMark.svelte';
 	import FolderStyleTiles from '../ui/FolderStyleTiles.svelte';
@@ -100,8 +106,11 @@
 		Plus,
 		UserRound,
 		Monitor,
-		Send
+		Send,
+		Cloud,
+		HardDrive
 	} from '@lucide/svelte';
+	import { appDataDir } from '@tauri-apps/api/path';
 
 	let { viewTab, session }: { viewTab: ViewTab; session: Session } = $props();
 
@@ -261,6 +270,32 @@
 		sources = await listSources();
 		defaultSourceId = await getDefaultSourceId();
 		for (const s of sources) countSource(s.id);
+		void loadCloudSources();
+	}
+
+	const flat = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+	let internalRoot = $state('');
+	void appDataDir().then((dir) => (internalRoot = `${flat(dir)}/synced/`));
+	const internal = (s: Source) => internalRoot !== '' && flat(s.path).startsWith(internalRoot);
+
+	let cloudSources: CloudSource[] = $state([]);
+	let adding: string | null = $state(null);
+	const offDevice = $derived(cloudSources.filter((c) => !sources.some((s) => s.id === c.id)));
+
+	async function loadCloudSources() {
+		cloudSources = cloudStatus.signedIn ? await listCloudSources().catch(() => []) : [];
+	}
+
+	async function addToDevice(c: CloudSource) {
+		sourceError = '';
+		adding = c.id;
+		try {
+			await joinCloudSource(c);
+		} catch (e) {
+			sourceError = describeError(e, "That source couldn't be added to this device.");
+		}
+		adding = null;
+		await loadSources();
 	}
 
 	let defaultSourceId: string | null = $state(null);
@@ -321,13 +356,86 @@
 		dialogOpen = true;
 	}
 
-	async function removeSourceAction(s: Source) {
+	const BIN = navigator.userAgent.includes('Windows') ? 'Recycle Bin' : 'Trash';
+
+	interface SourceAsk {
+		title: string;
+		body: string;
+		action: string;
+		danger: boolean;
+		run: () => Promise<void>;
+	}
+
+	let ask: SourceAsk | null = $state(null);
+	let askOpen = $state(false);
+
+	function askSource(next: SourceAsk) {
+		sourceError = '';
+		ask = next;
+		askOpen = true;
+	}
+
+	async function runAsk() {
+		const current = ask;
+		if (!current) return;
 		try {
-			await removeSource(s.id);
-			await loadSources();
+			await current.run();
 		} catch (e) {
-			sourceError = describeError(e, "That source couldn't be removed.");
+			const fallback = current.danger
+				? "That source couldn't be deleted. Check your connection and try again."
+				: "That source couldn't be removed.";
+			sourceError = describeError(e, fallback);
 		}
+		await loadSources();
+	}
+
+	function removeSourceAction(s: Source) {
+		const name = sourceName(s);
+		if (cloudStatus.synced.has(s.id)) {
+			return askSource({
+				title: `Remove ${name} from this device?`,
+				body: `It stays on your account and your other devices. The copy on this device moves to the ${BIN}.`,
+				action: 'Remove',
+				danger: false,
+				run: () => removeSyncedSource(s.id)
+			});
+		}
+		askSource({
+			title: `Remove ${name} from Limestone?`,
+			body: 'The folder and everything in it stay where they are.',
+			action: 'Remove',
+			danger: false,
+			run: () => removeSource(s.id)
+		});
+	}
+
+	function deleteSourceAction(s: Source) {
+		const name = sourceName(s);
+		const count = sourceCounts[s.id];
+		const notes =
+			count === undefined ? 'its notes' : count === 1 ? 'its 1 note' : `its ${count} notes`;
+		if (!cloudStatus.synced.has(s.id)) {
+			return askSource({
+				title: `Delete ${name}?`,
+				body: `The folder and ${notes} move to the ${BIN}.`,
+				action: 'Delete',
+				danger: true,
+				run: () => removeSource(s.id, true)
+			});
+		}
+		if (syncBlocked) {
+			sourceError = account
+				? 'Confirm your email to delete a synced source from all your devices.'
+				: 'Sign in to delete a synced source from all your devices.';
+			return;
+		}
+		askSource({
+			title: `Delete ${name} from all your devices?`,
+			body: `${name} and ${notes} are removed from your account and every device. Each device moves its copy to its ${BIN}.`,
+			action: 'Delete',
+			danger: true,
+			run: () => deleteCloudSource(s.id)
+		});
 	}
 
 	async function revealSource(s: Source) {
@@ -1393,7 +1501,14 @@
 										<span class="default-pill">Default</span>
 									{/if}
 								</span>
-								<span class="row-desc path" title={s.path}>{s.path}</span>
+								{#if internal(s)}
+									<span class="place-pill" title={s.path}>
+										<HardDrive size={11} strokeWidth={1.75} />
+										Stored in Limestone
+									</span>
+								{:else}
+									<span class="row-desc path" title={s.path}>{s.path}</span>
+								{/if}
 							</div>
 							<div class="row-control">
 								<SyncMark sourceId={s.id} />
@@ -1418,6 +1533,30 @@
 						<p class="empty">No sources yet</p>
 					{/each}
 				</section>
+				{#if offDevice.length}
+					<section class="group">
+						{@render groupHead('On your account')}
+						{#each offDevice as c (c.id)}
+							<div class="row source">
+								<span class="source-icon"><Cloud size={14} strokeWidth={1.75} /></span>
+								<div class="row-info">
+									<span class="row-label">{c.title || 'Untitled'}</span>
+									<span class="row-desc">Not on this device</span>
+								</div>
+								<div class="row-control">
+									<button
+										class="chip-btn"
+										type="button"
+										disabled={adding !== null}
+										onclick={() => addToDevice(c)}
+									>
+										{adding === c.id ? 'Adding…' : 'Add to this device'}
+									</button>
+								</div>
+							</div>
+						{/each}
+					</section>
+				{/if}
 				{#if sourcesCategory}
 					<section class="group">
 						{@render groupHead('Behavior')}
@@ -1858,6 +1997,16 @@
 	{syncBlocked}
 	onToggleSync={toggleSync}
 	onRemove={removeSourceAction}
+	onDelete={deleteSourceAction}
+/>
+
+<ConfirmDialog
+	bind:open={askOpen}
+	title={ask?.title ?? ''}
+	body={ask?.body ?? ''}
+	action={ask?.action ?? ''}
+	danger={ask?.danger}
+	onConfirm={runAsk}
 />
 
 <ChangePasswordDialog
@@ -2653,6 +2802,21 @@
 		white-space: nowrap;
 	}
 
+	.place-pill {
+		display: inline-flex;
+		align-items: center;
+		align-self: flex-start;
+		gap: 5px;
+		margin-top: 2px;
+		padding: 1px 7px;
+		border-radius: 6px;
+		background: var(--chip-bg);
+		color: var(--color-ui-muted);
+		font-size: 11px;
+		font-weight: 500;
+		white-space: nowrap;
+	}
+
 	.row-desc.path {
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -2663,6 +2827,14 @@
 		font-size: 12px;
 		color: var(--color-ui-muted);
 		white-space: nowrap;
+	}
+
+	:not(.row.source) + .row.source {
+		margin-top: 8px;
+	}
+
+	.row.source:last-child {
+		margin-bottom: 8px;
 	}
 
 	.row.source .icon-btn {

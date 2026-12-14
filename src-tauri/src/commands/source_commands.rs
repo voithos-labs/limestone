@@ -352,6 +352,14 @@ pub async fn delete_source(
     Ok(())
 }
 
+#[tauri::command(async)]
+pub fn trash_folder(path: PathBuf) -> Result<(), super::OpError> {
+    if !path.is_dir() {
+        return Ok(());
+    }
+    super::to_trash(&path)
+}
+
 #[tauri::command]
 pub fn list_dirs(path: String) -> Vec<String> {
     let root = PathBuf::from(&path);
