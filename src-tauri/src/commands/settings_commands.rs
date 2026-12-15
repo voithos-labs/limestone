@@ -65,3 +65,31 @@ pub fn reset_all_settings(app: AppHandle, app_data: State<AppData>) -> Result<()
     *app_data.settings.write().unwrap() = store.load_merged();
     Ok(())
 }
+
+fn secret_entry(app: &AppHandle, name: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(&app.config().identifier, name).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn get_secret(app: AppHandle, name: String) -> Result<Option<String>, String> {
+    match secret_entry(&app, &name)?.get_password() {
+        Ok(value) => Ok(Some(value)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command(async)]
+pub fn set_secret(app: AppHandle, name: String, value: String) -> Result<(), String> {
+    secret_entry(&app, &name)?
+        .set_password(&value)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn delete_secret(app: AppHandle, name: String) -> Result<(), String> {
+    match secret_entry(&app, &name)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}

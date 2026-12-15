@@ -44,6 +44,7 @@
 		listSessions,
 		requestPasswordReset,
 		requestSignInCode,
+		requestAccountDeletion,
 		resendConfirmation,
 		resetPassword,
 		signIn,
@@ -62,6 +63,7 @@
 	import SourceMenu from '../dialogs/SourceMenu.svelte';
 	import ChangePasswordDialog from '../dialogs/ChangePasswordDialog.svelte';
 	import ConfirmDialog from '../dialogs/ConfirmDialog.svelte';
+	import DeleteAccountDialog from '../dialogs/DeleteAccountDialog.svelte';
 	import Toggle from '../ui/Toggle.svelte';
 	import SyncMark from '../ui/SyncMark.svelte';
 	import FolderStyleTiles from '../ui/FolderStyleTiles.svelte';
@@ -513,9 +515,7 @@
 	let manageBusy = $state(false);
 	let passwordOpen = $state(false);
 	let passwordDone = $state(false);
-	let deleting = $state(false);
-	let deletePassword = $state('');
-	let deleteError = $state('');
+	let deleteOpen = $state(false);
 
 	const codeStep = $derived(authMode === 'reset-code' || authMode === 'code-enter');
 
@@ -576,7 +576,7 @@
 		status = null;
 		sessions = [];
 		passwordDone = false;
-		deleting = false;
+		deleteOpen = false;
 		passwordOpen = false;
 		const kept = await getSetting<{ url?: string; email?: string }>('cloud');
 		if (kept?.email && !authEmail) authEmail = kept.email;
@@ -786,27 +786,11 @@
 		void loadSessions();
 	}
 
-	function cancelDelete() {
-		deleting = false;
-		deletePassword = '';
-		deleteError = '';
-	}
-
-	async function confirmDelete() {
-		if (manageBusy) return;
-		manageBusy = true;
-		deleteError = '';
-		try {
-			await deleteAccount(deletePassword || undefined);
-			cancelDelete();
-			setAuthMode('code-request');
-			await loadAccount();
-			authNotice = 'Your account and its cloud copy were deleted.';
-		} catch (e) {
-			deleteError = describeAuth(e);
-		} finally {
-			manageBusy = false;
-		}
+	async function deleteWithCode(code: string) {
+		await deleteAccount(code);
+		setAuthMode('code-request');
+		await loadAccount();
+		authNotice = 'Your account and its cloud copy were deleted.';
 	}
 
 	// ── Accent ───────────────────────────────────────────────────────────────
@@ -1903,34 +1887,9 @@
 						</section>
 
 						<div class="foot">
-							{#if deleting}
-								<span class="foot-text" class:conflict={!!deleteError}>
-									{deleteError ||
-										'Delete your account and everything it stores in the cloud? Notes on this device stay.'}
-								</span>
-								<span class="chip-input wide">
-									<input
-										type="password"
-										autocomplete="current-password"
-										placeholder="Password"
-										title="Leave empty if you sign in with an email code"
-										bind:value={deletePassword}
-									/>
-								</span>
-								<button class="chip-btn quiet" type="button" onclick={cancelDelete}>Cancel</button>
-								<button
-									class="chip-btn danger"
-									type="button"
-									disabled={manageBusy}
-									onclick={confirmDelete}
-								>
-									Delete account
-								</button>
-							{:else}
-								<button class="text-btn" type="button" onclick={() => (deleting = true)}>
-									Delete account
-								</button>
-							{/if}
+							<button class="text-btn" type="button" onclick={() => (deleteOpen = true)}>
+								Delete account
+							</button>
 						</div>
 					{/if}
 				{/if}
@@ -2013,6 +1972,14 @@
 	bind:open={passwordOpen}
 	minLength={PASSWORD_MIN}
 	onSave={savePassword}
+	describe={describeAuth}
+/>
+
+<DeleteAccountDialog
+	bind:open={deleteOpen}
+	email={account?.email ?? ''}
+	onRequest={requestAccountDeletion}
+	onDelete={deleteWithCode}
 	describe={describeAuth}
 />
 
@@ -2702,10 +2669,6 @@
 
 	.chip-input.wide.name {
 		width: 200px;
-	}
-
-	.foot-text.conflict {
-		color: var(--error-fg);
 	}
 
 	.auth-actions .chip-btn {

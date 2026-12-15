@@ -51,6 +51,7 @@ interface CloudSetting {
 	url?: string;
 	token?: string;
 	email?: string;
+	id?: string;
 }
 
 interface CloudConfig {
@@ -104,14 +105,47 @@ class Stale extends Error {
 
 /* -------------------------------- Requests -------------------------------- */
 
-async function cloudConfig(): Promise<CloudConfig | null> {
+let heldToken: Promise<string | null> | null = null;
+
+async function keepToken(token: string | null): Promise<boolean> {
+	heldToken = Promise.resolve(token);
+	const stored = token
+		? invoke('set_secret', { name: 'cloud', value: token })
+		: invoke('delete_secret', { name: 'cloud' });
+	return stored.then(
+		() => true,
+		(e) => {
+			console.error('could not reach the keychain', e);
+			return false;
+		}
+	);
+}
+
+async function cloudSetting(): Promise<CloudSetting | null> {
 	const cloud = await invoke<CloudSetting | null>('get_setting', { key: 'cloud' });
+	if (!cloud) return null;
+	const kept: CloudSetting = { url: cloud.url, email: cloud.email, id: cloud.id };
+	if (cloud.token && (await keepToken(cloud.token))) {
+		await invoke('set_setting_global', { key: 'cloud', value: kept });
+	}
+	heldToken ??= invoke<string | null>('get_secret', { name: 'cloud' }).catch(() => null);
+	return { ...kept, token: (await heldToken) ?? undefined };
+}
+
+async function saveCloud(value: CloudSetting): Promise<void> {
+	await keepToken(value.token ?? null);
+	const kept: CloudSetting = { url: value.url, email: value.email, id: value.id };
+	await invoke('set_setting_global', { key: 'cloud', value: kept });
+}
+
+async function cloudConfig(): Promise<CloudConfig | null> {
+	const cloud = await cloudSetting();
 	if (!cloud?.url || !cloud.token) return null;
 	const sources = await invoke<Source[]>('get_sources');
 	return {
 		url: cloud.url,
 		token: cloud.token,
-		account: `${cloud.url} ${cloud.email ?? ''}`,
+		account: `${cloud.url} ${cloud.id ?? cloud.email ?? ''}`,
 		sources: sources.filter((s) => s.synced).map((s) => s.id)
 	};
 }
@@ -1289,17 +1323,16 @@ async function enter(
 		body: JSON.stringify(body)
 	});
 	const token = res.headers.get('set-auth-token');
-	if (!res.ok || !token) {
-		const message = (await res.json().catch(() => null))?.message;
-		throw new Error(message ?? `${kind} failed with ${res.status}`);
-	}
-	const was = await invoke<CloudSetting | null>('get_setting', { key: 'cloud' });
-	if (was?.email && (was.email !== body.email || was.url !== base)) {
+	const answer = await res.json().catch(() => null);
+	if (!res.ok || !token) throw new Error(answer?.message ?? `${kind} failed with ${res.status}`);
+	const id: string | undefined = answer?.user?.id;
+	const was = await cloudSetting();
+	const other = was?.email !== body.email || was?.url !== base || (!!was?.id && was.id !== id);
+	if (was?.email && other) {
 		const sources = await invoke<Source[]>('get_sources');
 		for (const source of sources.filter((s) => s.synced)) await disableCloudSync(source.id);
 	}
-	const value: CloudSetting = { url: base, token, email: body.email };
-	await invoke('set_setting_global', { key: 'cloud', value });
+	await saveCloud({ url: base, token, email: body.email, id });
 	stores.clear();
 	hangUp();
 	cloudStatus.expired = false;
@@ -1325,7 +1358,7 @@ export function signInWithCode(url: string, email: string, code: string): Promis
 }
 
 async function noteAccount(): Promise<void> {
-	const cloud = await invoke<CloudSetting | null>('get_setting', { key: 'cloud' });
+	const cloud = await cloudSetting();
 	const sources = await invoke<Source[]>('get_sources');
 	cloudStatus.account(
 		cloud?.url && cloud.token ? `${cloud.url} ${cloud.email ?? ''}` : null,
@@ -1334,9 +1367,8 @@ async function noteAccount(): Promise<void> {
 }
 
 async function forget(expired = true): Promise<void> {
-	const cloud = await invoke<CloudSetting | null>('get_setting', { key: 'cloud' });
-	const value: CloudSetting = { url: cloud?.url, email: cloud?.email };
-	await invoke('set_setting_global', { key: 'cloud', value });
+	const cloud = await cloudSetting();
+	await saveCloud({ url: cloud?.url, email: cloud?.email, id: cloud?.id });
 	for (const timer of timers.values()) clearTimeout(timer);
 	timers.clear();
 	clearTimeout(accountTimer);
@@ -1355,7 +1387,7 @@ export async function signOut(): Promise<void> {
 }
 
 export async function cloudAccount(): Promise<{ url: string; email: string } | null> {
-	const cloud = await invoke<CloudSetting | null>('get_setting', { key: 'cloud' });
+	const cloud = await cloudSetting();
 	return cloud?.url && cloud.token ? { url: cloud.url, email: cloud.email ?? '' } : null;
 }
 
@@ -1426,20 +1458,19 @@ async function authPost(
 	throw new Error(message ?? `${path} failed with ${res.status}`);
 }
 
-async function signedIn(): Promise<{ url: string; token: string; email: string }> {
-	const cloud = await invoke<CloudSetting | null>('get_setting', { key: 'cloud' });
+async function signedIn(): Promise<{ url: string; token: string; email: string; id?: string }> {
+	const cloud = await cloudSetting();
 	if (!cloud?.url || !cloud.token) throw new Error('not signed in');
-	return { url: cloud.url, token: cloud.token, email: cloud.email ?? '' };
+	return { url: cloud.url, token: cloud.token, email: cloud.email ?? '', id: cloud.id };
 }
 
 export async function changePassword(current: string, next: string): Promise<void> {
-	const { url, token, email } = await signedIn();
+	const { url, token, email, id } = await signedIn();
 	const body = { currentPassword: current, newPassword: next, revokeOtherSessions: true };
 	const res = await authPost(url, 'change-password', body, token);
 	const fresh = res.headers.get('set-auth-token');
 	if (!fresh) return;
-	const value: CloudSetting = { url, token: fresh, email };
-	await invoke('set_setting_global', { key: 'cloud', value });
+	await saveCloud({ url, token: fresh, email, id });
 	hangUp();
 	void listen();
 }
@@ -1507,16 +1538,32 @@ export async function signOutEverywhereElse(): Promise<void> {
 	await authPost(url, 'revoke-other-sessions', {}, token);
 }
 
-export async function deleteAccount(password?: string): Promise<void> {
+async function accountPost(path: string, body: unknown): Promise<void> {
 	const { url, token } = await signedIn();
-	await authPost(url, 'delete-user', password ? { password } : {}, token);
+	const res = await fetch(`${url}/account/${path}`, {
+		method: 'POST',
+		cache: 'no-store',
+		headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+		body: JSON.stringify(body)
+	});
+	if (res.ok) return;
+	const message = (await res.json().catch(() => null))?.message;
+	throw new Error(message ?? `${path} answered ${res.status}`);
+}
+
+export async function requestAccountDeletion(): Promise<void> {
+	await accountPost('delete-code', {});
+}
+
+export async function deleteAccount(code: string): Promise<void> {
+	await accountPost('delete', { code });
 	const sources = await invoke<Source[]>('get_sources');
 	for (const source of sources.filter((s) => s.synced)) await disableCloudSync(source.id);
 	await forget(false);
 }
 
 export async function confirmEmail(code: string): Promise<void> {
-	const cloud = await invoke<CloudSetting | null>('get_setting', { key: 'cloud' });
+	const cloud = await cloudSetting();
 	if (!cloud?.url || !cloud.token || !cloud.email) throw new Error('not signed in');
 	await authPost(
 		cloud.url,
