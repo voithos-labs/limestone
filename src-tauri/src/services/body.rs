@@ -308,8 +308,8 @@ fn wiki_embed(rest: &str) -> Option<(String, usize)> {
     if rest[close + 2..].starts_with('(') {
         return None;
     }
-    let target = inner.split('|').next().unwrap_or("").trim();
-    Some((target.to_string(), close + 2))
+    let target = inner.split('|').next().unwrap_or("");
+    Some((without_fragment(target).trim().to_string(), close + 2))
 }
 
 fn alt_end(rest: &str) -> Option<usize> {
@@ -343,7 +343,14 @@ fn md_image(rest: &str) -> Option<(String, usize)> {
         (&paren[..e], e)
     };
     let end = paren[len..].find(')')?;
-    Some((percent_decode(dest), after + 1 + len + end + 1))
+    Some((
+        percent_decode(without_fragment(dest)),
+        after + 1 + len + end + 1,
+    ))
+}
+
+fn without_fragment(target: &str) -> &str {
+    target.split('#').next().unwrap_or(target)
 }
 
 fn percent_decode(s: &str) -> String {
@@ -591,6 +598,16 @@ mod asset_ref_tests {
                 "with space.png",
                 "Pasted image.png"
             ]
+        );
+    }
+
+    #[test]
+    fn drops_the_fragment() {
+        assert_eq!(
+            scan_asset_refs(
+                "![[book.pdf#page=3&rect=1,2,3,4|200]] ![](a%20b.pdf#page=2) ![](c%23d.png)"
+            ),
+            vec!["book.pdf", "a b.pdf", "c#d.png"]
         );
     }
 

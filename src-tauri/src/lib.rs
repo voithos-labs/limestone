@@ -12,7 +12,7 @@ mod linux_frame;
 mod services;
 
 const SCHEMA: &str = include_str!("../sql/schema.sql");
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 
 pub async fn create_pool(
     path: &std::path::Path,
