@@ -159,14 +159,6 @@ export function hasLiveBody(docId: string): boolean {
 	return liveBodies.has(docId);
 }
 
-export function liveBody(docId: string): string | null {
-	for (const live of liveBodies.get(docId) ?? []) {
-		const body = live.read();
-		if (body !== null) return body;
-	}
-	return null;
-}
-
 const appendListeners = new Set<(sourceId: string, docId: string) => void>();
 
 export function onHistoryAppend(cb: (sourceId: string, docId: string) => void): () => void {
@@ -216,18 +208,14 @@ async function changeHistory(
 export interface BodyFile {
 	read(): Promise<string | null>;
 	write(text: string): Promise<void>;
-	mark(heads: string[]): Promise<void>;
 }
 
-/**
- * Apply histroy from the server on top of a local doc
- * ('_')L]
- */
-export async function applyRemoteHistory(
+export async function landHistory(
 	ref: DocRef,
+	at: string[] | null,
 	remote: string[],
 	file: BodyFile
-): Promise<string[]> {
+): Promise<{ heads: string[]; inStep: boolean }> {
 	const entry = await historyEntry(ref);
 	const run = entry.chain.then(async () => {
 		const onDisk = await file.read();
@@ -236,12 +224,17 @@ export async function applyRemoteHistory(
 		const body = shown ?? onDisk;
 		let doc = entry.doc;
 		const appends: { hash: string; bytes: Uint8Array }[] = [];
-		if (body !== null && body !== doc.text) {
+		const stale =
+			shown === undefined &&
+			onDisk !== null &&
+			!!at?.length &&
+			Automerge.hasHeads(doc, at) &&
+			Automerge.view(doc, at).text === onDisk;
+		if (body !== null && body !== doc.text && !stale) {
 			doc = Automerge.change(doc, (d) => Automerge.updateText(d, ['text'], body));
 			const bytes = Automerge.getLastLocalChange(doc)!;
 			appends.push({ hash: await changeHash(bytes), bytes });
 		}
-		const base = Automerge.getHeads(doc);
 		for (const bytes of remote.map(fromBase64)) {
 			const hash = await changeHash(bytes);
 			if (Automerge.hasHeads(doc, [hash])) continue;
@@ -256,36 +249,16 @@ export async function applyRemoteHistory(
 		}
 		entry.doc = doc;
 		try {
-			if (moved) await file.mark(base);
 			for (const { hash, bytes } of appends) await appendChange(entry, ref.id, hash, bytes);
 			if (moved) await file.write(merged);
 		} catch (e) {
 			if (entries.get(ref.id)) entries.delete(ref.id);
 			throw e;
 		}
-		return Automerge.getHeads(doc);
+		return { heads: Automerge.getHeads(doc), inStep: moved || onDisk === merged };
 	});
 	entry.chain = run.catch(() => {});
 	return run;
-}
-
-export async function recoverBody(ref: DocRef, heads: string[], file: BodyFile): Promise<void> {
-	const entry = await historyEntry(ref);
-	const run = entry.chain.then(async () => {
-		const body = await file.read();
-		if (body === null || !Automerge.hasHeads(entry.doc, heads)) return;
-		if (body !== Automerge.view(entry.doc, heads).text) {
-			const { newDoc } = Automerge.changeAt(entry.doc, heads, (d) =>
-				Automerge.updateText(d, ['text'], body)
-			);
-			const bytes = Automerge.getLastLocalChange(newDoc)!;
-			await appendChange(entry, ref.id, await changeHash(bytes), bytes);
-			entry.doc = newDoc;
-		}
-		if (entry.doc.text !== body) await file.write(entry.doc.text);
-	});
-	entry.chain = run.catch(() => {});
-	await run;
 }
 
 export interface UnpushedChange {

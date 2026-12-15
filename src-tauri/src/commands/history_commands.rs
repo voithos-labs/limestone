@@ -81,35 +81,6 @@ pub fn history_load(
     Ok(out)
 }
 
-fn chunk_count(dir: &Path) -> usize {
-    fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| is_chunk(&entry.file_name().to_string_lossy()))
-        .count()
-}
-
-#[tauri::command(async)]
-pub fn history_count(app: AppHandle, source_id: String, doc_id: String) -> Result<usize, String> {
-    let dir = dir_of(&source_root(&app, &source_id)?, &doc_id)?;
-    Ok(chunk_count(&dir))
-}
-
-#[tauri::command(async)]
-pub fn history_counts(app: AppHandle, source_id: String) -> Result<HashMap<String, usize>, String> {
-    let root = source_root(&app, &source_id)?;
-    Ok(fs::read_dir(docs_root(&root))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| {
-            let id = entry.file_name().to_string_lossy().into_owned();
-            (id, chunk_count(&entry.path()))
-        })
-        .collect())
-}
-
 #[tauri::command]
 pub async fn history_append(
     app_data: State<'_, AppData>,

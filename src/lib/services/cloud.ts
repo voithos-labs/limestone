@@ -3,14 +3,10 @@ import { appDataDir, join } from '@tauri-apps/api/path';
 
 import { execute, select } from '#lib/services/db.js';
 import {
-	addChangeHistory,
-	applyRemoteHistory,
-	hasLiveBody,
-	liveBody,
 	historyText,
+	landHistory,
 	lastHistoryText,
 	onHistoryAppend,
-	recoverBody,
 	releaseHistory,
 	unpushedHistory,
 	type BodyFile
@@ -75,14 +71,12 @@ interface LocalRow {
 	mtime: number | null;
 }
 
-type Saved = SyncState & { mtime?: number; n?: number; heads?: string[] };
-
-interface Seen {
+interface At {
+	heads: string[];
 	mtime: number;
-	n: number;
-	heads: string;
-	settled: string | null;
 }
+
+type Saved = SyncState & Partial<At>;
 
 /* --------------------------------- Timing --------------------------------- */
 
@@ -202,7 +196,7 @@ function sameSet(a: string[], b: string[]): boolean {
 	return a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
 }
 
-const NO_FILE: BodyFile = { read: async () => null, write: async () => {}, mark: async () => {} };
+const NO_FILE: BodyFile = { read: async () => null, write: async () => {} };
 
 /* ------------------------------ Source store ------------------------------ */
 
@@ -234,8 +228,8 @@ interface Delivered {
 class SourceStore implements SyncStore {
 	private states: Map<string, Saved> | null = null;
 	private local = new Map<string, LocalRow>();
-	private seen = new Map<string, Seen>();
-	private owed = new Set<string>();
+	private at = new Map<string, At>();
+	private looked = new Set<string>();
 	grown = new Set<string>();
 	private pendingTags = new Map<string, string[]>();
 	private projectDirs = new Map<string, string>();
@@ -256,10 +250,6 @@ class SourceStore implements SyncStore {
 
 	private ref(id: string) {
 		return { id, source: { id: this.sourceId } };
-	}
-
-	private count(id: string): Promise<number> {
-		return invoke<number>('history_count', { sourceId: this.sourceId, docId: id });
 	}
 
 	private async rows(only: string | null = null): Promise<LocalRow[]> {
@@ -325,8 +315,7 @@ class SourceStore implements SyncStore {
 				});
 				noteSelfWrite(this.sourceId, r.rel_path, mtime);
 				r.mtime = mtime;
-			},
-			mark: (heads) => this.persist(id, { ...this.states!.get(id)!, heads })
+			}
 		};
 	}
 
@@ -336,7 +325,6 @@ class SourceStore implements SyncStore {
 	}
 
 	async docs(): Promise<{ row: Row; sync: SyncState | null }[]> {
-		const first = this.states === null;
 		this.states ??= new Map(
 			Object.entries(await invoke<Record<string, Saved>>('sync_load', { sourceId: this.sourceId }))
 		);
@@ -345,24 +333,7 @@ class SourceStore implements SyncStore {
 		this.source = null;
 		this.fresh.clear();
 		this.local = new Map(rows.map((r) => [r.id, r]));
-		this.seen.clear();
-		for (const id of this.owed) this.grown.add(id);
-		this.owed.clear();
-		if (first) {
-			for (const [id, saved] of states) {
-				if (!saved.heads || !this.local.has(id)) continue;
-				await recoverBody(this.ref(id), saved.heads, this.file(id));
-				const { heads: _heads, mtime: _mtime, n: _n, ...rest } = saved;
-				await this.persist(id, rest);
-				await releaseHistory(id);
-			}
-			const counts = await invoke<Record<string, number>>('history_counts', {
-				sourceId: this.sourceId
-			});
-			for (const [id, saved] of states) {
-				if (saved.n !== undefined && saved.n !== (counts[id] ?? 0)) this.grown.add(id);
-			}
-		}
+		this.looked.clear();
 		const out: { row: Row; sync: SyncState | null }[] = rows
 			.filter((r) => !r.deleted_at || states.has(r.id))
 			.map((r) => {
@@ -393,28 +364,25 @@ class SourceStore implements SyncStore {
 		return out;
 	}
 
+	private async land(id: string, remote: string[], file = this.file(id)): Promise<string[]> {
+		const at = this.at.get(id)?.heads ?? this.states!.get(id)?.heads ?? null;
+		const { heads, inStep } = await landHistory(this.ref(id), at, remote, file);
+		const r = this.local.get(id);
+		if (inStep && r) this.at.set(id, { heads, mtime: r.mtime ?? 0 });
+		this.looked.add(id);
+		return heads;
+	}
+
 	async unpushed(id: string, pushed: string[]): Promise<{ heads: string[]; changes: Change[] }> {
 		const r = this.local.get(id);
 		if (!r) return { heads: pushed, changes: [] };
-		const at = pushed.join();
-		const saved = this.states!.get(id);
-		const mark = this.seen.get(id) ?? saved;
-		const still = !this.grown.has(id) && mark?.n !== undefined && mark.mtime === (r.mtime ?? 0);
-		let seen = still ? this.seen.get(id) : undefined;
-		if (still && (seen ? [seen.heads, seen.settled].includes(at) : saved!.pushed.join() === at))
-			return { heads: pushed, changes: [] };
-		if (!seen) {
-			const mtime = r.mtime ?? 0;
-			const body = hasLiveBody(id) ? liveBody(id) : await this.file(id).read();
-			if (body !== null) await addChangeHistory(this.ref(id), body);
-			this.grown.delete(id);
-			seen = { mtime, n: await this.count(id), heads: '', settled: null };
-		}
+		const grown = this.grown.delete(id);
+		const at = this.at.get(id) ?? this.states!.get(id);
+		const still = !grown && !!at?.heads && at.mtime === (r.mtime ?? 0);
+		if (still && at.heads!.join() === pushed.join()) return { heads: pushed, changes: [] };
+		if (grown || !this.looked.has(id)) await this.land(id, []);
 		const out = await unpushedHistory(this.ref(id), pushed);
 		await releaseHistory(id);
-		const settled = out.changes.length ? seen.settled : at;
-		this.seen.set(id, { ...seen, heads: out.heads.join(), settled });
-		if (out.changes.length) this.owed.add(id);
 		return out;
 	}
 
@@ -445,19 +413,14 @@ class SourceStore implements SyncStore {
 
 	async applyChanges(id: string, changes: string[]): Promise<string[]> {
 		if (this.fresh.has(id)) {
-			const heads = await applyRemoteHistory(this.ref(id), changes, NO_FILE);
+			const heads = await this.land(id, changes, NO_FILE);
 			await this.materialize(id);
 			const made = this.local.get(id);
-			if (made) {
-				const n = await this.count(id);
-				this.seen.set(id, { mtime: made.mtime ?? 0, n, heads: heads.join(), settled: null });
-			}
+			if (made) this.at.set(id, { heads, mtime: made.mtime ?? 0 });
 			return heads;
 		}
 		if (!this.local.has(id)) return [];
-		const heads = await applyRemoteHistory(this.ref(id), changes, this.file(id));
-		this.grown.add(id);
-		return heads;
+		return this.land(id, changes);
 	}
 
 	async saveSync(id: string, sync: SyncState): Promise<void> {
@@ -474,31 +437,25 @@ class SourceStore implements SyncStore {
 			return;
 		}
 		await this.applyTags(id);
-		const at = sync.pushed.join();
-		const seen = this.seen.get(id);
-		const was = this.states!.get(id);
-		const held = seen ? [seen.heads, seen.settled].includes(at) : was?.pushed.join() === at;
-		const mark = held ? (seen ?? was) : undefined;
+		const at = this.at.get(id) ?? this.states!.get(id);
+		this.at.delete(id);
 		await this.persist(id, {
 			rev: sync.rev,
 			cursor: sync.cursor,
 			pushed: sync.pushed,
 			base: sync.base,
-			...(mark?.n === undefined ? {} : { mtime: mark.mtime, n: mark.n })
+			heads: at?.heads,
+			mtime: at?.mtime
 		});
-		if (held) this.owed.delete(id);
 		await releaseHistory(id);
 	}
 
 	async settle(): Promise<void> {
-		for (const [id, seen] of this.seen) {
+		for (const [id, at] of this.at) {
 			const was = this.states!.get(id);
-			if (!was || (was.n === seen.n && was.mtime === seen.mtime)) continue;
-			if (![seen.heads, seen.settled].includes(was.pushed.join())) continue;
-			const { heads: _heads, ...rest } = was;
-			await this.persist(id, { ...rest, mtime: seen.mtime, n: seen.n });
-			await releaseHistory(id);
+			if (was) await this.persist(id, { ...was, ...at });
 		}
+		this.at.clear();
 	}
 
 	private async applyTags(id: string): Promise<void> {
