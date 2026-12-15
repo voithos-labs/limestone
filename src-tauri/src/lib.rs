@@ -375,6 +375,8 @@ pub fn run() {
             commands::asset_commands::asset_set_aside,
             commands::history_commands::history_load,
             commands::history_commands::history_append,
+            commands::history_commands::history_count,
+            commands::history_commands::history_counts,
             commands::history_commands::history_remove,
             commands::history_commands::history_move,
             commands::history_commands::sync_load,

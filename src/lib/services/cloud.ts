@@ -6,6 +6,7 @@ import {
 	addChangeHistory,
 	applyRemoteHistory,
 	hasLiveBody,
+	liveBody,
 	historyText,
 	lastHistoryText,
 	onHistoryAppend,
@@ -74,12 +75,20 @@ interface LocalRow {
 	mtime: number | null;
 }
 
-type Saved = SyncState & { mtime?: number; heads?: string[] };
+type Saved = SyncState & { mtime?: number; n?: number; heads?: string[] };
+
+interface Seen {
+	mtime: number;
+	n: number;
+	heads: string;
+	settled: string | null;
+}
 
 /* --------------------------------- Timing --------------------------------- */
 
 const SYNC_DEBOUNCE_MS = 1000; // fuck w this for live, I think around 100ms is what google docs uses
 const SYNC_ALONE_MS = 5000;
+const SYNC_LIVE_MS = 100;
 const SYNC_POLL_MS = 60_000; // backup poll rate
 const LIVE_RETRY_MS = 10_000;
 const REQUEST_MS = 60_000;
@@ -225,7 +234,9 @@ interface Delivered {
 class SourceStore implements SyncStore {
 	private states: Map<string, Saved> | null = null;
 	private local = new Map<string, LocalRow>();
-	private heads = new Map<string, string>();
+	private seen = new Map<string, Seen>();
+	private owed = new Set<string>();
+	grown = new Set<string>();
 	private pendingTags = new Map<string, string[]>();
 	private projectDirs = new Map<string, string>();
 	private projectState = new Map<string, unknown>();
@@ -238,15 +249,17 @@ class SourceStore implements SyncStore {
 	private source: Promise<Source> | null = null;
 	listing: Listing | null = null;
 	delivered = new Map<string, Delivered>();
-	offline = false;
-	behind = false;
-	private unsaved = new Map<string, Saved>();
+	stale = true;
 	private fresh = new Map<string, Row>();
 
 	constructor(readonly sourceId: string) {}
 
 	private ref(id: string) {
 		return { id, source: { id: this.sourceId } };
+	}
+
+	private count(id: string): Promise<number> {
+		return invoke<number>('history_count', { sourceId: this.sourceId, docId: id });
 	}
 
 	private async rows(only: string | null = null): Promise<LocalRow[]> {
@@ -311,6 +324,7 @@ class SourceStore implements SyncStore {
 					create: false
 				});
 				noteSelfWrite(this.sourceId, r.rel_path, mtime);
+				r.mtime = mtime;
 			},
 			mark: (heads) => this.persist(id, { ...this.states!.get(id)!, heads })
 		};
@@ -319,14 +333,6 @@ class SourceStore implements SyncStore {
 	private async persist(id: string, saved: Saved): Promise<void> {
 		await invoke('sync_save', { sourceId: this.sourceId, docId: id, sync: saved });
 		this.states!.set(id, saved);
-	}
-
-	private async mtimeOf(id: string): Promise<number | null> {
-		const [row] = await select<{ mtime: number | null }>(
-			`SELECT mtime FROM documents WHERE id = ?1`,
-			[id]
-		);
-		return row?.mtime || null;
 	}
 
 	async docs(): Promise<{ row: Row; sync: SyncState | null }[]> {
@@ -339,14 +345,22 @@ class SourceStore implements SyncStore {
 		this.source = null;
 		this.fresh.clear();
 		this.local = new Map(rows.map((r) => [r.id, r]));
-		this.heads.clear();
+		this.seen.clear();
+		for (const id of this.owed) this.grown.add(id);
+		this.owed.clear();
 		if (first) {
 			for (const [id, saved] of states) {
 				if (!saved.heads || !this.local.has(id)) continue;
 				await recoverBody(this.ref(id), saved.heads, this.file(id));
-				const { heads: _heads, mtime: _mtime, ...rest } = saved;
+				const { heads: _heads, mtime: _mtime, n: _n, ...rest } = saved;
 				await this.persist(id, rest);
 				await releaseHistory(id);
+			}
+			const counts = await invoke<Record<string, number>>('history_counts', {
+				sourceId: this.sourceId
+			});
+			for (const [id, saved] of states) {
+				if (saved.n !== undefined && saved.n !== (counts[id] ?? 0)) this.grown.add(id);
 			}
 		}
 		const out: { row: Row; sync: SyncState | null }[] = rows
@@ -381,23 +395,26 @@ class SourceStore implements SyncStore {
 
 	async unpushed(id: string, pushed: string[]): Promise<{ heads: string[]; changes: Change[] }> {
 		const r = this.local.get(id);
-		const saved = this.states!.get(id);
 		if (!r) return { heads: pushed, changes: [] };
-		if (!this.heads.has(id) && saved?.mtime !== undefined && saved.mtime === r.mtime) {
+		const at = pushed.join();
+		const saved = this.states!.get(id);
+		const mark = this.seen.get(id) ?? saved;
+		const still = !this.grown.has(id) && mark?.n !== undefined && mark.mtime === (r.mtime ?? 0);
+		let seen = still ? this.seen.get(id) : undefined;
+		if (still && (seen ? [seen.heads, seen.settled].includes(at) : saved!.pushed.join() === at))
 			return { heads: pushed, changes: [] };
-		}
-		if (pushed.length && this.heads.get(id) === pushed.join())
-			return { heads: pushed, changes: [] };
-		if (!this.heads.has(id) && !hasLiveBody(id)) {
-			const body = await this.file(id).read();
+		if (!seen) {
+			const mtime = r.mtime ?? 0;
+			const body = hasLiveBody(id) ? liveBody(id) : await this.file(id).read();
 			if (body !== null) await addChangeHistory(this.ref(id), body);
+			this.grown.delete(id);
+			seen = { mtime, n: await this.count(id), heads: '', settled: null };
 		}
 		const out = await unpushedHistory(this.ref(id), pushed);
 		await releaseHistory(id);
-		this.heads.set(id, out.heads.join());
-		if (saved && out.changes.length === 0 && saved.mtime !== r.mtime) {
-			this.unsaved.set(id, { ...saved, mtime: r.mtime || undefined });
-		}
+		const settled = out.changes.length ? seen.settled : at;
+		this.seen.set(id, { ...seen, heads: out.heads.join(), settled });
+		if (out.changes.length) this.owed.add(id);
 		return out;
 	}
 
@@ -430,12 +447,16 @@ class SourceStore implements SyncStore {
 		if (this.fresh.has(id)) {
 			const heads = await applyRemoteHistory(this.ref(id), changes, NO_FILE);
 			await this.materialize(id);
-			this.heads.set(id, heads.join());
+			const made = this.local.get(id);
+			if (made) {
+				const n = await this.count(id);
+				this.seen.set(id, { mtime: made.mtime ?? 0, n, heads: heads.join(), settled: null });
+			}
 			return heads;
 		}
 		if (!this.local.has(id)) return [];
 		const heads = await applyRemoteHistory(this.ref(id), changes, this.file(id));
-		this.heads.set(id, heads.join());
+		this.grown.add(id);
 		return heads;
 	}
 
@@ -452,31 +473,32 @@ class SourceStore implements SyncStore {
 			});
 			return;
 		}
-		this.unsaved.delete(id);
 		await this.applyTags(id);
+		const at = sync.pushed.join();
+		const seen = this.seen.get(id);
 		const was = this.states!.get(id);
-		const known = this.heads.get(id);
-		const clean =
-			known !== undefined
-				? known === sync.pushed.join()
-				: was?.mtime !== undefined && was.mtime === r.mtime;
-		const mtime = clean ? await this.mtimeOf(id) : null;
+		const held = seen ? [seen.heads, seen.settled].includes(at) : was?.pushed.join() === at;
+		const mark = held ? (seen ?? was) : undefined;
 		await this.persist(id, {
 			rev: sync.rev,
 			cursor: sync.cursor,
 			pushed: sync.pushed,
 			base: sync.base,
-			...(mtime === null ? {} : { mtime })
+			...(mark?.n === undefined ? {} : { mtime: mark.mtime, n: mark.n })
 		});
+		if (held) this.owed.delete(id);
 		await releaseHistory(id);
 	}
 
 	async settle(): Promise<void> {
-		for (const [id, saved] of this.unsaved) {
-			await this.persist(id, saved);
+		for (const [id, seen] of this.seen) {
+			const was = this.states!.get(id);
+			if (!was || (was.n === seen.n && was.mtime === seen.mtime)) continue;
+			if (![seen.heads, seen.settled].includes(was.pushed.join())) continue;
+			const { heads: _heads, ...rest } = was;
+			await this.persist(id, { ...rest, mtime: seen.mtime, n: seen.n });
 			await releaseHistory(id);
 		}
-		this.unsaved.clear();
 	}
 
 	private async applyTags(id: string): Promise<void> {
@@ -692,14 +714,13 @@ async function round(sourceId: string): Promise<SyncResult | null> {
 		const path = String(url).slice(cloud.url.length);
 		const rows = path.endsWith('/documents');
 		const held = rows ? store.listing : null;
-		const local = held && store.offline && !store.behind;
-		if (rows) store.offline = store.behind = false;
-		if (local) {
+		if (held && heard && !store.stale) {
 			return Response.json({
 				documents: [...held.documents.values()],
 				folders: [...held.folders.values()]
 			});
 		}
+		if (rows) store.stale = false;
 		if (path === '/changes') {
 			const { since } = JSON.parse(String(init?.body)) as { since: Record<string, number> };
 			const parts = Object.entries(since).map(([id, cursor]) => {
@@ -710,7 +731,13 @@ async function round(sourceId: string): Promise<SyncResult | null> {
 			if (parts.every((part) => part !== null))
 				return Response.json({ changes: parts.flat(), more: false });
 		}
-		const res = await call(cloud, held ? `${path}?since=${held.version}` : path, init);
+		const res = await call(cloud, held ? `${path}?since=${held.version}` : path, init).catch(
+			(e) => {
+				if (rows) store.stale = true;
+				throw e;
+			}
+		);
+		if (rows && !res.ok) store.stale = true;
 		if (res.status === 403) throw new Refused();
 		const epoch = res.headers.get('x-epoch');
 		store.epoch ??= await invoke<number>('sync_epoch', { sourceId });
@@ -735,7 +762,6 @@ async function round(sourceId: string): Promise<SyncResult | null> {
 		});
 	});
 	await store.settle();
-	if (heard) store.offline = true;
 	if (result.pulledRows > 0 || result.pulledFolders > 0) requestReconcile(sourceId);
 	if (result.stuck.length) console.error('notes the server turned down', result.stuck);
 	const files = await syncAssets(cloud, sourceId, store).catch((e): FileSync => {
@@ -988,7 +1014,7 @@ export function syncNow(sourceId: string): Promise<SyncResult | null> {
 		})
 		.finally(() => {
 			running.delete(sourceId);
-			if (again.delete(sourceId)) requestSync(sourceId);
+			if (again.delete(sourceId)) schedule(sourceId, together ? SYNC_LIVE_MS : SYNC_DEBOUNCE_MS);
 		});
 	running.set(sourceId, run);
 	return run;
@@ -1000,25 +1026,26 @@ async function report(sourceId: string, error: unknown): Promise<void> {
 	else if (!(error instanceof Offline)) console.error('sync failed', error);
 }
 
-export function requestSync(sourceId: string, edit = false): void {
-	const alone = edit && !together;
-	if (alone && timers.has(sourceId)) return;
+function schedule(sourceId: string, wait: number): void {
 	clearTimeout(timers.get(sourceId));
 	timers.set(
 		sourceId,
-		setTimeout(
-			() => {
-				timers.delete(sourceId);
-				syncNow(sourceId).catch((e) => report(sourceId, e));
-			},
-			alone ? SYNC_ALONE_MS : SYNC_DEBOUNCE_MS
-		)
+		setTimeout(() => {
+			timers.delete(sourceId);
+			syncNow(sourceId).catch((e) => report(sourceId, e));
+		}, wait)
 	);
+}
+
+export function requestSync(sourceId: string, edit = false): void {
+	if (edit && timers.has(sourceId)) return;
+	const wait = together ? SYNC_LIVE_MS : SYNC_ALONE_MS;
+	schedule(sourceId, edit ? wait : SYNC_DEBOUNCE_MS);
 }
 
 async function requestAll(): Promise<void> {
 	const cloud = await cloudConfig();
-	for (const store of stores.values()) store.behind = true;
+	for (const store of stores.values()) store.stale = true;
 	for (const id of cloud?.sources ?? []) requestSync(id);
 	if (cloud) requestAccount(true);
 }
@@ -1684,7 +1711,6 @@ function deliver(
 		const row = listing.documents.get(id)!;
 		row.seq = Math.max(row.seq ?? 0, after);
 	}
-	store.offline = true;
 	return true;
 }
 
@@ -1693,15 +1719,10 @@ let live = false;
 let heard = false;
 let together = false;
 
-function unheard(): void {
-	heard = together = false;
-	for (const store of stores.values()) store.behind = true;
-}
-
 function hangUp(): void {
 	const ws = socket;
 	socket = null;
-	unheard();
+	heard = together = false;
 	ws?.close();
 }
 
@@ -1719,19 +1740,19 @@ async function listen(): Promise<void> {
 		}
 		if (devices) {
 			together = devices > 1;
-			if (together) for (const id of [...timers.keys()]) requestSync(id);
+			if (together) for (const id of [...timers.keys()]) schedule(id, SYNC_LIVE_MS);
 			return;
 		}
 		if (account) return requestAccount(true);
 		if (assets && stores.has(source)) stores.get(source)!.assetsStale = true;
 		const store = stores.get(source);
-		if (store && !(changes && deliver(store, cursors, changes))) store.behind = true;
+		if (store && !(changes && deliver(store, cursors, changes))) store.stale = true;
 		syncNow(source).catch((err) => report(source, err));
 	};
 	ws.onclose = () => {
 		if (socket !== ws) return;
 		socket = null;
-		unheard();
+		heard = together = false;
 		if (live) setTimeout(() => void listen(), LIVE_RETRY_MS);
 	};
 }
@@ -1743,7 +1764,10 @@ export function startCloudSync(): () => void {
 		cloudStatus.changed(sourceId);
 		requestSync(sourceId, true);
 	};
-	const offAppend = onHistoryAppend(changed);
+	const offAppend = onHistoryAppend((sourceId, docId) => {
+		stores.get(sourceId)?.grown.add(docId);
+		changed(sourceId);
+	});
 	const offReconciled = onSourceReconciled((sourceId) => requestSync(sourceId, true));
 	const offViews = onViewFileChange(changed);
 	const offAppViews = onAppViewChange(() => requestAccount(false));

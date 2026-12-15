@@ -159,9 +159,17 @@ export function hasLiveBody(docId: string): boolean {
 	return liveBodies.has(docId);
 }
 
-const appendListeners = new Set<(sourceId: string) => void>();
+export function liveBody(docId: string): string | null {
+	for (const live of liveBodies.get(docId) ?? []) {
+		const body = live.read();
+		if (body !== null) return body;
+	}
+	return null;
+}
 
-export function onHistoryAppend(cb: (sourceId: string) => void): () => void {
+const appendListeners = new Set<(sourceId: string, docId: string) => void>();
+
+export function onHistoryAppend(cb: (sourceId: string, docId: string) => void): () => void {
 	appendListeners.add(cb);
 	return () => appendListeners.delete(cb);
 }
@@ -199,7 +207,7 @@ async function changeHistory(
 		const data = toBase64(Automerge.getLastLocalChange(next)!);
 		await invoke('history_append', { sourceId: entry.sourceId, docId: ref.id, hash, data });
 		entry.doc = next;
-		for (const cb of appendListeners) cb(entry.sourceId);
+		for (const cb of appendListeners) cb(entry.sourceId, ref.id);
 	});
 	entry.chain = run.catch(() => {});
 	await run;
@@ -331,7 +339,7 @@ export async function removeHistory(ref: DocRef): Promise<void> {
 	entries.delete(ref.id);
 	if (entry) await settled(entry);
 	await invoke('history_remove', { sourceId: ref.source.id, docId: ref.id });
-	for (const cb of appendListeners) cb(ref.source.id);
+	for (const cb of appendListeners) cb(ref.source.id, ref.id);
 }
 
 interface HistoryOrphan {
@@ -369,6 +377,7 @@ async function adoptHistory({ doc_id, source_id, holder_source_id }: HistoryOrph
 	if (change) {
 		await invoke('history_append', { sourceId: holder_source_id, docId: doc_id, ...change });
 	}
+	for (const cb of appendListeners) cb(holder_source_id, doc_id);
 }
 
 void listen<HistoryOrphan>('history-orphan', (e) => {
