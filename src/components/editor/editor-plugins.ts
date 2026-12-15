@@ -1,45 +1,62 @@
 /**
  * the aragonite plugins limestone's editors run with.
  *
- * A note's editor and a pdf comment's both hand EDITOR_PLUGINS to aragonite's `plugins` prop. The
- * list is built once here, not per mount, because aragonite registers plugins once for the whole
- * app and warns in dev when a remount hands it a new object under a name it already has. The latex
- * and mermaid plugins ship without katex and mermaid, so the two renderer imports pull those in.
+ * A note's editor and a pdf comment's both start from EDITOR_PLUGINS; the note editor adds its own
+ * menus and history marks on top (note-editor-plugin.ts). The latex, mermaid and code highlighting
+ * plugins ship without katex, mermaid and highlight.js, so the renderer imports pull those in.
  */
 
-import { admonitionsPlugin } from '@voithos-labs/aragonite/plugins/admonitions';
-import { detailsPlugin } from '@voithos-labs/aragonite/plugins/details';
-import { emojiPlugin } from '@voithos-labs/aragonite/plugins/emoji';
-import { footnotesPlugin } from '@voithos-labs/aragonite/plugins/footnotes';
-import { latexPlugin } from '@voithos-labs/aragonite/plugins/latex';
-import { katexRenderer } from '@voithos-labs/aragonite/plugins/latex/renderer';
-import { mermaidPlugin } from '@voithos-labs/aragonite/plugins/mermaid';
-import { mermaidRenderer } from '@voithos-labs/aragonite/plugins/mermaid/renderer';
-import { slashCommandsPlugin } from '@voithos-labs/aragonite/plugins/slash-commands';
-import { tocPlugin } from '@voithos-labs/aragonite/plugins/toc';
-import { annotationEmbedsPlugin } from './citation-embeds';
-import { wikiImageEmbedsPlugin } from './image-embeds';
-import { wikiLinksPlugin } from './wikilinks';
-import type { EditorPluginEntry } from '@voithos-labs/aragonite';
+import { grammar } from '@voithos-labs/aragonite/plugin';
+import type { PluginError, PluginsProp } from '@voithos-labs/aragonite';
+import { admonitions } from '@voithos-labs/aragonite-admonitions';
+import { details } from '@voithos-labs/aragonite-details';
+import { emoji } from '@voithos-labs/aragonite-emoji';
+import { footnotes } from '@voithos-labs/aragonite-footnotes';
+import { highlight } from '@voithos-labs/aragonite-highlight';
+import { allLanguages } from '@voithos-labs/aragonite-highlight/languages';
+import { highlightJs } from '@voithos-labs/aragonite-highlight/renderer';
+import { latex } from '@voithos-labs/aragonite-latex';
+import { katexRenderer } from '@voithos-labs/aragonite-latex/renderer';
+import { mermaid } from '@voithos-labs/aragonite-mermaid';
+import { mermaidRenderer } from '@voithos-labs/aragonite-mermaid/renderer';
+import { parrot } from '@voithos-labs/aragonite-parrot';
+import { slashCommands } from '@voithos-labs/aragonite-slash-commands';
+import { spellcheck } from '@voithos-labs/aragonite-spellcheck';
+import { toc } from '@voithos-labs/aragonite-toc';
+import { annotationEmbeds } from './citation-embeds';
+import { wikiImageEmbeds } from './image-embeds';
+import { spelling } from './spelling';
+import { wikiLinks } from './wikilinks';
 
-const annotationEmbeds = annotationEmbedsPlugin();
-
-export const EDITOR_PLUGINS: readonly EditorPluginEntry[] = [
-	admonitionsPlugin(),
-	detailsPlugin(),
-	emojiPlugin(),
-	footnotesPlugin(),
-	latexPlugin({ renderer: katexRenderer }),
-	mermaidPlugin({ renderer: mermaidRenderer }),
-	slashCommandsPlugin(),
-	tocPlugin(),
-	wikiImageEmbedsPlugin(),
+export const EDITOR_PLUGINS: PluginsProp = [
+	admonitions,
+	details,
+	emoji,
+	footnotes,
+	// every language highlight.js knows; each one loads the first time a code block names it
+	highlight({ renderer: highlightJs({ languages: allLanguages }) }),
+	latex({ renderer: katexRenderer }),
+	mermaid({ renderer: mermaidRenderer }),
+	parrot,
+	slashCommands,
+	// one dictionary for every editor, so a word added anywhere is accepted everywhere
+	spellcheck({ dictionary: spelling }),
+	toc,
+	wikiImageEmbeds,
 	annotationEmbeds,
-	wikiLinksPlugin()
+	wikiLinks
 ];
 
 /**
  * the plugins for text inside a citation card: all of them except citation cards, so a comment
  * that cites its own annotation can't nest cards forever
  */
-export const IN_CARD_PLUGINS = EDITOR_PLUGINS.filter((p) => p !== annotationEmbeds);
+export const IN_CARD_PLUGINS: PluginsProp = EDITOR_PLUGINS.filter((p) => p !== annotationEmbeds);
+
+/** reads a note that isn't open (its headings, its tags) the way its editor would */
+export const noteGrammar = grammar(EDITOR_PLUGINS);
+
+/** what both editors do with a plugin's error, the ones thrown while an editor mounts included */
+export function logPluginError(err: PluginError): void {
+	console.error('[editor plugin]', err.plugin, err.doing, err.cause);
+}

@@ -1,50 +1,48 @@
-import {
-	definePlugin,
-	registerInlineSyntax,
-	INLINE_PRIORITIES,
-	type EditorPlugin,
-	type ImageFields,
-	type InlineNode
-} from '@voithos-labs/aragonite/plugin';
+import { definePlugin, inline, type ImagePiece } from '@voithos-labs/aragonite/plugin';
+
+/** What an embed starts with, shared with the citation cards. */
+export const OPEN = '![[';
+const NEWLINE = 0x0a;
+const OPEN_PAREN = 0x28;
+const OPEN_BRACKET = 0x5b;
+const CLOSE_BRACKET = 0x5d;
 
 /**
  * Obsidian-style `![[cat.png]]` image embeds, the format limestone's older notes and imported
  * vaults use; new images are written in standard `![](…)` syntax, and this keeps the old ones
- * rendering. An embed parses into aragonite's ordinary `image` node, so the editor treats it
- * as a real image everywhere, not just visually. Two consequences: this gets first look at `!`,
- * ahead of aragonite's own image parser, so it must bow out where the two syntaxes overlap (see
- * wiki-image-embeds-scan.ts), and every edit comes back in aragonite's image shape, so
- * `rewriteImage` is what puts the `![[…]]` back.
+ * rendering. An embed reads as aragonite's ordinary image, so the editor treats it as a real image
+ * everywhere (resizing, copying), not just visually. Two consequences: this gets first look at
+ * `![[`, ahead of aragonite's own image reading, so it must bow out where the two syntaxes overlap
+ * (`![[a]](u)` is a Markdown image), and every edit comes back in aragonite's image shape, so
+ * `write` is what puts the `![[…]]` back.
  */
-export function wikiImageEmbedsPlugin(): EditorPlugin {
-	return definePlugin({
-		name: 'limestone-wiki-image-embeds',
-		setup() {
-			registerInlineSyntax('!', wikiImageEmbedNode, {
-				prefix: OPEN,
-				priority: INLINE_PRIORITIES.prefixOverride,
-				rewriteImage: rewriteWikiImageEmbed
-			});
-		}
-	});
-}
+export const wikiImageEmbed = inline<WikiImageEmbed>({
+	name: 'image',
+	label: 'Image embed',
+	prefix: OPEN,
+	match: (text, at, end) => recognizeWikiImageEmbed(text, at, end)?.end ?? -1,
+	read: (claim) => recognizeWikiImageEmbed(claim, 0, claim.length),
+	sample: '![[cat.png|300]]',
+	as: 'image',
+	// An embed names its file and nothing else, so the path doubles as the alt text.
+	image: ({ target, width }) => ({
+		src: target,
+		alt: target,
+		title: null,
+		width: width ?? null,
+		height: null
+	}),
+	write: writeWikiImageEmbed
+});
+
+export const wikiImageEmbeds = definePlugin({
+	name: 'limestone-wiki-image-embeds',
+	version: '1.0.0',
+	editor: '^0.12.0',
+	contributes: () => ({ inlines: [wikiImageEmbed] })
+});
 
 // ── Internal ────────────────────────────────────────────────────────────────
-
-function wikiImageEmbedNode(raw: string, pos: number, end: number): InlineNode | null {
-	const embed = recognizeWikiImageEmbed(raw, pos, end);
-	if (!embed) return null;
-	return {
-		kind: 'image',
-		start: embed.start,
-		end: embed.end,
-		children: [],
-		// An embed names its file and nothing else, so the path doubles as the alt text.
-		alt: embed.target,
-		url: embed.target,
-		...(embed.width !== undefined ? { width: embed.width } : {})
-	};
-}
 
 /**
  * Writes an edited embed back as `![[…]]`, returning null for anything the syntax cannot hold
@@ -52,23 +50,19 @@ function wikiImageEmbedNode(raw: string, pos: number, end: number): InlineNode |
  * visibly; quietly ignoring the field would hand back the same text, and the edit would vanish
  * with no explanation at all.
  */
-function rewriteWikiImageEmbed(source: string, fields: ImageFields): string | null {
-	// This is also called for text nested inside the node, which this plugin never produced.
-	// Rewriting that would nest `![[` inside itself.
-	if (!source.startsWith(OPEN)) return null;
-	if (fields.title !== undefined || fields.label !== undefined) return null;
-	// alt is copied from the path when parsing and never stored, so what comes back here is
+function writeWikiImageEmbed(image: ImagePiece, embed: WikiImageEmbed): string | null {
+	if (image.title !== null) return null;
+	// alt is copied from the path when reading and never stored, so what comes back here is
 	// either the new path or the old one. Anything else is real alt text, with nowhere to put it.
-	const target = recognizeWikiImageEmbed(source, 0, source.length)?.target;
-	if (fields.alt !== fields.url && fields.alt !== target) return null;
+	if (image.alt !== image.src && image.alt !== embed.target) return null;
 	// Height is dropped rather than refused: the syntax has one size slot, and keeping the width
 	// someone just dragged to serves them better than rejecting the drag.
-	return `${OPEN}${fields.url}${fields.width !== undefined ? `|${fields.width}` : ''}]]`;
+	return `${OPEN}${image.src}${image.width !== null ? `|${image.width}` : ''}]]`;
 }
 
 /**
- * Recognizes Obsidian-style image embeds: `![[cat.png]]`, `![[cat.png|300]]`. Pure, and imports
- * nothing from aragonite, so a test can call it directly.
+ * Recognizes Obsidian-style image embeds: `![[cat.png]]`, `![[cat.png|300]]`. Pure, so a test can
+ * call it directly.
  */
 
 /** One embed's span within the raw it was recognized in. */
@@ -83,16 +77,9 @@ export interface WikiImageEmbed {
 	width?: number;
 }
 
-/** What an embed starts with: the scan prefix, the plugin's trigger, and its rewrite guard. */
-export const OPEN = '![[';
-const NEWLINE = 0x0a;
-const OPEN_PAREN = 0x28;
-const OPEN_BRACKET = 0x5b;
-const CLOSE_BRACKET = 0x5d;
-
 /**
  * The embed starting at `pos` (the `!`) within `raw[pos, end)`, or null to hand the text back to
- * aragonite's own parser. Returning null matters: this runs first and wins whatever it claims,
+ * aragonite's own reading. Returning null matters: this runs first and wins whatever it claims,
  * the two syntaxes overlap (`![[a]](u)` is a valid Markdown image), and claiming wrongly is
  * silent. The text still saves, it just stops being what the author wrote.
  */

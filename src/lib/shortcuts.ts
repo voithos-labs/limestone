@@ -301,7 +301,7 @@ export function editorTakesKey(e: KeyboardEvent): boolean {
 	if (!inEditorContent(e)) return false;
 	if (appEditorShortcut(e)) return true;
 	for (const instance of mounted) {
-		if (instance.claimsChord(e)) return true;
+		if (instance.claims(e)) return true;
 	}
 	return false;
 }

@@ -7,6 +7,8 @@ use tauri::Manager;
 use tauri_plugin_fs::FsExt;
 
 mod commands;
+#[cfg(target_os = "linux")]
+mod linux_frame;
 mod services;
 
 const SCHEMA: &str = include_str!("../sql/schema.sql");
@@ -140,7 +142,22 @@ pub fn run() {
                     .enable_clipboard_access();
             #[cfg(any(windows, target_os = "macos"))]
             let main_builder = main_builder.transparent(true);
-            main_builder.build()?.show()?;
+            #[cfg(target_os = "linux")]
+            let framed = linux_frame::supported();
+            #[cfg(target_os = "linux")]
+            let main_builder = if framed {
+                main_builder
+                    .transparent(true)
+                    .on_page_load(|window, _| linux_frame::sync_page(&window))
+            } else {
+                main_builder
+            };
+            let main_window = main_builder.build()?;
+            #[cfg(target_os = "linux")]
+            if framed {
+                linux_frame::apply(&main_window)?;
+            }
+            main_window.show()?;
 
             #[cfg(desktop)]
             {
@@ -311,6 +328,8 @@ pub fn run() {
             commands::settings_commands::get_secret,
             commands::settings_commands::set_secret,
             commands::settings_commands::delete_secret,
+            commands::spelling_commands::read_spelling_words,
+            commands::spelling_commands::add_spelling_word,
             commands::window_commands::set_mica,
             commands::document_commands::read_document,
             commands::document_commands::read_document_bytes,

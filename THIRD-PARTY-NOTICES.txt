@@ -3829,7 +3829,7 @@ NPM PACKAGES
 
 @napi-rs/canvas-linux-x64-gnu 1.1.1
   License: MIT
-  Source:  https://registry.npmjs.org/@napi-rs/canvas-linux-x64-gnu/-/canvas-linux-x64-gnu-1.1.1.tgz
+  Source:  https://github.com/Brooooooklyn/canvas
   Full text: [L-750260c3]
 
 @napi-rs/canvas-linux-x64-musl 1.1.1
@@ -3844,7 +3844,7 @@ NPM PACKAGES
 
 @napi-rs/canvas-win32-x64-msvc 1.1.1
   License: MIT
-  Source:  https://github.com/Brooooooklyn/canvas
+  Source:  https://registry.npmjs.org/@napi-rs/canvas-win32-x64-msvc/-/canvas-win32-x64-msvc-1.1.1.tgz
   Full text: [L-750260c3]
 
 @sveltejs/acorn-typescript 1.0.13

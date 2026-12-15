@@ -2644,6 +2644,7 @@ dependencies = [
  "blake3",
  "chrono",
  "globset",
+ "gtk",
  "image",
  "jwalk",
  "keyring",
