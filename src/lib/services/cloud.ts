@@ -83,6 +83,7 @@ type Saved = SyncState & Partial<At>;
 const SYNC_DEBOUNCE_MS = 1000; // fuck w this for live, I think around 100ms is what google docs uses
 const SYNC_ALONE_MS = 5000;
 const SYNC_LIVE_MS = 100;
+const SYNC_DEEP_POLLS = 5;
 const SYNC_POLL_MS = 60_000; // backup poll rate
 const LIVE_RETRY_MS = 10_000;
 const REQUEST_MS = 60_000;
@@ -1053,11 +1054,14 @@ export function requestSync(sourceId: string, edit = false): void {
 	schedule(sourceId, edit ? wait : SYNC_DEBOUNCE_MS);
 }
 
-async function requestAll(): Promise<void> {
+async function requestAll(deep = true): Promise<void> {
 	const cloud = await cloudConfig();
-	for (const store of stores.values()) store.stale = store.assetsLook = true;
+	for (const store of stores.values()) {
+		store.assetsLook = true;
+		if (deep) store.stale = true;
+	}
 	for (const id of cloud?.sources ?? []) requestSync(id);
-	if (cloud) requestAccount(true);
+	if (cloud) requestAccount(deep, true);
 }
 
 /* ----------------------- Account: views and settings ---------------------- */
@@ -1124,6 +1128,14 @@ async function syncSettings(
 	const defaults = flatSettings(await invoke<object>('get_default_settings'));
 	const mine = Object.fromEntries(Object.entries(all).filter(([k, v]) => !equal(v, defaults[k])));
 	if (!full && record.settings && equal(mine, record.settings.base)) return;
+	if (!full && record.settings) {
+		const put = await send(cloud, 'PUT', '/settings', { config: mine, rev: record.settings.rev });
+		if (!put.ok && put.status !== 409) throw new Error(`settings push failed with ${put.status}`);
+		if (put.ok) {
+			record.settings = { rev: (await put.json()).rev, base: mine };
+			return keep();
+		}
+	}
 
 	for (let tries = 0; tries < VIEW_TRIES; tries++) {
 		const res = await call(cloud, '/settings');
@@ -1156,7 +1168,7 @@ async function syncSettings(
 	}
 }
 
-async function syncAccount(cloud: CloudConfig, full: boolean): Promise<void> {
+async function syncAccount(cloud: CloudConfig, full: boolean, join: boolean): Promise<void> {
 	const text = await invoke<string | null>('account_sync_read');
 	let record: AccountRecord | null = text ? JSON.parse(text) : null;
 	if (record?.account !== cloud.account) record = { account: cloud.account, views: {}, files: [] };
@@ -1165,7 +1177,7 @@ async function syncAccount(cloud: CloudConfig, full: boolean): Promise<void> {
 	const failed = await syncViews(cloud, kept, keep, full).catch((e) => e);
 	if (failed instanceof SignedOut || failed instanceof Unconfirmed) throw failed;
 	await syncSettings(cloud, kept, keep, full);
-	if (full) await joinMissing(cloud, kept, keep);
+	if (join) await joinMissing(cloud, kept, keep);
 	if (failed) throw failed;
 }
 
@@ -1225,12 +1237,16 @@ async function syncViews(
 	);
 	if (!full && !edited && !unsent) return;
 
-	const listing = await call(cloud, '/views');
-	if (!listing.ok) throw new Error(`view listing failed with ${listing.status}`);
 	type Remote = { config: ViewConfig | null; rev: number };
-	const remote = new Map<string, Remote>(
-		((await listing.json()).views as (Remote & { id: string })[]).map((v) => [v.id, v])
-	);
+	const remote = new Map<string, Remote>();
+	if (full) {
+		const listing = await call(cloud, '/views');
+		if (!listing.ok) throw new Error(`view listing failed with ${listing.status}`);
+		for (const v of (await listing.json()).views as (Remote & { id: string })[])
+			remote.set(v.id, v);
+	} else {
+		for (const [id, v] of Object.entries(saved)) remote.set(id, { config: v.base, rev: v.rev });
+	}
 
 	let replaced = false;
 	const write = async (id: string, config: ViewConfig | null) => {
@@ -1320,9 +1336,11 @@ async function syncViews(
 let accountTimer: ReturnType<typeof setTimeout> | undefined;
 let accountRun: Promise<void> | null = null;
 let accountWanted: boolean | null = null;
+let joinWanted = false;
 
-function requestAccount(full: boolean): void {
+function requestAccount(full: boolean, join = full): void {
 	accountWanted = full || accountWanted === true;
+	joinWanted ||= join;
 	clearTimeout(accountTimer);
 	accountTimer = setTimeout(() => void syncAccountNow(), SYNC_DEBOUNCE_MS);
 }
@@ -1330,9 +1348,11 @@ function requestAccount(full: boolean): void {
 export function syncAccountNow(): Promise<void> {
 	if (accountRun) return accountRun;
 	const full = accountWanted ?? true;
+	const join = full || joinWanted;
 	accountWanted = null;
+	joinWanted = false;
 	accountRun = cloudConfig()
-		.then((cloud) => (cloud ? syncAccount(cloud, full) : undefined))
+		.then((cloud) => (cloud ? syncAccount(cloud, full, join) : undefined))
 		.catch((e) => {
 			if (e instanceof SignedOut) return forget();
 			if (!(e instanceof Unconfirmed || e instanceof Offline))
@@ -1787,7 +1807,11 @@ export function startCloudSync(): () => void {
 	const offViews = onViewFileChange(changed);
 	const offAppViews = onAppViewChange(() => requestAccount(false));
 	const offSettings = onSettingChange(() => requestAccount(false));
-	const poll = setInterval(() => void requestAll(), SYNC_POLL_MS);
+	let polls = 0;
+	const poll = setInterval(
+		() => void requestAll(!heard || ++polls % SYNC_DEEP_POLLS === 0),
+		SYNC_POLL_MS
+	);
 	live = true;
 	void noteAccount();
 	void requestAll();
