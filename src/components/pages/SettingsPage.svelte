@@ -2162,8 +2162,8 @@
 									<div class="row-info">
 										<span class="row-label">Sync settings</span>
 										<span class="row-desc">
-											Theme, editor and general preferences follow your account.<br />
-											Shortcuts, window style and interface scale stay on this device.
+											Shortcuts and general preferences follow your account.<br />
+											Mode, accent, text size, widths, window style and scale stay on this device.
 										</span>
 									</div>
 									<div class="row-control">

@@ -1119,11 +1119,19 @@ const LOCAL_SETTINGS = [
 	'cloud',
 	'sync',
 	'version',
-	'shortcuts',
 	'indexing',
 	'appearance.mica',
 	'appearance.window_style',
 	'appearance.ui_scale_percent'
+];
+
+const WHOLE_SETTINGS = ['shortcuts'];
+const SEED_SETTINGS = [
+	'appearance.mode',
+	'appearance.accent',
+	'appearance.max_page_width',
+	'appearance.max_view_width',
+	'editor.font_size'
 ];
 
 const VIEW_FILE = /^[0-9a-f]{64}(\.[a-z0-9]+)?$/;
@@ -1148,7 +1156,8 @@ function flatSettings(value: object, prefix = '', out: ViewConfig = {}): ViewCon
 	for (const [name, v] of Object.entries(value)) {
 		const key = prefix + name;
 		if (LOCAL_SETTINGS.includes(key)) continue;
-		if (v && typeof v === 'object' && !Array.isArray(v)) flatSettings(v, `${key}.`, out);
+		const nested = v && typeof v === 'object' && !Array.isArray(v) && !WHOLE_SETTINGS.includes(key);
+		if (nested) flatSettings(v, `${key}.`, out);
 		else out[key] = v;
 	}
 	return out;
@@ -1184,7 +1193,16 @@ async function syncSettings(
 		if (saved && !behind && equal(mine, saved.base)) return;
 		let merged = mine;
 		if (!saved) merged = { ...mine, ...theirs.config };
-		else if (behind) merged = mergeKeys(mine, saved.base, theirs.config);
+		else if (behind) {
+			merged = mergeKeys(mine, saved.base, theirs.config);
+			for (const key of WHOLE_SETTINGS) {
+				const part = (from: ViewConfig) => (from[key] ?? {}) as Record<string, unknown>;
+				const whole = mergeKeys(part(mine), part(saved.base), part(theirs.config));
+				if (Object.keys(whole).length) merged[key] = whole;
+				else delete merged[key];
+			}
+		}
+		const held = saved ? SEED_SETTINGS : [];
 		let rev = theirs.rev;
 		if (!equal(merged, theirs.config)) {
 			const put = await send(cloud, 'PUT', '/settings', { config: merged, rev });
@@ -1193,14 +1211,19 @@ async function syncSettings(
 			rev = (await put.json()).rev;
 		}
 		const differing = [...new Set([...Object.keys(mine), ...Object.keys(merged)])].filter(
-			(key) => !equal(mine[key], merged[key])
+			(key) => !held.includes(key) && !equal(mine[key], merged[key])
 		);
 		for (const key of differing) {
 			if (key in merged) await invoke('set_setting_global', { key, value: merged[key] });
 			else await invoke('reset_setting_global', { key });
 		}
 		if (differing.length) await appSettings?.load();
-		record.settings = { rev, base: merged };
+		const base = { ...merged };
+		for (const key of held) {
+			if (key in mine) base[key] = mine[key];
+			else delete base[key];
+		}
+		record.settings = { rev, base };
 		await keep();
 		return;
 	}
