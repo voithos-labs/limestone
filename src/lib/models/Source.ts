@@ -38,6 +38,10 @@ export async function listSources(): Promise<Source[]> {
 	return await invoke<Source[]>('get_sources');
 }
 
+export async function externalSync(path: string): Promise<string | null> {
+	return await invoke<string | null>('external_sync', { path });
+}
+
 export async function getDefaultSourceId(): Promise<string | null> {
 	return await invoke<string | null>('get_default_source_id');
 }

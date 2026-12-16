@@ -19,6 +19,7 @@
 	} from '#lib/models/Settings.svelte.js';
 	import { ACCENT_PRESETS, resolveAccent } from '#lib/services/theme.svelte.js';
 	import {
+		externalSync,
 		getDefaultSourceId,
 		listSources,
 		removeSource,
@@ -110,7 +111,8 @@
 		Monitor,
 		Send,
 		Cloud,
-		HardDrive
+		HardDrive,
+		TriangleAlert
 	} from '@lucide/svelte';
 	import { appDataDir } from '@tauri-apps/api/path';
 
@@ -268,8 +270,15 @@
 	let dialogMode: 'create' | 'edit' = $state('create');
 	let dialogSource: Source | null = $state(null);
 
+	let alsoSynced: Record<string, string> = $state({});
+
 	async function loadSources() {
 		sources = await listSources();
+		void Promise.all(
+			sources.map(async (s) => [s.id, await externalSync(s.path).catch(() => null)] as const)
+		).then((found) => {
+			alsoSynced = Object.fromEntries(found.filter(([, tool]) => tool)) as Record<string, string>;
+		});
 		defaultSourceId = await getDefaultSourceId();
 		for (const s of sources) countSource(s.id);
 		void loadCloudSources();
@@ -1495,6 +1504,16 @@
 								{/if}
 							</div>
 							<div class="row-control">
+								{#if alsoSynced[s.id] && cloudStatus.synced.has(s.id)}
+									<span
+										class="also-synced"
+										title="This folder is also synced by {alsoSynced[
+											s.id
+										]}. Two sync tools on one folder can create duplicate notes."
+									>
+										<TriangleAlert size={13} strokeWidth={1.75} />
+									</span>
+								{/if}
 								<SyncMark sourceId={s.id} />
 								<span class="count">
 									{#if sourceCounts[s.id] === undefined}
@@ -2790,6 +2809,11 @@
 		font-size: 12px;
 		color: var(--color-ui-muted);
 		white-space: nowrap;
+	}
+
+	.also-synced {
+		display: inline-flex;
+		color: var(--color-ui-muted);
 	}
 
 	:not(.row.source) + .row.source {

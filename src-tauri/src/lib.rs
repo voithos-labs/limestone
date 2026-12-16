@@ -296,6 +296,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::source_commands::get_sources,
             commands::source_commands::is_empty_dir,
+            commands::source_commands::external_sync,
             commands::source_commands::is_source_folder,
             commands::source_commands::get_source_by_id,
             commands::source_commands::update_source,

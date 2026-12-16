@@ -214,6 +214,85 @@ pub fn check_sources(app: AppHandle) -> Vec<(String, bool)> {
         .collect()
 }
 
+fn folded(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase()
+}
+
+fn dropbox_roots(home: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![home.join("Dropbox")];
+    let files = ["APPDATA", "LOCALAPPDATA"]
+        .iter()
+        .filter_map(|v| std::env::var_os(v))
+        .map(|dir| PathBuf::from(dir).join("Dropbox").join("info.json"))
+        .chain([home.join(".dropbox").join("info.json")]);
+    for file in files {
+        let Ok(text) = std::fs::read_to_string(file) else {
+            continue;
+        };
+        let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        for account in json.as_object().into_iter().flat_map(|o| o.values()) {
+            if let Some(path) = account.get("path").and_then(|p| p.as_str()) {
+                roots.push(PathBuf::from(path));
+            }
+        }
+    }
+    roots
+}
+
+#[tauri::command(async)]
+pub fn external_sync(path: String) -> Option<&'static str> {
+    let dir = Path::new(&path);
+    if [".tmp.driveupload", ".tmp.drivedownload"]
+        .iter()
+        .any(|m| dir.join(m).is_dir())
+    {
+        return Some("Google Drive");
+    }
+    let here = folded(dir);
+    let under = |root: &Path| {
+        let root = folded(root);
+        !root.is_empty() && (here == root || here.starts_with(&format!("{root}/")))
+    };
+    if ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"]
+        .iter()
+        .filter_map(|v| std::env::var_os(v))
+        .any(|root| under(Path::new(&root)))
+    {
+        return Some("OneDrive");
+    }
+    let mut parts = here.split('/');
+    if parts.next().is_some_and(|d| d.ends_with(':'))
+        && parts
+            .next()
+            .is_some_and(|d| d == "my drive" || d == "shared drives")
+    {
+        return Some("Google Drive");
+    }
+    let home = PathBuf::from(std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?);
+    if under(&home.join("iCloudDrive")) || under(&home.join("Library").join("Mobile Documents")) {
+        return Some("iCloud Drive");
+    }
+    if dropbox_roots(&home).iter().any(|root| under(root)) {
+        return Some("Dropbox");
+    }
+    let mounts = folded(&home.join("Library").join("CloudStorage"));
+    let mount = here.strip_prefix(&format!("{mounts}/"))?;
+    [
+        ("onedrive", "OneDrive"),
+        ("googledrive", "Google Drive"),
+        ("dropbox", "Dropbox"),
+        ("box", "Box"),
+    ]
+    .iter()
+    .find(|(prefix, _)| mount.starts_with(prefix))
+    .map(|(_, name)| *name)
+}
+
 #[tauri::command]
 pub fn is_empty_dir(path: String) -> bool {
     match std::fs::read_dir(&path) {
