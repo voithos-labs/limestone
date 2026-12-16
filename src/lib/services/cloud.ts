@@ -239,6 +239,9 @@ class SourceStore implements SyncStore {
 	epoch: number | null = null;
 	assets = new Set<string>();
 	assetsStale = true;
+	assetsLook = false;
+	files: FileSync = 'ok';
+	hold: { why: 'full' | 'paused'; until: number } | null = null;
 	covers = new Set<string>();
 	private source: Promise<Source> | null = null;
 	listing: Listing | null = null;
@@ -748,7 +751,15 @@ interface RemoteAsset extends AssetStat {
 	older: string[];
 }
 
+interface AssetEntry {
+	hash: string;
+	mtime?: number;
+	size?: number;
+}
+
 const FILE_RANK: FileSync[] = ['ok', 'failed', 'paused', 'large', 'full'];
+const MAX_ASSET_BYTES = 100 * 1024 * 1024;
+const ASSET_HOLD_MS = 15 * 60_000;
 
 async function syncAssets(
 	cloud: CloudConfig,
@@ -759,8 +770,11 @@ async function syncAssets(
 	const worse = (next: FileSync) => {
 		if (FILE_RANK.indexOf(next) > FILE_RANK.indexOf(outcome)) outcome = next;
 	};
-	const refused = (status: number) =>
-		worse(status === 507 ? 'full' : status === 429 ? 'paused' : 'failed');
+	const refused = (status: number) => {
+		const why = status === 507 ? 'full' : status === 429 ? 'paused' : 'failed';
+		if (why !== 'failed') store.hold = { why, until: Date.now() + ASSET_HOLD_MS };
+		worse(why);
+	};
 	const paths = async (query: string) =>
 		new Set((await select<{ rel_path: string }>(query, [sourceId])).map((r) => r.rel_path));
 	const linked = await paths(
@@ -775,7 +789,24 @@ async function syncAssets(
 	for (const relPath of linked) wanted.add(relPath);
 	const pending = [...wanted].filter((p) => !store.assets.has(p));
 	const dropped = [...store.assets].filter((p) => !wanted.has(p));
-	if (!pending.length && !dropped.length && !store.assetsStale) return outcome;
+	const look = store.assetsLook;
+	store.assetsLook = false;
+	if (!pending.length && !dropped.length && !store.assetsStale && !look) return store.files;
+
+	const saved = await invoke<Record<string, string | AssetEntry>>('sync_assets', { sourceId });
+	const synced: Record<string, AssetEntry> = Object.fromEntries(
+		Object.entries(saved).map(([p, e]) => [p, typeof e === 'string' ? { hash: e } : e])
+	);
+	const stat = (relPath: string) => invoke<AssetStat | null>('asset_stat', { sourceId, relPath });
+	const timesOf = (relPaths: string[]) =>
+		invoke<Record<string, [number, number]>>('asset_times', { sourceId, relPaths });
+	const times = await timesOf([...wanted]);
+	const fresh = (p: string) =>
+		!!times[p] && synced[p]?.mtime === times[p][0] && synced[p].size === times[p][1];
+	const hold = store.hold && store.hold.until > Date.now() ? store.hold.why : null;
+	const moved =
+		!hold && [...wanted].some((p) => !!times[p] && !fresh(p) && times[p][1] <= MAX_ASSET_BYTES);
+	if (!pending.length && !dropped.length && !store.assetsStale && !moved) return store.files;
 
 	const post = (path: string, body: unknown) => send(cloud, 'POST', path, body);
 	const listing = await call(cloud, `/sources/${sourceId}/assets`);
@@ -783,15 +814,16 @@ async function syncAssets(
 	const remote = new Map<string, RemoteAsset>(
 		((await listing.json()).assets as RemoteAsset[]).map((a) => [a.rel_path, a])
 	);
-	const synced = await invoke<Record<string, string>>('sync_assets', { sourceId });
-	const stat = (relPath: string) => invoke<AssetStat | null>('asset_stat', { sourceId, relPath });
+	const settled = (p: string) => fresh(p) && remote.get(p)?.hash === synced[p].hash;
+	const uploads = (p: string) =>
+		!!times[p] && !fresh(p) && (!remote.has(p) || remote.get(p)!.hash === synced[p]?.hash);
 
 	const release: string[] = [];
 	const incoming: string[] = [];
 	for (const a of remote.values()) {
 		if (a.released || wanted.has(a.rel_path)) continue;
 		if (!a.loose) release.push(a.rel_path);
-		else if (!synced[a.rel_path]) incoming.push(a.rel_path);
+		else if (!synced[a.rel_path]?.hash) incoming.push(a.rel_path);
 		else if (!(await stat(a.rel_path))) release.push(a.rel_path);
 	}
 	const keep = [...remote.values()]
@@ -805,37 +837,55 @@ async function syncAssets(
 	for (const relPath of dropped) store.assets.delete(relPath);
 
 	const behind = [...wanted].filter(
-		(p) =>
-			store.assetsStale && store.assets.has(p) && remote.has(p) && remote.get(p)!.hash !== synced[p]
+		(p) => store.assets.has(p) && !settled(p) && (remote.has(p) || !!times[p])
 	);
 	store.assetsStale = false;
-	let recorded = false;
+	const done = new Map<string, string>();
 	for (const relPath of [...pending, ...behind, ...incoming]) {
+		const listed = wanted.has(relPath);
+		if (listed && settled(relPath)) {
+			store.assets.add(relPath);
+			continue;
+		}
+		const large = uploads(relPath) && times[relPath][1] > MAX_ASSET_BYTES;
+		const held = hold === 'paused' || (hold === 'full' && uploads(relPath));
+		if (large || held) {
+			worse(large ? 'large' : hold!);
+			if (listed) store.assets.add(relPath);
+			continue;
+		}
 		try {
 			const hash = await syncAsset(relPath, remote.get(relPath));
 			if (hash === null) continue;
-			if (wanted.has(relPath)) store.assets.add(relPath);
-			if (hash && synced[relPath] !== hash) {
-				synced[relPath] = hash;
-				recorded = true;
-			}
+			if (listed) store.assets.add(relPath);
+			if (hash) done.set(relPath, hash);
 		} catch (e) {
 			worse('failed');
 			if (!(e instanceof Offline)) console.error('asset sync failed', relPath, e);
 		}
 	}
+	const now = done.size ? await timesOf([...done.keys()]) : {};
+	let recorded = false;
+	for (const [relPath, hash] of done) {
+		const [mtime, size] = now[relPath] ?? [];
+		const was = synced[relPath];
+		if (was?.hash === hash && was.mtime === mtime && was.size === size) continue;
+		synced[relPath] = { hash, mtime, size };
+		recorded = true;
+	}
 	if (recorded) await invoke('sync_assets_save', { sourceId, state: synced });
-	return outcome;
+	return (store.files = outcome);
 
 	async function syncAsset(
 		relPath: string,
 		theirs: RemoteAsset | undefined
 	): Promise<string | null> {
-		const mine = await stat(relPath);
+		const known = fresh(relPath) && synced[relPath].hash;
+		const mine = known ? { hash: known, size: times[relPath][1] } : await stat(relPath);
 		if (!mine && !theirs) return null;
 		if (!mine && theirs!.released && !linked.has(relPath)) return '';
 		if (mine && theirs && mine.hash === theirs.hash) return mine.hash;
-		const last = synced[relPath];
+		const last = synced[relPath]?.hash;
 		if (mine && (!theirs || (mine.hash !== last && theirs.hash === last)))
 			return upload(relPath, mine);
 
@@ -843,7 +893,7 @@ async function syncAssets(
 		const from = mine
 			? undefined
 			: Object.keys(synced).find(
-					(p) => synced[p] === hash && (!wanted.has(p) || remote.get(p)?.released)
+					(p) => synced[p].hash === hash && (!wanted.has(p) || remote.get(p)?.released)
 				);
 		if (from && (await stat(from))?.hash === hash) {
 			if (await invoke<boolean>('asset_move', { sourceId, from, to: relPath })) {
@@ -1005,7 +1055,7 @@ export function requestSync(sourceId: string, edit = false): void {
 
 async function requestAll(): Promise<void> {
 	const cloud = await cloudConfig();
-	for (const store of stores.values()) store.stale = true;
+	for (const store of stores.values()) store.stale = store.assetsLook = true;
 	for (const id of cloud?.sources ?? []) requestSync(id);
 	if (cloud) requestAccount(true);
 }
@@ -1422,6 +1472,11 @@ export async function clearStorageTrash(): Promise<number> {
 	if (!cloud) return 0;
 	const res = await call(cloud, '/account/storage/trash', { method: 'DELETE' });
 	if (!res.ok) throw new Error(`clearing the trash answered ${res.status}`);
+	for (const store of stores.values()) {
+		store.hold = null;
+		store.assetsStale = true;
+	}
+	void requestAll();
 	return (await res.json()).freed;
 }
 

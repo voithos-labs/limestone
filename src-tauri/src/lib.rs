@@ -370,6 +370,7 @@ pub fn run() {
             commands::asset_commands::import_source_asset_bytes,
             commands::asset_commands::delete_source_asset,
             commands::asset_commands::asset_stat,
+            commands::asset_commands::asset_times,
             commands::asset_commands::asset_upload,
             commands::asset_commands::asset_download,
             commands::asset_commands::asset_set_aside,

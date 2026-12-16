@@ -265,6 +265,23 @@ pub async fn asset_stat(
     }))
 }
 
+#[tauri::command(async)]
+pub fn asset_times(
+    app: AppHandle,
+    source_id: Uuid,
+    rel_paths: Vec<String>,
+) -> Result<std::collections::HashMap<String, (i64, u64)>, OpError> {
+    let source = find_source(&app, source_id).map_err(|_| OpError::new("source_missing"))?;
+    Ok(rel_paths
+        .into_iter()
+        .filter_map(|rel_path| {
+            let path = resolve_in_source(&source.path, &rel_path).ok()?;
+            let size = std::fs::metadata(&path).ok().filter(|m| m.is_file())?.len();
+            Some((rel_path, (crate::services::fs::mtime_ms(&path)?, size)))
+        })
+        .collect())
+}
+
 #[tauri::command]
 pub async fn asset_upload(
     app: AppHandle,
