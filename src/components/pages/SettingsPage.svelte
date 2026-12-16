@@ -70,6 +70,7 @@
 	import FolderStyleTiles from '../ui/FolderStyleTiles.svelte';
 	import { updater } from '#lib/services/updater.svelte.js';
 	import Menu from '../ui/Menu.svelte';
+	import { open as openDialog } from '@tauri-apps/plugin-dialog';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import type { MenuEntry, MenuItem } from '#lib/overlays.svelte.js';
 	import type Session from '#lib/models/Session.svelte.js';
@@ -112,7 +113,9 @@
 		Send,
 		Cloud,
 		HardDrive,
-		TriangleAlert
+		TriangleAlert,
+		Trash2,
+		FolderOpen
 	} from '@lucide/svelte';
 	import { appDataDir } from '@tauri-apps/api/path';
 
@@ -297,11 +300,47 @@
 		cloudSources = cloudStatus.signedIn ? await listCloudSources().catch(() => []) : [];
 	}
 
-	async function addToDevice(c: CloudSource) {
+	let cloudMenuOpen = $state(false);
+	let cloudMenuAnchor: HTMLElement | null = $state(null);
+	let menuCloud: CloudSource | null = $state(null);
+	const cloudMenuItems: MenuEntry[] = [
+		{ value: 'add', label: 'Add to this device', icon: HardDrive },
+		{ value: 'folder', label: 'Add to a folder…', icon: FolderOpen },
+		{ kind: 'divider' },
+		{ value: 'delete', label: 'Delete from cloud', icon: Trash2, danger: true }
+	];
+
+	function openCloudMenu(c: CloudSource, e: MouseEvent) {
+		menuCloud = c;
+		cloudMenuAnchor = e.currentTarget as HTMLElement;
+		cloudMenuOpen = true;
+	}
+
+	async function onCloudMenu(value: string) {
+		cloudMenuOpen = false;
+		const c = menuCloud;
+		if (!c) return;
+		if (value === 'add') return addToDevice(c);
+		if (value === 'folder') {
+			const path = await openDialog({ directory: true, multiple: false });
+			if (typeof path === 'string') await addToDevice(c, path);
+			return;
+		}
+		const name = c.title || 'Untitled';
+		askSource({
+			title: `Delete ${name} from all your devices?`,
+			body: `${name} is removed from your account. Other devices move their copy to their ${BIN}, or keep it and stop syncing if it has unsynced changes or sits in a folder you chose.`,
+			action: 'Delete',
+			danger: true,
+			run: () => deleteCloudSource(c.id)
+		});
+	}
+
+	async function addToDevice(c: CloudSource, path?: string) {
 		sourceError = '';
 		adding = c.id;
 		try {
-			await joinCloudSource(c);
+			await joinCloudSource(c, path);
 		} catch (e) {
 			sourceError = describeError(e, "That source couldn't be added to this device.");
 		}
@@ -1536,9 +1575,9 @@
 						<p class="empty">No sources yet</p>
 					{/each}
 				</section>
-				{#if offDevice.length}
+				{#if cloudStatus.signedIn}
 					<section class="group">
-						{@render groupHead('On your account')}
+						{@render groupHead('Cloud sources')}
 						{#each offDevice as c (c.id)}
 							<div class="row source">
 								<span class="source-icon"><Cloud size={14} strokeWidth={1.75} /></span>
@@ -1555,8 +1594,18 @@
 									>
 										{adding === c.id ? 'Adding…' : 'Add to this device'}
 									</button>
+									<button
+										class="icon-btn"
+										type="button"
+										title="More"
+										onclick={(e) => openCloudMenu(c, e)}
+									>
+										<EllipsisVertical size={14} strokeWidth={1.75} />
+									</button>
 								</div>
 							</div>
+						{:else}
+							<p class="empty">Every cloud source is on this device</p>
 						{/each}
 					</section>
 				{/if}
@@ -1960,6 +2009,14 @@
 	selected={openSelectValue}
 	onSelect={onSelectMenu}
 	minWidth={148}
+/>
+
+<Menu
+	bind:open={cloudMenuOpen}
+	anchor={cloudMenuAnchor}
+	items={cloudMenuItems}
+	onSelect={onCloudMenu}
+	minWidth={180}
 />
 
 <SourceMenu
