@@ -1481,9 +1481,11 @@ export async function signOut(): Promise<void> {
 	await forget(false);
 }
 
-export async function cloudAccount(): Promise<{ url: string; email: string } | null> {
+export async function cloudAccount(): Promise<{ url: string; email: string; id: string } | null> {
 	const cloud = await cloudSetting();
-	return cloud?.url && cloud.token ? { url: cloud.url, email: cloud.email ?? '' } : null;
+	if (!cloud?.url || !cloud.token) return null;
+	const email = cloud.email ?? '';
+	return { url: cloud.url, email, id: cloud.id ?? email };
 }
 
 export interface AccountStatus {

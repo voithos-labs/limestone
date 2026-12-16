@@ -71,6 +71,8 @@
 	import DeleteAccountDialog from '../dialogs/DeleteAccountDialog.svelte';
 	import Toggle from '../ui/Toggle.svelte';
 	import SyncMark from '../ui/SyncMark.svelte';
+	import Avatar from '../ui/Avatar.svelte';
+	import ProfileDialog from '../dialogs/ProfileDialog.svelte';
 	import FolderStyleTiles from '../ui/FolderStyleTiles.svelte';
 	import { updater } from '#lib/services/updater.svelte.js';
 	import Menu from '../ui/Menu.svelte';
@@ -503,14 +505,13 @@
 	type AuthMode =
 		'sign-in' | 'sign-up' | 'reset-request' | 'reset-code' | 'code-request' | 'code-enter';
 
-	let account = $state<{ url: string; email: string } | null>(null);
+	let account = $state<{ url: string; email: string; id: string } | null>(null);
 	let accountLoaded = $state(false);
 	let status = $state<AccountStatus | null>(null);
 	let statusError = $state('');
 	let authMode = $state<AuthMode>('code-request');
-	let nameDraft = $state('');
+	let nameOpen = $state(false);
 	let nameSaved = $state('');
-	let nameError = $state('');
 	let authEmail = $state('');
 	let authPassword = $state('');
 	let authCode = $state('');
@@ -741,26 +742,14 @@
 	}
 
 	async function loadName() {
-		try {
-			nameSaved = await displayName();
-			nameDraft = nameSaved;
-			nameError = '';
-		} catch {
-			nameError = '';
-		}
+		nameSaved = await displayName().catch(() => nameSaved);
 	}
 
-	async function saveName() {
-		const next = nameDraft.trim();
-		nameDraft = next;
+	async function saveName(value: string) {
+		const next = value.trim().slice(0, 80);
 		if (next === nameSaved) return;
-		try {
-			await setDisplayName(next);
-			nameSaved = next;
-			nameError = '';
-		} catch (e) {
-			nameError = describeAuth(e);
-		}
+		await setDisplayName(next);
+		nameSaved = next;
 	}
 
 	function setAuthMode(mode: AuthMode) {
@@ -2043,17 +2032,19 @@
 					<section class="group">
 						{@render groupHead('Account')}
 						<div class="row">
-							<span class="source-icon"><UserRound size={14} strokeWidth={1.75} /></span>
+							<Avatar seed={account.id} name={nameSaved || account.email} />
 							<div class="row-info">
-								<span class="row-label">{account.email}</span>
+								<span class="row-label">{nameSaved || account.email}</span>
 								{#if statusError}
 									<span class="row-desc conflict">{statusError}</span>
 								{:else if !status}
 									<span class="row-desc">Checking account…</span>
-								{:else if !status.confirmed}
-									<span class="row-desc">Email not confirmed</span>
 								{:else}
-									<span class="row-desc">{planLabel}</span>
+									<span class="row-desc">
+										{nameSaved ? `${account.email} · ` : ''}{status.confirmed
+											? planLabel
+											: 'Email not confirmed'}
+									</span>
 								{/if}
 							</div>
 							<div class="row-control">
@@ -2063,34 +2054,21 @@
 										Retry
 									</button>
 								{/if}
+								{#if status}
+									<button
+										class="chip-btn quiet"
+										class:on-hover={!!nameSaved}
+										type="button"
+										onclick={() => (nameOpen = true)}
+									>
+										{nameSaved ? 'Edit name' : 'Add a name'}
+									</button>
+								{/if}
 								<button class="chip-btn" type="button" disabled={authBusy} onclick={signOutAction}>
 									Sign out
 								</button>
 							</div>
 						</div>
-						{#if status}
-							<div class="row">
-								<div class="row-info">
-									<span class="row-label">Display Name</span>
-									{#if nameError}
-										<span class="row-desc conflict">{nameError}</span>
-									{/if}
-								</div>
-								<div class="row-control">
-									<span class="chip-input wide name">
-										<input
-											type="text"
-											autocomplete="name"
-											placeholder="Add a name"
-											maxlength={80}
-											bind:value={nameDraft}
-											onchange={saveName}
-											onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-										/>
-									</span>
-								</div>
-							</div>
-						{/if}
 						{#if status && !status.confirmed}
 							<div class="row">
 								<div class="row-info">
@@ -2132,22 +2110,26 @@
 								</div>
 							</div>
 						{:else if status}
-							<div class="row">
-								<div class="row-info">
+							<button
+								class="row row-btn"
+								type="button"
+								title="Manage storage"
+								onclick={openStorage}
+							>
+								<span class="row-info">
 									<span class="row-label">Storage</span>
 									<span class="row-desc">
 										{byteSize(status.storage.used)} of {byteSize(status.storage.limit)} used
 									</span>
-								</div>
-								<div class="row-control">
+								</span>
+								<span class="row-control">
 									<span class="count">{storagePercent}</span>
 									<span class="progress storage">
 										<span class="progress-bar" style:width="{Math.round(storageShare * 100)}%"
 										></span>
 									</span>
-									<button class="chip-btn" type="button" onclick={openStorage}>Manage</button>
-								</div>
-							</div>
+								</span>
+							</button>
 						{/if}
 					</section>
 
@@ -2229,7 +2211,7 @@
 									<div class="row-control">
 										{#if !s.current}
 											<button
-												class="chip-btn quiet"
+												class="chip-btn quiet on-hover"
 												type="button"
 												disabled={manageBusy}
 												onclick={() => endSessions(s.id)}
@@ -2350,6 +2332,16 @@
 	action={ask?.action ?? ''}
 	danger={ask?.danger}
 	onConfirm={runAsk}
+/>
+
+<ProfileDialog
+	bind:open={nameOpen}
+	seed={account?.id ?? ''}
+	name={nameSaved}
+	email={account?.email ?? ''}
+	plan={status && !status.confirmed ? 'Email not confirmed' : planLabel}
+	onSave={saveName}
+	describe={describeAuth}
 />
 
 <ChangePasswordDialog
@@ -2596,6 +2588,16 @@
 		transition: background-color 80ms ease;
 	}
 
+	.row-btn {
+		width: calc(100% + 20px);
+		border: 0;
+		background: none;
+		font: inherit;
+		color: var(--color-ui-muted);
+		text-align: left;
+		cursor: pointer;
+	}
+
 	.row:hover {
 		background: var(--row-hover-bg, rgba(127, 127, 127, 0.06));
 	}
@@ -2727,6 +2729,15 @@
 	.chip-btn.quiet {
 		background: transparent;
 		color: var(--color-ui-muted);
+	}
+
+	.chip-btn.on-hover {
+		opacity: 0;
+	}
+
+	.row:hover .chip-btn.on-hover,
+	.chip-btn.on-hover:focus-visible {
+		opacity: 1;
 	}
 
 	.chip-btn.quiet:hover:not(:disabled) {
@@ -3045,14 +3056,6 @@
 	.auth-actions .end {
 		margin-left: auto;
 		padding-right: 8px;
-	}
-
-	.chip-input.wide {
-		width: 140px;
-	}
-
-	.chip-input.wide.name {
-		width: 200px;
 	}
 
 	.auth-actions .chip-btn {

@@ -13,6 +13,7 @@
 		type Source
 	} from '#lib/models/Source.js';
 	import { relocateSource } from '#lib/services/cloud.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import { open as openDialog } from '@tauri-apps/plugin-dialog';
 	import { ChevronDown, Folder, TriangleAlert } from '@lucide/svelte';
 	import { slide } from 'svelte/transition';
@@ -39,6 +40,7 @@
 	let setAsDefault = $state(false);
 	let error = $state('');
 	let busy = $state(false);
+	let waiting = $state(false);
 	let moveTo = $state('');
 	let moveNote = $state('');
 	let joinWith: Source | null = $state(null);
@@ -187,7 +189,11 @@
 				if (setAsDefault) await setDefaultSource(created.id);
 			} else if (source) {
 				const joined = !!moveTo && guest;
-				if (moveTo) await relocateSource(source.id, moveTo, joinWith?.id, guest);
+				if (moveTo) {
+					const kept = guest && joinWith ? joinWith.id : source.id;
+					waiting = cloudStatus.sources.get(kept)?.phase === 'syncing';
+					await relocateSource(source.id, moveTo, joinWith?.id, guest);
+				}
 				if (!joined) await updateSource(source.id, config);
 			}
 			onSaved();
@@ -202,6 +208,7 @@
 						);
 		}
 		busy = false;
+		waiting = false;
 	}
 
 	function onKey(e: KeyboardEvent) {
@@ -330,7 +337,9 @@
 						: !moveTo
 							? 'Save'
 							: busy
-								? 'Moving…'
+								? waiting
+									? 'Finishing the current sync…'
+									: 'Moving…'
 								: combining
 									? 'Combine'
 									: 'Move'}
