@@ -3,17 +3,15 @@
 		SlidersHorizontal,
 		ExternalLink,
 		Star,
-		Trash2,
 		TriangleAlert,
 		Cloud,
-		CloudOff,
-		CircleMinus,
-		MonitorX
+		CloudOff
 	} from '@lucide/svelte';
 	import Menu from '../ui/Menu.svelte';
 	import type { MenuEntry } from '#lib/overlays.svelte.js';
 	import type { Source } from '#lib/models/Source.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
+	import { sourceRemovalItems } from '#lib/views/project.svelte.js';
 
 	let {
 		open = $bindable(false),
@@ -67,12 +65,7 @@
 				]
 			: []),
 		{ kind: 'divider' },
-		{
-			value: 'remove',
-			label: syncing ? 'Remove from this device' : 'Remove from Limestone',
-			icon: syncing ? MonitorX : CircleMinus
-		},
-		{ value: 'delete', label: 'Delete', icon: Trash2, danger: true }
+		...(source ? sourceRemovalItems(source.id) : [])
 	]);
 
 	function onSelect(value: string) {
@@ -83,8 +76,8 @@
 		else if (value === 'reveal') onReveal(s);
 		else if (value === 'default') onToggleDefault(s);
 		else if (value === 'sync') onToggleSync?.(s);
-		else if (value === 'remove') onRemove(s);
-		else if (value === 'delete') onDelete(s);
+		else if (value === 'remove-source') onRemove(s);
+		else if (value === 'delete-source') onDelete(s);
 	}
 </script>
 

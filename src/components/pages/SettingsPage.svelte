@@ -22,7 +22,6 @@
 		externalSync,
 		getDefaultSourceId,
 		listSources,
-		removeSource,
 		setDefaultSource,
 		sourceName,
 		type Source
@@ -41,7 +40,6 @@
 		enableCloudSync,
 		joinCloudSource,
 		listCloudSources,
-		removeSyncedSource,
 		listSessions,
 		requestPasswordReset,
 		requestSignInCode,
@@ -61,6 +59,7 @@
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import { openPath } from '@tauri-apps/plugin-opener';
 	import SourceDialog from '../dialogs/SourceDialog.svelte';
+	import SourceRemoval from '../dialogs/SourceRemoval.svelte';
 	import SourceMenu from '../dialogs/SourceMenu.svelte';
 	import ChangePasswordDialog from '../dialogs/ChangePasswordDialog.svelte';
 	import ConfirmDialog from '../dialogs/ConfirmDialog.svelte';
@@ -439,54 +438,7 @@
 		await loadSources();
 	}
 
-	function removeSourceAction(s: Source) {
-		const name = sourceName(s);
-		if (cloudStatus.synced.has(s.id)) {
-			return askSource({
-				title: `Remove ${name} from this device?`,
-				body: `It stays on your account and your other devices. The copy on this device moves to the ${BIN}.`,
-				action: 'Remove',
-				danger: false,
-				run: () => removeSyncedSource(s.id)
-			});
-		}
-		askSource({
-			title: `Remove ${name} from Limestone?`,
-			body: 'The folder and everything in it stay where they are.',
-			action: 'Remove',
-			danger: false,
-			run: () => removeSource(s.id)
-		});
-	}
-
-	function deleteSourceAction(s: Source) {
-		const name = sourceName(s);
-		const count = sourceCounts[s.id];
-		const notes =
-			count === undefined ? 'its notes' : count === 1 ? 'its 1 note' : `its ${count} notes`;
-		if (!cloudStatus.synced.has(s.id)) {
-			return askSource({
-				title: `Delete ${name}?`,
-				body: `The folder and ${notes} move to the ${BIN}.`,
-				action: 'Delete',
-				danger: true,
-				run: () => removeSource(s.id, true)
-			});
-		}
-		if (syncBlocked) {
-			sourceError = account
-				? 'Confirm your email to delete a synced source from all your devices.'
-				: 'Sign in to delete a synced source from all your devices.';
-			return;
-		}
-		askSource({
-			title: `Delete ${name} from all your devices?`,
-			body: `${name} and ${notes} are removed from your account. Other devices move their copy to their ${BIN}, or keep it and stop syncing if it has unsynced changes or sits in a folder you chose.`,
-			action: 'Delete',
-			danger: true,
-			run: () => deleteCloudSource(s.id)
-		});
-	}
+	let removal: ReturnType<typeof SourceRemoval> | undefined = $state();
 
 	async function revealSource(s: Source) {
 		try {
@@ -2031,8 +1983,17 @@
 	onToggleDefault={toggleDefaultSource}
 	{syncBlocked}
 	onToggleSync={toggleSync}
-	onRemove={removeSourceAction}
-	onDelete={deleteSourceAction}
+	onRemove={(s) => removal?.remove(s)}
+	onDelete={(s) => removal?.erase(s)}
+/>
+
+<SourceRemoval
+	bind:this={removal}
+	onDone={loadSources}
+	onError={(message) => {
+		sourceError = message;
+		void loadSources();
+	}}
 />
 
 <ConfirmDialog

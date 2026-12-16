@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { reportError } from '#lib/overlays.svelte.js';
+	import { reportError, toasts } from '#lib/overlays.svelte.js';
+	import SourceRemoval from '../dialogs/SourceRemoval.svelte';
 	import Folder, {
 		folderId,
 		folderIdSource,
@@ -24,12 +25,7 @@
 	import type EditorState from '#lib/models/EditorState.svelte.js';
 	import { TabState } from '#lib/models/EditorState.svelte.js';
 	import { foldersHidden, type SettingsState } from '#lib/models/Settings.svelte.js';
-	import {
-		listSources,
-		removeSource,
-		onSourceReconciled,
-		type Source
-	} from '#lib/models/Source.js';
+	import { listSources, onSourceReconciled, type Source } from '#lib/models/Source.js';
 	import { folderPresence, type FolderPresence } from '#lib/views/project.svelte.js';
 	import GonePage from './GonePage.svelte';
 	import type { GoneAction } from './GoneActions.svelte';
@@ -788,17 +784,10 @@
 		revealItemInDir(path ? `${src.path}/${path}` : src.path).catch(console.error);
 	}
 
+	let removal: ReturnType<typeof SourceRemoval> | undefined = $state();
+
 	async function deleteUnit() {
 		if (!view.unit) return;
-		if (unitIsRoot) {
-			try {
-				await removeSource(folderIdSource(view.unit));
-				editor.closeTab(view.id, false);
-			} catch (e) {
-				reportError(e, `${mark('source', view.slug)} couldn't be removed.`);
-			}
-			return;
-		}
 		if (unitKind === 'tag') {
 			try {
 				await Tag.delete(await Tag.fromID(view.unit));
@@ -855,6 +844,10 @@
 		if (value === 'remove-cover') removeCover();
 		if (value === 'duplicate') duplicateView();
 		if (value === 'confirm-delete') unitKind ? deleteUnit() : deleteView();
+		if (value === 'remove-source' && view.unit)
+			void getSource(folderIdSource(view.unit)).then((s) => removal?.remove(s));
+		if (value === 'delete-source' && view.unit)
+			void getSource(folderIdSource(view.unit)).then((s) => removal?.erase(s));
 		if (value === 'new-note') newNote();
 		if (value === 'rename') {
 			openDocId = null;
@@ -875,7 +868,7 @@
 			if (tab) editor.replaceViewInTab(tab, plain);
 			else editor.openView(plain);
 		} catch (e) {
-			reportError(e, `${subject} couldn't stop being a project.`);
+			reportError(e, `${subject} couldn't be removed as a project.`);
 		}
 	}
 
@@ -1075,6 +1068,12 @@
 	onPicked={(ref) => {
 		view.cover = ref;
 	}}
+/>
+
+<SourceRemoval
+	bind:this={removal}
+	onDone={() => editor.closeTab(view.id, false)}
+	onError={(message) => toasts.push(message)}
 />
 
 <style>

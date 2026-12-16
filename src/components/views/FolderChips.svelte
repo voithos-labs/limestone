@@ -234,7 +234,7 @@
 			...(isProject
 				? [
 						{
-							label: 'Stop being a project',
+							label: 'Remove project',
 							icon: Bookmark,
 							action: () => {
 								View.forUnit(f.id, f.slug)
