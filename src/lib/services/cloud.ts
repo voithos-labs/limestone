@@ -241,6 +241,7 @@ class SourceStore implements SyncStore {
 	assets = new Set<string>();
 	assetsStale = true;
 	assetsLook = false;
+	reshaped = false;
 	files: FileSync = 'ok';
 	hold: { why: 'full' | 'paused'; until: number } | null = null;
 	covers = new Set<string>();
@@ -393,6 +394,7 @@ class SourceStore implements SyncStore {
 	private async materialize(id: string): Promise<void> {
 		const row = this.fresh.get(id);
 		if (!row) return;
+		this.reshaped = true;
 		const text = await historyText(this.ref(id));
 		const source = await (this.source ??= getSource(this.sourceId));
 		const create = () =>
@@ -475,7 +477,13 @@ class SourceStore implements SyncStore {
 		const inBody = new Set(have.body.map(tagSlug));
 		const tags = want.filter((t) => !inBody.has(t));
 		if (sameSet(tags, have.metadata.map(tagSlug))) return;
-		await invoke('set_document_tags', { id, sourceId: this.sourceId, relPath: r.rel_path, tags });
+		const mtime = await invoke<number>('set_document_tags', {
+			id,
+			sourceId: this.sourceId,
+			relPath: r.rel_path,
+			tags
+		});
+		noteSelfWrite(this.sourceId, r.rel_path, mtime);
 	}
 
 	async applyRow(row: Row): Promise<void> {
@@ -484,6 +492,7 @@ class SourceStore implements SyncStore {
 		if (row.purged_at) {
 			this.fresh.delete(row.id);
 			if (!cur) return;
+			this.reshaped = true;
 			const kept = cur.deleted_at || (await (await MarkdownHandle.fromID(row.id)).delete());
 			if (kept) await invoke('purge_document', { id: row.id });
 			this.local.delete(row.id);
@@ -497,6 +506,7 @@ class SourceStore implements SyncStore {
 		}
 
 		if (row.deleted_at && !cur.deleted_at) {
+			this.reshaped = true;
 			const kept = await (await MarkdownHandle.fromID(row.id)).delete();
 			if (kept) cur.deleted_at = Date.now();
 			else this.local.delete(row.id);
@@ -519,12 +529,14 @@ class SourceStore implements SyncStore {
 			return;
 		}
 		if (cur.deleted_at) {
+			this.reshaped = true;
 			const doc = await MarkdownHandle.fromID(row.id);
 			await doc.restore((await lastHistoryText(this.ref(row.id))) ?? '', false);
 			cur.deleted_at = null;
 			cur.rel_path = doc.relPath;
 		}
 		if (row.rel_path !== cur.rel_path) {
+			this.reshaped = true;
 			await invoke('move_document', {
 				sourceId: this.sourceId,
 				relPath: cur.rel_path,
@@ -614,6 +626,7 @@ class SourceStore implements SyncStore {
 	}
 
 	async applyFolder(row: FolderRow): Promise<void> {
+		this.reshaped = true;
 		const was = this.projectDirs.get(row.id);
 		if (was !== undefined && (row.deleted_at || was !== row.rel_dir)) {
 			await invoke('view_file_remove', { sourceId: this.sourceId, relDir: was });
@@ -723,7 +736,9 @@ async function round(sourceId: string): Promise<SyncResult | null> {
 		});
 	});
 	await store.settle();
-	if (result.pulledRows > 0 || result.pulledFolders > 0) requestReconcile(sourceId);
+	if (store.reshaped || result.pulledRows > 0 || result.pulledChanges > 0)
+		requestReconcile(sourceId, store.reshaped);
+	store.reshaped = false;
 	if (result.stuck.length) console.error('notes that could not sync', result.stuck);
 	const files = await syncAssets(cloud, sourceId, store).catch((e): FileSync => {
 		if (e instanceof SignedOut || e instanceof Gone || e instanceof Unconfirmed) throw e;
@@ -1803,7 +1818,11 @@ export function startCloudSync(): () => void {
 		stores.get(sourceId)?.grown.add(docId);
 		changed(sourceId);
 	});
-	const offReconciled = onSourceReconciled((sourceId) => requestSync(sourceId, true));
+	const offReconciled = onSourceReconciled((sourceId) => {
+		const store = stores.get(sourceId);
+		if (store) store.assetsLook = true;
+		requestSync(sourceId, true);
+	});
 	const offViews = onViewFileChange(changed);
 	const offAppViews = onAppViewChange(() => requestAccount(false));
 	const offSettings = onSettingChange(() => requestAccount(false));

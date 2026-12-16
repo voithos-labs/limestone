@@ -363,7 +363,7 @@ pub async fn set_document_tags(
     source_id: String,
     rel_path: String,
     tags: Vec<String>,
-) -> Result<(), OpError> {
+) -> Result<i64, OpError> {
     let root = root_of(&app, &source_id)?;
     let full_path = resolve_in_source(&root, &rel_path).map_err(OpError::from)?;
     metadata::rewrite(&root, &id, &rel_path, |meta| {
@@ -371,7 +371,8 @@ pub async fn set_document_tags(
     })
     .map_err(OpError::from)?;
 
-    sync_file_tags(&app_data.db, &id, &full_path, tags).await
+    sync_file_tags(&app_data.db, &id, &full_path, tags).await?;
+    Ok(mtime(&full_path))
 }
 
 #[tauri::command]

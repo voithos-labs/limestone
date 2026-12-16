@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
 export interface Source {
@@ -173,6 +173,7 @@ const RECONCILE_DEBOUNCE_MS = 500;
 // cpu spike
 const FOCUS_DWELL_MS = 1000;
 const reconcileTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const reconcileScans = new Set<string>();
 
 const selfWrites = new Map<string, number>();
 
@@ -197,13 +198,15 @@ function isSelfWrite(e: FsChanged): boolean {
 	);
 }
 
-export function requestReconcile(id: string): void {
+export function requestReconcile(id: string, scan = true): void {
+	if (scan) reconcileScans.add(id);
 	clearTimeout(reconcileTimers.get(id));
 	reconcileTimers.set(
 		id,
 		setTimeout(() => {
 			reconcileTimers.delete(id);
-			void reconcileSource(id);
+			if (reconcileScans.delete(id)) void reconcileSource(id);
+			else void emit('source-reconciled', { source_id: id, skipped: 0, unreachable: false });
 		}, RECONCILE_DEBOUNCE_MS)
 	);
 }
@@ -252,6 +255,7 @@ export async function startWatching(missingSources: Set<string>): Promise<Unlist
 		clearTimeout(dwellTimer);
 		for (const timer of reconcileTimers.values()) clearTimeout(timer);
 		reconcileTimers.clear();
+		reconcileScans.clear();
 	};
 }
 
