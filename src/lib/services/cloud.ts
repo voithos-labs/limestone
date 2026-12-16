@@ -720,7 +720,7 @@ async function round(sourceId: string): Promise<SyncResult | null> {
 	});
 	await store.settle();
 	if (result.pulledRows > 0 || result.pulledFolders > 0) requestReconcile(sourceId);
-	if (result.stuck.length) console.error('notes the server turned down', result.stuck);
+	if (result.stuck.length) console.error('notes that could not sync', result.stuck);
 	const files = await syncAssets(cloud, sourceId, store).catch((e): FileSync => {
 		if (e instanceof SignedOut || e instanceof Gone || e instanceof Unconfirmed) throw e;
 		if (!(e instanceof Offline)) console.error('asset sync failed', e);
@@ -728,7 +728,7 @@ async function round(sourceId: string): Promise<SyncResult | null> {
 	});
 	cloudStatus.done(
 		sourceId,
-		result.stuck.map((s) => s.id),
+		result.stuck.map(({ id, why }) => ({ id, why })),
 		files
 	);
 	return result;
@@ -748,7 +748,7 @@ interface RemoteAsset extends AssetStat {
 	older: string[];
 }
 
-const FILE_RANK: FileSync[] = ['ok', 'failed', 'paused', 'full'];
+const FILE_RANK: FileSync[] = ['ok', 'failed', 'paused', 'large', 'full'];
 
 async function syncAssets(
 	cloud: CloudConfig,
@@ -879,7 +879,10 @@ async function syncAssets(
 		const asset = { source_id: sourceId, rel_path: relPath, hash: mine.hash };
 		const loose = !linked.has(relPath);
 		const res = await post('/assets/intent', { ...asset, size: mine.size, loose });
-		if (res.status === 413) return '';
+		if (res.status === 413) {
+			worse('large');
+			return '';
+		}
 		if (!res.ok) {
 			refused(res.status);
 			return null;

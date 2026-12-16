@@ -3,12 +3,20 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 export type SyncPhase = 'syncing' | 'synced' | 'offline' | 'error' | 'unconfirmed' | 'stopped';
 export type SyncKind = 'none' | 'local' | 'paused' | 'syncing' | 'synced' | 'attention';
 
-export type FileSync = 'ok' | 'full' | 'paused' | 'failed';
+export type FileSync = 'ok' | 'full' | 'paused' | 'failed' | 'large';
+export type StuckWhy = 'server' | 'large' | 'local';
+
+const STUCK: Record<StuckWhy, string> = {
+	server: 'The server turned this note down, so it is only on this device',
+	large: 'This note is too large to sync, so it is only on this device',
+	local:
+		'This note could not be updated on this device. Sync keeps trying: closing other apps that have it open may help.'
+};
 
 export interface SourceSync {
 	phase: SyncPhase;
 	at: number | null;
-	stuck: string[];
+	stuck: { id: string; why: StuckWhy }[];
 	files: FileSync;
 	note: string;
 }
@@ -60,7 +68,7 @@ class CloudStatus {
 		this.busy(id);
 	}
 
-	done(id: string, stuck: string[], files: FileSync): void {
+	done(id: string, stuck: { id: string; why: StuckWhy }[], files: FileSync): void {
 		this.set(id, 'synced', { at: Date.now(), stuck, files });
 	}
 
@@ -97,12 +105,13 @@ class CloudStatus {
 		if (!entry) return { kind: 'syncing', label: 'Syncing…' };
 		if (entry.phase === 'unconfirmed')
 			return { kind: 'paused', label: 'Confirm your email to start syncing' };
-		if (docId ? entry.stuck.includes(docId) : entry.stuck.length > 0) {
+		const stuck = docId ? entry.stuck.filter((s) => s.id === docId) : entry.stuck;
+		if (stuck.length) {
 			const label = docId
-				? 'The server turned this note down, so it is only on this device'
-				: entry.stuck.length === 1
-					? '1 note was turned down by the server and is only on this device'
-					: `${entry.stuck.length} notes were turned down by the server and are only on this device`;
+				? STUCK[stuck[0].why]
+				: stuck.length === 1
+					? '1 note could not sync'
+					: `${stuck.length} notes could not sync`;
 			return { kind: 'attention', label };
 		}
 		if (entry.phase === 'offline')
@@ -111,6 +120,11 @@ class CloudStatus {
 			return { kind: 'paused', label: 'Sync hit a problem. Trying again shortly.' };
 		if (entry.files === 'full')
 			return { kind: 'attention', label: 'Storage is full, so new files are only on this device' };
+		if (entry.files === 'large')
+			return {
+				kind: 'attention',
+				label: 'A file is over the 100 MB limit, so it is only on this device'
+			};
 		if (entry.files === 'paused')
 			return { kind: 'paused', label: 'File sync is paused. Notes are still syncing.' };
 		if (entry.files === 'failed')

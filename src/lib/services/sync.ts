@@ -69,8 +69,10 @@ export interface SyncResult {
 	pushes: number;
 	pulledFolders: number;
 	pushedFolders: number;
-	stuck: { id: string; error: string }[];
+	stuck: { id: string; error: string; why: Stuck }[];
 }
+
+export type Stuck = 'server' | 'large' | 'local';
 
 class Rejected extends Error {}
 
@@ -267,6 +269,18 @@ export async function syncSource(
 	};
 	const docs = new Map((await store.docs()).map((d) => [d.row.id, d]));
 	const stale = new Set<string>(); // docs whose sync state needs saving
+	const stuck = new Set<string>();
+
+	// one doc that can't be read, written or merged sits this round out, the rest carry on
+	const alone = async (id: string, work: () => Promise<void>) => {
+		if (stuck.has(id)) return;
+		try {
+			await work();
+		} catch (e) {
+			stuck.add(id);
+			result.stuck.push({ id, error: e instanceof Error ? e.message : String(e), why: 'local' });
+		}
+	};
 
 	const keys = new Map<string, string>();
 	const keyOf = (path: string) => {
@@ -319,18 +333,20 @@ export async function syncSource(
 		const id = server.id as string;
 		const doc = docs.get(id);
 		if (!doc && server.deleted_at) continue;
-		if (!doc || (server.rev as number) > (doc.sync?.rev ?? 0)) {
-			await take(id, doc?.row ?? rowOf(server), server);
-			result.pulledRows += 1;
-		}
-		const now = docs.get(id)!;
-		const cursor = now.sync!.cursor;
-		if ((server.seq as number) <= cursor || now.row.purged_at) continue;
-		since[id] = cursor;
-		if (now.row.deleted_at && !now.sync!.base?.deleted_at && !server.deleted_at) {
-			now.row = { ...now.row, deleted_at: null };
-			await store.applyRow(now.row);
-		}
+		await alone(id, async () => {
+			if (!doc || (server.rev as number) > (doc.sync?.rev ?? 0)) {
+				await take(id, doc?.row ?? rowOf(server), server);
+				result.pulledRows += 1;
+			}
+			const now = docs.get(id)!;
+			const cursor = now.sync!.cursor;
+			if ((server.seq as number) <= cursor || now.row.purged_at) return;
+			if (now.row.deleted_at && !now.sync!.base?.deleted_at && !server.deleted_at) {
+				now.row = { ...now.row, deleted_at: null };
+				await store.applyRow(now.row);
+			}
+			since[id] = cursor;
+		});
 	}
 
 	// changes
@@ -343,23 +359,27 @@ export async function syncSource(
 		const byDoc = new Map<string, typeof page.changes>();
 		for (const c of page.changes) byDoc.set(c.doc_id, [...(byDoc.get(c.doc_id) ?? []), c]);
 		await pool([...byDoc], WORKERS, async ([id, list]) => {
-			const sync = docs.get(id)!.sync!;
-			const heads = await store.applyChanges(
-				id,
-				list.map((c) => c.bytes)
-			);
-			sync.cursor = Math.max(sync.cursor, ...list.map((c) => c.seq));
-			// the server has what it had plus what it just sent. applying can record a local edit
-			// too, so the new heads only count as pushed when nothing of ours is left over
-			const known = [...new Set([...sync.pushed, ...list.map((c) => c.hash)])];
-			const pending = await store.unpushed(id, known);
-			sync.pushed = pending.changes.length ? known : heads;
-			since[id] = sync.cursor;
-			await store.saveSync(id, sync);
-			stale.delete(id);
+			await alone(id, () => pulled(id, list));
+			if (stuck.has(id)) delete since[id];
 		});
 		result.pulledChanges += page.changes.length;
 		if (!page.more) for (const id of Object.keys(asked)) delete since[id];
+	}
+	async function pulled(id: string, list: { seq: number; hash: string; bytes: string }[]) {
+		const sync = docs.get(id)!.sync!;
+		const heads = await store.applyChanges(
+			id,
+			list.map((c) => c.bytes)
+		);
+		sync.cursor = Math.max(sync.cursor, ...list.map((c) => c.seq));
+		// the server has what it had plus what it just sent. applying can record a local edit
+		// too, so the new heads only count as pushed when nothing of ours is left over
+		const known = [...new Set([...sync.pushed, ...list.map((c) => c.hash)])];
+		const pending = await store.unpushed(id, known);
+		sync.pushed = pending.changes.length ? known : heads;
+		since[id] = sync.cursor;
+		await store.saveSync(id, sync);
+		stale.delete(id);
 	}
 
 	// folders
@@ -395,8 +415,6 @@ export async function syncSource(
 		folders: { id: string; rev: number }[];
 		folder_conflicts: { id: string; reason: 'rev' | 'path'; current?: Record<string, unknown> }[];
 	}
-	const stuck = new Set<string>();
-
 	const send = async (units: Unit[], folderRows: FolderRow[]): Promise<boolean> => {
 		let res: Pushed;
 		try {
@@ -415,7 +433,8 @@ export async function syncSource(
 				return turnedDown;
 			}
 			stuck.add(units[0].id);
-			result.stuck.push({ id: units[0].id, error: e.message });
+			const why = e.message.endsWith(' 413') ? 'large' : 'server';
+			result.stuck.push({ id: units[0].id, error: e.message, why });
 			return false;
 		}
 
@@ -443,12 +462,14 @@ export async function syncSource(
 
 		for (const conflict of res.conflicts) {
 			const doc = docs.get(conflict.id)!;
-			if (conflict.reason === 'rev' && conflict.current) {
-				await take(conflict.id, doc.row, conflict.current);
-			} else {
-				doc.row = nextName(doc.row);
-				await store.applyRow(doc.row);
-			}
+			await alone(conflict.id, async () => {
+				if (conflict.reason === 'rev' && conflict.current) {
+					await take(conflict.id, doc.row, conflict.current);
+				} else {
+					doc.row = nextName(doc.row);
+					await store.applyRow(doc.row);
+				}
+			});
 		}
 		for (const { id, rev } of res.folders) {
 			const folder = folders.get(id)!;
@@ -467,14 +488,15 @@ export async function syncSource(
 	// push, again while the server turns rows down
 	for (;;) {
 		const units: Unit[] = [];
-		await pool([...docs.values()], WORKERS, async ({ row, sync }) => {
-			if (stuck.has(row.id)) return;
-			const dirty = changed(row, sync?.base ?? null);
-			const pending = await store.unpushed(row.id, sync?.pushed ?? []);
-			if (!dirty && !pending.changes.length) return;
-			const size = pending.changes.reduce((sum, c) => sum + c.bytes.length, 0);
-			units.push({ id: row.id, row: dirty ? row : null, ...pending, size });
-		});
+		await pool([...docs.values()], WORKERS, ({ row, sync }) =>
+			alone(row.id, async () => {
+				const dirty = changed(row, sync?.base ?? null);
+				const pending = await store.unpushed(row.id, sync?.pushed ?? []);
+				if (!dirty && !pending.changes.length) return;
+				const size = pending.changes.reduce((sum, c) => sum + c.bytes.length, 0);
+				units.push({ id: row.id, row: dirty ? row : null, ...pending, size });
+			})
+		);
 		const folderRows = [...folders.values()]
 			.filter((f) => !equal(f.row, f.sync?.base ?? null) && !(f.row.deleted_at && !f.sync))
 			.map((f) => f.row);
@@ -504,6 +526,6 @@ export async function syncSource(
 		);
 	}
 
-	await pool([...stale], WORKERS, (id) => store.saveSync(id, docs.get(id)!.sync!));
+	await pool([...stale], WORKERS, (id) => alone(id, () => store.saveSync(id, docs.get(id)!.sync!)));
 	return result;
 }
