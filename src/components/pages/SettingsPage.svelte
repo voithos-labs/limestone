@@ -41,6 +41,7 @@
 		enableCloudSync,
 		joinCloudSource,
 		listCloudSources,
+		syncNow,
 		listSessions,
 		requestPasswordReset,
 		requestSignInCode,
@@ -59,7 +60,8 @@
 		type CloudSource,
 		type CloudSession
 	} from '#lib/services/cloud.js';
-	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
+	import { cloudStatus, STUCK, type StuckWhy } from '#lib/services/cloudStatus.svelte.js';
+	import Doc from '#lib/models/Doc.js';
 	import { openPath } from '@tauri-apps/plugin-opener';
 	import SourceDialog from '../dialogs/SourceDialog.svelte';
 	import SourceRemoval from '../dialogs/SourceRemoval.svelte';
@@ -308,8 +310,8 @@
 	let cloudMenuAnchor: HTMLElement | null = $state(null);
 	let menuCloud: CloudSource | null = $state(null);
 	const cloudMenuItems: MenuEntry[] = [
-		{ value: 'add', label: 'Add to this device', icon: HardDrive },
-		{ value: 'folder', label: 'Add to a folder…', icon: FolderOpen },
+		{ value: 'add', label: 'Sync to this device', icon: HardDrive },
+		{ value: 'folder', label: 'Sync to a folder…', icon: FolderOpen },
 		{ kind: 'divider' },
 		{ value: 'delete', label: 'Delete from cloud', icon: Trash2, danger: true }
 	];
@@ -560,6 +562,61 @@
 			storageError = '';
 		} catch (e) {
 			storageError = describeAuth(e);
+		}
+	}
+
+	let stuckSource: Source | null = $state(null);
+	let stuckNotes: { id: string; title: string; rel_path: string; why: StuckWhy }[] = $state([]);
+	let stuckBusy = $state(false);
+
+	function stuckCount(id: string): number {
+		return cloudStatus.sources.get(id)?.stuck.length ?? 0;
+	}
+
+	async function loadStuck(s: Source) {
+		const real = cloudStatus.sources.get(s.id)?.stuck ?? [];
+		type Found = { id: string; title: string; rel_path: string };
+		const rows = await select<Found>(
+			`SELECT id, title, rel_path
+                 FROM documents
+                 WHERE source_id = ?1
+                   AND id IN (SELECT value FROM json_each(?2))`,
+			[s.id, JSON.stringify(real.map((r) => r.id))]
+		).catch(() => []);
+		const found = new Map(rows.map((r) => [r.id, r]));
+		stuckNotes = real.map(({ id, why }) => ({
+			id,
+			why,
+			title: found.get(id)?.title ?? 'Untitled note',
+			rel_path: found.get(id)?.rel_path ?? ''
+		}));
+	}
+
+	function openStuck(s: Source) {
+		stuckSource = s;
+		stuckNotes = [];
+		void loadStuck(s);
+	}
+
+	async function retryStuck() {
+		const s = stuckSource;
+		if (!s || stuckBusy) return;
+		stuckBusy = true;
+		try {
+			await syncNow(s.id);
+		} catch (e) {
+			sourceError = describeError(e, "Sync couldn't run just now.");
+		} finally {
+			stuckBusy = false;
+			if (stuckSource?.id === s.id) await loadStuck(s);
+		}
+	}
+
+	async function openStuckNote(id: string, title: string) {
+		try {
+			session.editors[0]?.openDoc(await Doc.load(id));
+		} catch (e) {
+			sourceError = describeError(e, `${title} couldn't be opened.`);
 		}
 	}
 
@@ -910,6 +967,7 @@
 	function selectSection(section: string) {
 		activeSection = section;
 		storageOpen = false;
+		stuckSource = null;
 		searchQuery = '';
 		confirmingReset = false;
 		stopCapture();
@@ -1548,6 +1606,55 @@
 						{/each}
 					</section>
 				{/each}
+			{:else if activeSection === SOURCES && stuckSource}
+				<section class="group">
+					<div class="sub-head">
+						<button
+							class="icon-btn"
+							type="button"
+							title="Back to sources"
+							onclick={() => (stuckSource = null)}
+						>
+							<ArrowLeft size={14} strokeWidth={1.75} />
+						</button>
+						<span class="sub-title">Not synced in {sourceName(stuckSource)}</span>
+					</div>
+					{#if sourceError}
+						<p class="source-error">{sourceError}</p>
+					{/if}
+					<p class="sub-note">
+						These notes are safe on this device. They are not on your other devices yet.
+					</p>
+					{#snippet retryButton()}
+						<button class="chip-btn" type="button" disabled={stuckBusy} onclick={retryStuck}>
+							<RotateCw size={13} strokeWidth={2} />
+							{stuckBusy ? 'Trying…' : 'Try again'}
+						</button>
+					{/snippet}
+					{@render groupHead(
+						stuckNotes.length === 1 ? '1 note' : `${stuckNotes.length} notes`,
+						undefined,
+						retryButton
+					)}
+					{#each stuckNotes as n (n.id)}
+						<div class="row source">
+							<span class="source-icon"><FileText size={14} strokeWidth={1.75} /></span>
+							<div class="row-info">
+								<span class="row-label">
+									<span class="file-name" title={n.rel_path}>{n.title}</span>
+								</span>
+								<span class="row-desc">{STUCK[n.why]}</span>
+							</div>
+							<div class="row-control">
+								<button class="chip-btn" type="button" onclick={() => openStuckNote(n.id, n.title)}>
+									Open
+								</button>
+							</div>
+						</div>
+					{:else}
+						<p class="empty">Everything in this source is synced</p>
+					{/each}
+				</section>
 			{:else if activeSection === SOURCES}
 				<section class="group">
 					{@render groupHead('Sources', undefined, addSourceButton)}
@@ -1583,6 +1690,11 @@
 									>
 										<TriangleAlert size={13} strokeWidth={1.75} />
 									</span>
+								{/if}
+								{#if stuckCount(s.id)}
+									<button class="chip-btn" type="button" onclick={() => openStuck(s)}>
+										{stuckCount(s.id)} not synced
+									</button>
 								{/if}
 								<SyncMark sourceId={s.id} />
 								<span class="count">
@@ -1623,7 +1735,7 @@
 										disabled={adding !== null}
 										onclick={() => addToDevice(c)}
 									>
-										{adding === c.id ? 'Adding…' : 'Add to this device'}
+										{adding === c.id ? 'Syncing…' : 'Sync to this device'}
 									</button>
 									<button
 										class="icon-btn"
@@ -2962,6 +3074,13 @@
 		align-items: center;
 		gap: 6px;
 		margin: 0 -7px 10px;
+	}
+
+	.sub-note {
+		margin: 0 0 14px;
+		font-size: 12px;
+		line-height: 1.4;
+		color: var(--color-ui-muted);
 	}
 
 	.sub-title {

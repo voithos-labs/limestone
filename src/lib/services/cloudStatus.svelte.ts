@@ -6,7 +6,7 @@ export type SyncKind = 'none' | 'local' | 'paused' | 'syncing' | 'synced' | 'att
 export type FileSync = 'ok' | 'full' | 'paused' | 'failed' | 'large';
 export type StuckWhy = 'server' | 'large' | 'local';
 
-const STUCK: Record<StuckWhy, string> = {
+export const STUCK: Record<StuckWhy, string> = {
 	server: 'The server turned this note down, so it is only on this device',
 	large: 'This note is too large to sync, so it is only on this device',
 	local:
