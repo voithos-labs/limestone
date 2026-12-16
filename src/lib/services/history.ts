@@ -230,12 +230,18 @@ export async function landHistory(
 			!!at?.length &&
 			Automerge.hasHeads(doc, at) &&
 			Automerge.view(doc, at).text === onDisk;
-		if (body !== null && body !== doc.text && !stale) {
+		const arriving = remote.map(fromBase64);
+		const differs = body !== null && body !== doc.text && !stale;
+		const delivered =
+			differs &&
+			arriving.length > 0 &&
+			Automerge.applyChanges(Automerge.clone(doc), arriving)[0].text === body;
+		if (differs && !delivered) {
 			doc = Automerge.change(doc, (d) => Automerge.updateText(d, ['text'], body));
 			const bytes = Automerge.getLastLocalChange(doc)!;
 			appends.push({ hash: await changeHash(bytes), bytes });
 		}
-		for (const bytes of remote.map(fromBase64)) {
+		for (const bytes of arriving) {
 			const hash = await changeHash(bytes);
 			if (Automerge.hasHeads(doc, [hash])) continue;
 			appends.push({ hash, bytes });
