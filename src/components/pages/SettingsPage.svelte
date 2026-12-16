@@ -442,7 +442,7 @@
 		}
 		askSource({
 			title: `Delete ${name} from all your devices?`,
-			body: `${name} and ${notes} are removed from your account and every device. Each device moves its copy to its ${BIN}.`,
+			body: `${name} and ${notes} are removed from your account. Other devices move their copy to their ${BIN}, or keep it and stop syncing if it has unsynced changes or sits in a folder you chose.`,
 			action: 'Delete',
 			danger: true,
 			run: () => deleteCloudSource(s.id)

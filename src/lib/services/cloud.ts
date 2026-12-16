@@ -456,6 +456,17 @@ class SourceStore implements SyncStore {
 		await releaseHistory(id);
 	}
 
+	unsynced(): boolean {
+		if (!this.states) return true;
+		for (const r of this.local.values()) {
+			if (r.deleted_at) continue;
+			const s = this.states.get(r.id);
+			if (!s?.heads || s.heads.join() !== s.pushed.join() || s.mtime !== (r.mtime ?? 0))
+				return true;
+		}
+		return false;
+	}
+
 	async settle(): Promise<void> {
 		for (const [id, at] of this.at) {
 			const was = this.states!.get(id);
@@ -973,10 +984,22 @@ async function attempt(sourceId: string): Promise<SyncResult | null> {
 		return await round(sourceId);
 	} catch (e) {
 		if (e instanceof Gone) {
-			await removeSource(sourceId, true).catch((err) =>
-				console.error('removing a deleted source failed', sourceId, err)
+			const clean = stores.get(sourceId)?.unsynced() === false;
+			const path = await getSource(sourceId).then(
+				(s) => s.path,
+				() => null
 			);
-			await dropSync(sourceId);
+			const fold = (p: string) => p.replace(/\\/g, '/').toLowerCase();
+			const home = fold(await join(await appDataDir(), 'synced'));
+			if (clean && path && fold(path).startsWith(`${home}/`)) {
+				await removeSource(sourceId, true).catch((err) =>
+					console.error('removing a deleted source failed', sourceId, err)
+				);
+				await dropSync(sourceId);
+			} else {
+				await disableCloudSync(sourceId).catch(() => dropSync(sourceId));
+				cloudStatus.stopped(sourceId, 'Sync turned off: the cloud copy was deleted');
+			}
 			return null;
 		}
 		if (e instanceof Refused) {
