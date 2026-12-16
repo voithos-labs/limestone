@@ -33,6 +33,7 @@
 		displayName,
 		setDisplayName,
 		cloudAccount,
+		clearStorageTrash,
 		confirmEmail,
 		deleteAccount,
 		deleteCloudSource,
@@ -52,7 +53,9 @@
 		signOutEverywhereElse,
 		signOutSession,
 		signUp,
+		storageOverview,
 		type AccountStatus,
+		type StorageOverview,
 		type CloudSource,
 		type CloudSession
 	} from '#lib/services/cloud.js';
@@ -114,7 +117,9 @@
 		HardDrive,
 		TriangleAlert,
 		Trash2,
-		FolderOpen
+		FolderOpen,
+		ArrowLeft,
+		Paperclip
 	} from '@lucide/svelte';
 	import { appDataDir } from '@tauri-apps/api/path';
 
@@ -542,6 +547,79 @@
 		storageShare > 0 && storageShare < 0.01 ? '<1%' : `${Math.round(storageShare * 100)}%`
 	);
 
+	let storageOpen = $state(false);
+	let storage: StorageOverview | null = $state(null);
+	let storageError = $state('');
+	let allFiles = $state(false);
+	let trashAskOpen = $state(false);
+	const FILES_SHOWN = 6;
+
+	async function loadStorage() {
+		try {
+			storage = await storageOverview();
+			storageError = '';
+		} catch (e) {
+			storageError = describeAuth(e);
+		}
+	}
+
+	function openStorage() {
+		storageOpen = true;
+		allFiles = false;
+		void loadStorage();
+	}
+
+	async function emptyTrash() {
+		try {
+			await clearStorageTrash();
+		} catch (e) {
+			storageError = describeAuth(e);
+		}
+		await loadStorage();
+		void loadStatus();
+	}
+
+	const storageParts = $derived.by(() => {
+		if (!storage) return [];
+		const whole = storage.limit > 0 ? storage.limit : storage.used;
+		if (whole <= 0) return [];
+		const parts = storage.sources
+			.filter((x) => x.bytes > 0)
+			.map((x, i) => ({
+				id: x.id,
+				title: x.title || 'Untitled',
+				bytes: x.bytes,
+				share: x.bytes / whole,
+				shade: Math.max(0.3, 1 - i * 0.22),
+				trash: false
+			}));
+		if (storage.trash > 0) {
+			parts.push({
+				id: 'trash',
+				title: 'Trash',
+				bytes: storage.trash,
+				share: storage.trash / whole,
+				shade: 1,
+				trash: true
+			});
+		}
+		return parts;
+	});
+
+	const storageFiles = $derived.by(() => {
+		const all = storage;
+		if (!all) return [];
+		return all.largest.slice(0, allFiles ? undefined : FILES_SHOWN).map((f) => {
+			const cut = f.rel_path.lastIndexOf('/');
+			const source = all.sources.find((x) => x.id === f.source_id)?.title || 'Untitled';
+			return {
+				...f,
+				name: f.rel_path.slice(cut + 1),
+				place: cut > 0 ? `${source} / ${f.rel_path.slice(0, cut)}` : source
+			};
+		});
+	});
+
 	function byteSize(bytes: number): string {
 		const units = ['B', 'KB', 'MB', 'GB', 'TB'];
 		let n = bytes;
@@ -831,6 +909,7 @@
 
 	function selectSection(section: string) {
 		activeSection = section;
+		storageOpen = false;
 		searchQuery = '';
 		confirmingReset = false;
 		stopCapture();
@@ -1704,6 +1783,150 @@
 							</div>
 						</div>
 					</section>
+				{:else if account && storageOpen}
+					<section class="group">
+						<div class="sub-head">
+							<button
+								class="icon-btn"
+								type="button"
+								title="Back to account"
+								onclick={() => (storageOpen = false)}
+							>
+								<ArrowLeft size={14} strokeWidth={1.75} />
+							</button>
+							<span class="sub-title">Storage</span>
+						</div>
+						{#if storageError}
+							<p class="source-error">{storageError}</p>
+						{/if}
+						{#if storage}
+							<div class="usage">
+								<div class="usage-line">
+									<span class="usage-used">{byteSize(storage.used)}</span>
+									<span class="usage-of">
+										of {byteSize(storage.limit)} used{storage.plan
+											? ` on the ${storage.plan.name} plan`
+											: ''}
+									</span>
+									<span class="usage-free">
+										{byteSize(Math.max(0, storage.limit - storage.used))} free
+									</span>
+								</div>
+								<div class="usage-bar">
+									{#each storageParts as part (part.id)}
+										<span
+											class="usage-part"
+											class:trash={part.trash}
+											style:width="{part.share * 100}%"
+											style:opacity={part.shade}
+											title="{part.title}: {byteSize(part.bytes)}"
+										></span>
+									{/each}
+								</div>
+								<div class="usage-key">
+									{#each storageParts as part (part.id)}
+										<span class="key">
+											<span class="key-icon" class:trash={part.trash} style:opacity={part.shade}>
+												{#if part.trash}
+													<Trash2 size={11} strokeWidth={2} />
+												{:else}
+													<FolderInput size={11} strokeWidth={2} />
+												{/if}
+											</span>
+											{part.title}
+											<span class="key-size">{byteSize(part.bytes)}</span>
+										</span>
+									{/each}
+								</div>
+								<p class="row-desc">
+									Attached files count toward storage. The text of your notes does not.
+								</p>
+							</div>
+						{:else if !storageError}
+							<p class="empty">Loading storage…</p>
+						{/if}
+					</section>
+					{#if storage}
+						<section class="group">
+							{@render groupHead('Sources')}
+							{#each storage.sources as x (x.id)}
+								<div class="row source">
+									<span class="source-icon"><Cloud size={14} strokeWidth={1.75} /></span>
+									<div class="row-info">
+										<span class="row-label">{x.title || 'Untitled'}</span>
+										<span class="row-desc">
+											{x.files}
+											{x.files === 1 ? 'file' : 'files'}{x.trash > 0
+												? `, ${byteSize(x.trash)} in trash`
+												: ''}
+										</span>
+									</div>
+									<div class="row-control">
+										<span class="count">{byteSize(x.bytes)}</span>
+										<span class="progress storage narrow">
+											<span
+												class="progress-bar"
+												style:width="{storage.used > 0 ? (x.bytes / storage.used) * 100 : 0}%"
+											></span>
+										</span>
+									</div>
+								</div>
+							{:else}
+								<p class="empty">No cloud sources yet</p>
+							{/each}
+						</section>
+						<section class="group">
+							{#snippet showAll()}
+								{#if storage && storage.largest.length > FILES_SHOWN}
+									<button class="chip-btn" type="button" onclick={() => (allFiles = !allFiles)}>
+										{allFiles ? 'Show fewer' : `Show all ${storage.largest.length}`}
+									</button>
+								{/if}
+							{/snippet}
+							{@render groupHead('Largest files', undefined, showAll)}
+							{#each storageFiles as f (f.source_id + f.rel_path)}
+								<div class="row source">
+									<span class="source-icon"><Paperclip size={14} strokeWidth={1.75} /></span>
+									<div class="row-info">
+										<span class="row-label">
+											<span class="file-name" title={f.rel_path}>{f.name}</span>
+											{#if f.trashed}
+												<span class="trash-pill">In trash</span>
+											{/if}
+										</span>
+										<span class="row-desc path" title={f.place}>{f.place}</span>
+									</div>
+									<div class="row-control">
+										<span class="count">{byteSize(f.size)}</span>
+									</div>
+								</div>
+							{:else}
+								<p class="empty">No attached files yet</p>
+							{/each}
+						</section>
+						<section class="group">
+							{@render groupHead('Trash')}
+							<div class="row">
+								<div class="row-info">
+									<span class="row-label">Deleted files</span>
+									<span class="row-desc">
+										Files from deleted notes are kept for 30 days, then removed for good.
+									</span>
+								</div>
+								<div class="row-control">
+									<span class="count">{byteSize(storage.trash)}</span>
+									<button
+										class="chip-btn danger"
+										type="button"
+										disabled={storage.trash === 0}
+										onclick={() => (trashAskOpen = true)}
+									>
+										Empty trash
+									</button>
+								</div>
+							</div>
+						</section>
+					{/if}
 				{:else if account}
 					<section class="group">
 						{@render groupHead('Account')}
@@ -1810,6 +2033,7 @@
 										<span class="progress-bar" style:width="{Math.round(storageShare * 100)}%"
 										></span>
 									</span>
+									<button class="chip-btn" type="button" onclick={openStorage}>Manage</button>
 								</div>
 							</div>
 						{/if}
@@ -1985,6 +2209,17 @@
 	onToggleSync={toggleSync}
 	onRemove={(s) => removal?.remove(s)}
 	onDelete={(s) => removal?.erase(s)}
+/>
+
+<ConfirmDialog
+	bind:open={trashAskOpen}
+	title="Empty the cloud trash?"
+	body="This frees {byteSize(
+		storage?.trash ?? 0
+	)} now. A deleted note you restore later may be missing its images or files."
+	action="Empty trash"
+	danger
+	onConfirm={emptyTrash}
 />
 
 <SourceRemoval
@@ -2715,6 +2950,115 @@
 
 	.progress.storage {
 		margin-top: 0;
+	}
+
+	.progress.narrow {
+		width: 90px;
+	}
+
+	/* ── Storage ── */
+	.sub-head {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin: 0 -7px 10px;
+	}
+
+	.sub-title {
+		font-size: 14px;
+		font-weight: 600;
+		color: var(--color-text-primary);
+	}
+
+	.usage {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		padding: 4px 0 2px;
+	}
+
+	.usage-line {
+		display: flex;
+		align-items: baseline;
+		gap: 7px;
+	}
+
+	.usage-used {
+		font-size: 22px;
+		font-weight: 600;
+		letter-spacing: -0.01em;
+		color: var(--color-text-primary);
+	}
+
+	.usage-of,
+	.usage-free {
+		font-size: 12px;
+		color: var(--color-ui-muted);
+	}
+
+	.usage-free {
+		margin-left: auto;
+	}
+
+	.usage-bar {
+		display: flex;
+		gap: 2px;
+		height: 8px;
+		border-radius: 4px;
+		background: var(--chip-divider);
+		overflow: hidden;
+	}
+
+	.usage-part {
+		min-width: 2px;
+		background: var(--color-accent);
+	}
+
+	.usage-part.trash {
+		background: var(--color-ui-muted);
+	}
+
+	.usage-key {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px 14px;
+	}
+
+	.key {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 12px;
+		color: var(--color-text-primary);
+	}
+
+	.key-icon {
+		display: inline-flex;
+		color: var(--color-accent);
+	}
+
+	.key-icon.trash {
+		color: var(--color-ui-muted);
+	}
+
+	.key-size {
+		color: var(--color-ui-muted);
+	}
+
+	.file-name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.trash-pill {
+		flex-shrink: 0;
+		padding: 1px 7px;
+		border-radius: 999px;
+		background: var(--chip-bg);
+		color: var(--color-ui-muted);
+		font-size: 11px;
+		font-weight: 500;
 	}
 
 	/* ── Accent ── */
