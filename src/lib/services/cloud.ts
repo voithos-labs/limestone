@@ -1472,6 +1472,12 @@ function requestAccount(full: boolean, join = full): void {
 	accountTimer = setTimeout(() => void syncAccountNow(), SYNC_DEBOUNCE_MS);
 }
 
+export function syncSharesNow(): Promise<void> {
+	accountWanted ??= false;
+	joinWanted = true;
+	return syncAccountNow();
+}
+
 export function syncAccountNow(): Promise<void> {
 	if (accountRun) return accountRun;
 	const full = accountWanted ?? true;

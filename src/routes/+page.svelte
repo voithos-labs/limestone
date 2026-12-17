@@ -20,6 +20,7 @@
 	import { toasts } from '#lib/overlays.svelte.js';
 	import { startWatching, onSourceReconciled } from '#lib/models/Source.js';
 	import { startCloudSync } from '#lib/services/cloud.js';
+	import { openLinks } from '#lib/services/links.js';
 	import MarkdownHandle from '#lib/models/MarkdownHandle.js';
 
 	let session = $state<Session>();
@@ -174,6 +175,11 @@
 	}
 
 	onMount(() => startCloudSync());
+
+	$effect(() => {
+		const s = session;
+		if (s) return untrack(() => openLinks(s));
+	});
 
 	onMount(() => {
 		const win = getCurrentWindow();

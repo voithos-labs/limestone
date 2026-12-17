@@ -70,7 +70,13 @@ pub(crate) struct Reconciled<'a> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(all(desktop, not(debug_assertions)))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        commands::window_commands::focus_main(app)
+    }));
+    builder
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
@@ -115,6 +121,8 @@ pub fn run() {
                 .unwrap()
         })
         .setup(move |app| {
+            commands::window_commands::receive_links(app);
+
             #[cfg(desktop)]
             {
                 use tauri_plugin_window_state::StateFlags;
@@ -332,6 +340,7 @@ pub fn run() {
             commands::spelling_commands::read_spelling_words,
             commands::spelling_commands::add_spelling_word,
             commands::window_commands::set_mica,
+            commands::window_commands::take_opened_link,
             commands::document_commands::read_document,
             commands::document_commands::read_document_bytes,
             commands::document_commands::write_document,
