@@ -14,11 +14,18 @@ export const STUCK: Record<StuckWhy, string> = {
 	denied: 'You can view this note but not change it, so your edits are only on this device'
 };
 
+export interface BlockedFile {
+	path: string;
+	by: string | null;
+	notes: string[];
+}
+
 export interface SourceSync {
 	phase: SyncPhase;
 	at: number | null;
 	stuck: { id: string; why: StuckWhy }[];
 	files: FileSync;
+	blocked: BlockedFile[];
 	note: string;
 }
 
@@ -109,12 +116,34 @@ class CloudStatus {
 		);
 	}
 
+	blocked(sourceId: string, docId?: string): BlockedFile[] {
+		const files = this.sources.get(sourceId)?.blocked ?? [];
+		return docId ? files.filter((f) => f.notes.includes(docId)) : files;
+	}
+
+	private blockedLabel(sourceId: string, files: BlockedFile[]): string {
+		if (files.length > 1)
+			return `Blocked ${files.length} files from other people. They aren't real images, PDFs, audio or video.`;
+		const [{ path, by }] = files;
+		const share = this.shares.get(sourceId);
+		const from =
+			by && share?.owner.id === by
+				? share.owner
+				: share?.grants.find((g) => by && g.user_id === by);
+		const name = path
+			.split(/[\\/]/)
+			.pop()!
+			.replace(/[\p{Cc}\p{Cf}]/gu, '');
+		return `Blocked ${name} from ${from?.name || from?.email || 'someone else'}. It isn't a real image, PDF, audio or video file.`;
+	}
+
 	private set(id: string, phase: SyncPhase, more: Partial<SourceSync> = {}): void {
 		const was = this.sources.get(id);
 		this.sources.set(id, {
 			at: was?.at ?? null,
 			stuck: was?.stuck ?? [],
 			files: was?.files ?? 'ok',
+			blocked: was?.blocked ?? [],
 			note: '',
 			...more,
 			phase
@@ -144,8 +173,13 @@ class CloudStatus {
 		this.busy(id);
 	}
 
-	done(id: string, stuck: { id: string; why: StuckWhy }[], files: FileSync): void {
-		this.set(id, 'synced', { at: Date.now(), stuck, files });
+	done(
+		id: string,
+		stuck: { id: string; why: StuckWhy }[],
+		files: FileSync,
+		blocked: BlockedFile[]
+	): void {
+		this.set(id, 'synced', { at: Date.now(), stuck, files, blocked });
 	}
 
 	failed(id: string, offline: boolean): void {
@@ -190,6 +224,8 @@ class CloudStatus {
 					: `${stuck.length} notes could not sync`;
 			return { kind: 'attention', label };
 		}
+		const blocked = this.blocked(sourceId, docId);
+		if (blocked.length) return { kind: 'attention', label: this.blockedLabel(sourceId, blocked) };
 		if (entry.phase === 'offline')
 			return { kind: 'paused', label: 'Offline. Changes sync when you reconnect.' };
 		if (entry.phase === 'error')

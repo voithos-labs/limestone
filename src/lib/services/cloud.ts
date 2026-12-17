@@ -39,6 +39,7 @@ import { sanitizeSegment } from '#lib/util/paths.js';
 import {
 	cloudStatus,
 	covers,
+	type BlockedFile,
 	type FileSync,
 	type Person,
 	type Role,
@@ -265,6 +266,7 @@ class SourceStore implements SyncStore {
 	files: FileSync = 'ok';
 	hold: { why: 'full' | 'paused'; until: number } | null = null;
 	covers = new Set<string>();
+	blocked = new Map<string, { hash: string; by: string | null }>();
 	private source: Promise<Source> | null = null;
 	listing: Listing | null = null;
 	delivered = new Map<string, Delivered>();
@@ -880,7 +882,8 @@ async function round(sourceId: string): Promise<SyncResult | null> {
 	cloudStatus.done(
 		sourceId,
 		result.stuck.map(({ id, why }) => ({ id, why })),
-		files
+		files,
+		await blockedFiles(sourceId, store)
 	);
 	return result;
 }
@@ -897,6 +900,7 @@ interface RemoteAsset extends AssetStat {
 	released: boolean;
 	loose: boolean;
 	older: string[];
+	uploaded_by: string | null;
 }
 
 interface AssetEntry {
@@ -910,6 +914,33 @@ const MAX_ASSET_BYTES = 100 * 1024 * 1024;
 const ASSET_HOLD_MS = 15 * 60_000;
 
 const REFS_PER_PUSH = 200;
+
+const FILE_KINDS: Record<string, string[]> = {
+	image: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif'],
+	svg: ['svg'],
+	pdf: ['pdf'],
+	media: 'mp3 wav ogg opus m4a aac flac mp4 m4v mov webm mkv'.split(' ')
+};
+
+function expectedKind(relPath: string): string | null {
+	if (/[:\p{Cc}\u200E\u200F\u202A-\u202E\u2066-\u2069]|[. ]([\\/]|$)/u.test(relPath)) return null;
+	const ext = /[^\\/]\.([^.\\/]+)$/.exec(relPath)?.[1].toLowerCase() ?? '';
+	return Object.keys(FILE_KINDS).find((kind) => FILE_KINDS[kind].includes(ext)) ?? null;
+}
+
+async function blockedFiles(sourceId: string, store: SourceStore): Promise<BlockedFile[]> {
+	if (!store.blocked.size) return [];
+	const uses = await select<{ id: string; rel_path: string }>(
+		`SELECT d.id, a.rel_path FROM asset_refs a JOIN documents d ON d.id = a.document_id
+         WHERE d.source_id = ?1 AND d.deleted_at IS NULL`,
+		[sourceId]
+	);
+	return [...store.blocked].map(([path, { by }]) => ({
+		path,
+		by,
+		notes: uses.filter((u) => u.rel_path === path).map((u) => u.id)
+	}));
+}
 
 function sendable(relPath: string): boolean {
 	if (relPath.length > 1024 || relPath.includes('\0') || /^([\\/]|[A-Za-z]:)/.test(relPath))
@@ -991,6 +1022,11 @@ async function syncAssets(
 	const remote = new Map<string, RemoteAsset>(
 		((await listing.json()).assets as RemoteAsset[]).map((a) => [a.rel_path, a])
 	);
+	const me = (await cloudSetting())?.id;
+	for (const [p, { hash }] of store.blocked) {
+		const now = remote.get(p);
+		if (now?.hash !== hash || !(wanted.has(p) || now.loose)) store.blocked.delete(p);
+	}
 	const settled = (p: string) => fresh(p) && remote.get(p)?.hash === synced[p].hash;
 	const uploads = (p: string) =>
 		!!times[p] && !fresh(p) && (!remote.has(p) || remote.get(p)!.hash === synced[p]?.hash);
@@ -1063,8 +1099,20 @@ async function syncAssets(
 		if (!mine && theirs!.released && !linked.has(relPath)) return '';
 		if (mine && theirs && mine.hash === theirs.hash) return mine.hash;
 		const last = synced[relPath]?.hash;
-		if (mine && (!theirs || (mine.hash !== last && theirs.hash === last)))
-			return upload(relPath, mine);
+		const foreign = !!theirs && theirs.uploaded_by !== me;
+		const kind = foreign ? expectedKind(relPath) : null;
+		const block = () => {
+			store.blocked.set(relPath, { hash: theirs!.hash, by: theirs!.uploaded_by });
+			return '';
+		};
+		if (foreign && !kind) block();
+		const kept = store.blocked.has(relPath) && !!mine && !theirs!.older.includes(mine.hash);
+		if (mine && (!theirs || (mine.hash !== last && (theirs.hash === last || kept)))) {
+			const sent = await upload(relPath, mine);
+			if (sent) store.blocked.delete(relPath);
+			return sent;
+		}
+		if (store.blocked.has(relPath)) return '';
 
 		const hash = theirs!.hash;
 		const from = mine
@@ -1081,8 +1129,9 @@ async function syncAssets(
 		}
 
 		let replaces = mine?.hash ?? null;
+		let aside: string | null = null;
 		if (mine && mine.hash !== last && !theirs!.older.includes(mine.hash)) {
-			await invoke('asset_set_aside', { sourceId, relPath });
+			aside = await invoke<string>('asset_set_aside', { sourceId, relPath });
 			replaces = null;
 		}
 		const res = await post('/assets/url', { source_id: sourceId, hash: theirs!.hash });
@@ -1091,13 +1140,21 @@ async function syncAssets(
 			return null;
 		}
 		const { url } = await res.json();
-		const done = await invoke<boolean>('asset_download', {
-			sourceId,
-			relPath,
-			url,
-			hash,
-			replaces
-		});
+		let done = false;
+		try {
+			done = await invoke<boolean>('asset_download', {
+				sourceId,
+				relPath,
+				url,
+				hash,
+				replaces,
+				kind
+			});
+		} catch (e) {
+			if ((e as { kind?: string })?.kind !== 'wrong_kind') throw e;
+			if (aside) await invoke('asset_move', { sourceId, from: aside, to: relPath });
+			return block();
+		}
 		if (done) reloadImages();
 		else worse('failed');
 		return done ? hash : null;

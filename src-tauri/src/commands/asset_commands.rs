@@ -301,7 +301,24 @@ async fn put(path: &Path, url: String) -> Result<(), OpError> {
     Ok(())
 }
 
-async fn fetch(path: &Path, url: String, hash: &str) -> Result<(), OpError> {
+fn content_kind(bytes: &[u8]) -> &'static str {
+    let head = &bytes[..bytes.len().min(1024)];
+    if head.windows(5).any(|w| w == b"%PDF-") {
+        return "pdf";
+    }
+    match infer::get(bytes).map(|t| t.matcher_type()) {
+        Some(infer::MatcherType::Image) => return "image",
+        Some(infer::MatcherType::Audio | infer::MatcherType::Video) => return "media",
+        _ => {}
+    }
+    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    if text.trim_ascii_start().starts_with(b"<") && text.windows(4).any(|w| w == b"<svg") {
+        return "svg";
+    }
+    "other"
+}
+
+async fn fetch(path: &Path, url: String, hash: &str, kind: Option<&str>) -> Result<(), OpError> {
     let res = http().get(url).send().await.map_err(network)?;
     if !res.status().is_success() {
         return Err(OpError::new("network"));
@@ -309,6 +326,9 @@ async fn fetch(path: &Path, url: String, hash: &str) -> Result<(), OpError> {
     let bytes = res.bytes().await.map_err(network)?;
     if blake3::hash(&bytes).to_hex().as_str() != hash {
         return Err(OpError::new("invalid_data"));
+    }
+    if kind.is_some_and(|k| k != content_kind(&bytes)) {
+        return Err(OpError::new("wrong_kind"));
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(OpError::from)?;
@@ -350,7 +370,7 @@ pub async fn global_asset_download(
     if path.exists() {
         return Ok(());
     }
-    fetch(&path, url, &hash).await
+    fetch(&path, url, &hash, None).await
 }
 
 #[tauri::command]
@@ -361,12 +381,13 @@ pub async fn asset_download(
     url: String,
     hash: String,
     replaces: Option<String>,
+    kind: Option<String>,
 ) -> Result<bool, OpError> {
     let path = source_file(&app, source_id, &rel_path)?;
     if !may_write(&path, replaces.as_deref()) {
         return Ok(false);
     }
-    fetch(&path, url, &hash).await?;
+    fetch(&path, url, &hash, kind.as_deref()).await?;
     Ok(true)
 }
 
@@ -437,6 +458,27 @@ mod tests {
         std::fs::write(&path, b"changed since").unwrap();
         assert!(!may_write(&path, Some(&old)));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn content_kind_reads_the_bytes() {
+        let kinds: [(&[u8], &str); 12] = [
+            (b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR", "image"),
+            (b"\xff\xd8\xff\xe0\0\x10JFIF", "image"),
+            (b"%PDF-1.7\n", "pdf"),
+            (b"\r\n%PDF-1.4\n", "pdf"),
+            (b"ID3\x04\0\0", "media"),
+            (b"<?xml version=\"1.0\"?>\n<svg xmlns=\"\">", "svg"),
+            (b"\xEF\xBB\xBF <!-- drawn --><svg>", "svg"),
+            (b"MZ\x90\0\x03\0\0\0", "other"),
+            (b"<!DOCTYPE html><html>", "other"),
+            (b"@echo off\r\n", "other"),
+            (b"PK\x03\x04\x14\0", "other"),
+            (b"", "other"),
+        ];
+        for (bytes, kind) in kinds {
+            assert_eq!(content_kind(bytes), kind, "{bytes:?}");
+        }
     }
 
     #[test]

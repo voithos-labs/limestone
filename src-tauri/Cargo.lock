@@ -2686,6 +2686,7 @@ dependencies = [
  "globset",
  "gtk",
  "image",
+ "infer",
  "jwalk",
  "keyring",
  "notify",

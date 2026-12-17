@@ -1301,6 +1301,7 @@
 	 is load-bearing: a bare number makes the font-size rule it feeds invalid. -->
 <div
 	class:synced={!!handle && cloudStatus.synced.has(handle.source.id)}
+	class:blocked={!!handle && cloudStatus.blocked(handle.source.id, handle.id).length > 0}
 	class="doc-editor"
 	class:flow
 	class:history-open={historyOpen}
@@ -1416,6 +1417,15 @@
 
 	.synced :global(.md-image-broken::before) {
 		animation: image-quiet 15s;
+	}
+
+	.blocked :global(.md-image-broken),
+	.blocked :global(.md-image-broken::before) {
+		animation: none;
+	}
+
+	.blocked :global(.md-image-broken::before) {
+		content: 'Image blocked or not found';
 	}
 
 	@keyframes image-waiting {
