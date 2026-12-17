@@ -46,6 +46,7 @@
 	let busy = $state(false);
 	let error = $state('');
 	let notice = $state('');
+	let copied = $state(false);
 	let known: Person[] = $state([]);
 	let picked = $state(-1);
 	let typing = $state(false);
@@ -92,6 +93,7 @@
 			role = 'editor';
 			error = '';
 			notice = '';
+			copied = false;
 			busy = false;
 			typing = false;
 			menuOpen = false;
@@ -125,6 +127,18 @@
 	}
 
 	const target = () => (docId ? { document_id: docId } : { folder_id: folderId! });
+
+	async function copyLink() {
+		const what = docId ? `note/${docId}` : `project/${folderId}`;
+		try {
+			await navigator.clipboard.writeText(`https://limestone.app/open#${what}`);
+			copied = true;
+			setTimeout(() => (copied = false), 1500);
+		} catch (e) {
+			console.error('copying a link failed', e);
+			error = "The link couldn't be copied.";
+		}
+	}
 
 	async function invite() {
 		const to = email;
@@ -359,7 +373,17 @@
 					{:else}
 						<span class="hint">{canShare ? 'People you add can see past versions too.' : ''}</span>
 					{/if}
-					<button class="btn" type="button" onclick={() => (open = false)}>Done</button>
+					<div class="actions">
+						<button
+							class="btn"
+							type="button"
+							title="Only people you share with can open it"
+							onclick={copyLink}
+						>
+							{copied ? 'Copied' : 'Copy link'}
+						</button>
+						<button class="btn" type="button" onclick={() => (open = false)}>Done</button>
+					</div>
 				</div>
 			{/if}
 
