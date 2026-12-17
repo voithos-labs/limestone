@@ -1129,6 +1129,8 @@ const WHOLE_SETTINGS = ['shortcuts'];
 const SEED_SETTINGS = [
 	'appearance.mode',
 	'appearance.accent',
+	'appearance.compact_tabs',
+	'appearance.compact_doc_header',
 	'appearance.max_page_width',
 	'appearance.max_view_width',
 	'editor.font_size'
