@@ -33,6 +33,8 @@
 	import type { MenuEntry } from '#lib/overlays.svelte.js';
 	import Menu from '../ui/Menu.svelte';
 	import SyncMark from '../ui/SyncMark.svelte';
+	import ShareMark from '../ui/ShareMark.svelte';
+	import ShareDialog from '../dialogs/ShareDialog.svelte';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import TagMenu from '../views/editors/TagMenu.svelte';
 	import MoveDialog from '../dialogs/MoveDialog.svelte';
@@ -55,7 +57,8 @@
 		ArrowRight,
 		X,
 		ArrowUpRight,
-		Bookmark
+		Bookmark,
+		Users
 	} from '@lucide/svelte';
 	import { tagIcon } from '#lib/views/filterDisplay.js';
 	import { onMount, untrack, type Component, type Snippet } from 'svelte';
@@ -480,6 +483,10 @@
 			: lineWidth > 0 && titleWidth + 12 + actionsWidth > lineWidth - 30
 	);
 
+	let shareOpen = $state(false);
+	const guest = $derived(!!cloudStatus.guest(source.id));
+	const locked = $derived(!cloudStatus.canEdit(source.id, relPath, handle.id));
+
 	const syncInMenu = $derived(hasSync && (!showSync || actionsInMenu));
 
 	const menuItems: MenuEntry[] = $derived([
@@ -509,14 +516,24 @@
 		...(onOpenFolder
 			? [{ value: 'parent', label: `Go to ${locPlace.kind}`, icon: FolderOpen } as MenuEntry]
 			: []),
-		{ value: 'move', label: 'Move to…', icon: FolderInput },
+		...(isNote ? [{ value: 'share', label: 'Share…', icon: Users } as MenuEntry] : []),
+		...(guest ? [] : [{ value: 'move', label: 'Move to…', icon: FolderInput } as MenuEntry]),
 		...(isNote
 			? [{ value: 'duplicate', label: 'Duplicate document', icon: Copy } as MenuEntry]
 			: []),
 		{ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink },
-		confirmingDelete
-			? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
-			: { value: 'delete', label: 'Delete document', icon: Trash2, keepOpen: true }
+		...(guest
+			? []
+			: [
+					(confirmingDelete
+						? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
+						: {
+								value: 'delete',
+								label: 'Delete document',
+								icon: Trash2,
+								keepOpen: true
+							}) as MenuEntry
+				])
 	]);
 
 	async function duplicateDoc() {
@@ -559,6 +576,7 @@
 		if (value === 'history') historyOpen = !historyOpen;
 		if (value === 'props') propsOpen = !propsOpen;
 		if (value === 'parent') onOpenFolder?.(locPlace.id, locPlace.name);
+		if (value === 'share') shareOpen = true;
 		if (value === 'move') folderOpen = true;
 		if (value === 'duplicate') duplicateDoc();
 		if (value === 'reveal') revealDoc();
@@ -645,6 +663,7 @@
 									: undefined}
 							bind:this={titleInput}
 							bind:value={title}
+							readonly={locked}
 							use:nameGuard
 							onblur={commitTitle}
 							onkeydown={onTitleKeydown}
@@ -655,6 +674,15 @@
 				<div class="top-actions">
 					{#if !actionsInMenu}
 						<span class="collapsible" bind:offsetWidth={actionsMeasured}>
+							{#if isNote}
+								<ShareMark
+									sourceId={source.id}
+									{relPath}
+									docId={handle.id}
+									text={!bar}
+									onOpen={() => (shareOpen = true)}
+								/>
+							{/if}
 							{#if showSync && hasSync}
 								<span class="props-chip meta-off">
 									<SyncMark sourceId={source.id} docId={handle.id} size={13} />
@@ -717,7 +745,8 @@
 						class="loc-chip"
 						class:icon-only={bar}
 						bind:this={pickAnchor}
-						title="Move document from {fullPath}"
+						title={guest ? fullPath : `Move document from ${fullPath}`}
+						disabled={guest}
 						onclick={() => (folderOpen = !folderOpen)}
 					>
 						{#if project?.emoji}
@@ -749,12 +778,13 @@
 				<span
 					class="tags-chip"
 					class:has-tags={chipTags.length > 0}
+					hidden={locked && !chipTags.length}
 					class:editing={tagMenuOpen}
 					bind:this={tagAnchor}
 					role="button"
 					tabindex="-1"
-					title={tagMenuOpen ? '' : 'Edit tags'}
-					onclick={() => (tagMenuOpen = !tagMenuOpen)}
+					title={tagMenuOpen || locked ? '' : 'Edit tags'}
+					onclick={() => !locked && (tagMenuOpen = !tagMenuOpen)}
 				>
 					{#each chipTags as t (t.id)}
 						{@const TagIcon = tagIcon(t.id)}
@@ -848,6 +878,16 @@
 		</div>
 	{/snippet}
 </Menu>
+{#if isNote}
+	<ShareDialog
+		bind:open={shareOpen}
+		name={handle.title}
+		sourceId={source.id}
+		path={relPath}
+		docId={handle.id}
+	/>
+{/if}
+
 <MoveDialog
 	bind:open={folderOpen}
 	value={currentFolderId}
@@ -1330,6 +1370,10 @@
 	}
 
 	/* ── Tags ── */
+	.tags-chip[hidden] {
+		display: none;
+	}
+
 	.tags-chip {
 		position: relative;
 		display: inline-flex;

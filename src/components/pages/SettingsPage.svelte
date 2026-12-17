@@ -284,7 +284,7 @@
 	let alsoSynced: Record<string, string> = $state({});
 
 	async function loadSources() {
-		sources = await listSources();
+		sources = (await listSources()).filter((s) => !cloudStatus.guest(s.id));
 		void Promise.all(
 			sources.map(async (s) => [s.id, await externalSync(s.path).catch(() => null)] as const)
 		).then((found) => {
@@ -359,7 +359,7 @@
 	let defaultSourceId: string | null = $state(null);
 
 	$effect(() => {
-		const count = cloudStatus.synced.size;
+		const count = [...cloudStatus.synced].filter((id) => !cloudStatus.guest(id)).length;
 		untrack(() => {
 			if (activeSection && count !== sources.filter((s) => s.synced).length) void loadSources();
 		});

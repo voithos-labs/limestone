@@ -81,6 +81,7 @@
 	import DocNotices from './DocNotices.svelte';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import HistoryPanel from './HistoryPanel.svelte';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 
 	/* -------------------------------------------------------------------------- */
 	/*                         Props, types and constants                         */
@@ -834,8 +835,11 @@
 
 	// The mode and font are global, not the tab's: every open document follows the setting as it
 	// changes.
+	const locked = $derived(
+		!!handle && !cloudStatus.canEdit(handle.source.id, handle.relPath, handle.id)
+	);
 	let mode = $derived<PresentationMode>(
-		readOnly || previewing || unavailable?.settled
+		readOnly || locked || previewing || unavailable?.settled
 			? 'reading'
 			: settings.get('editor.mode') === 'source'
 				? 'source'

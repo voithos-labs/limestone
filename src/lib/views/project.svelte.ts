@@ -18,6 +18,7 @@ import {
 	Pencil,
 	Settings,
 	Trash2,
+	Users,
 	X
 } from '@lucide/svelte';
 import type { SearchResult } from '#lib/services/search.js';
@@ -169,6 +170,7 @@ export class DocPicker {
 }
 
 export function sourceRemovalItems(sourceId: string): MenuEntry[] {
+	if (cloudStatus.guest(sourceId)) return [];
 	const synced = cloudStatus.synced.has(sourceId);
 	return [
 		{
@@ -187,6 +189,12 @@ export function projectMenuItems(view: View, confirmingDelete: boolean): MenuEnt
 			? 'tag'
 			: null;
 	const unitIsRoot = unitKind === 'folder' && isSourceRoot(view.unit!);
+	if (unitKind === 'folder' && !view.temporary && cloudStatus.guest(folderIdSource(view.unit!))) {
+		return [
+			{ value: 'share', label: 'Share…', icon: Users },
+			{ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink }
+		];
+	}
 	const items: MenuEntry[] = [];
 	const cover: MenuEntry[] = !view.cover
 		? [{ value: 'add-cover', label: 'Add cover', icon: ImageUp }]
@@ -212,6 +220,7 @@ export function projectMenuItems(view: View, confirmingDelete: boolean): MenuEnt
 		}
 		if (unitKind === 'folder') {
 			items.push({ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink });
+			if (!view.temporary) items.unshift({ value: 'share', label: 'Share…', icon: Users });
 		}
 		items.push({ kind: 'divider' });
 		items.push(...cover);
@@ -220,6 +229,7 @@ export function projectMenuItems(view: View, confirmingDelete: boolean): MenuEnt
 				? { value: 'project', label: 'Turn into project', icon: Bookmark }
 				: { value: 'unproject', label: 'Remove project', icon: Bookmark }
 		);
+		if (unitIsRoot && cloudStatus.guest(folderIdSource(view.unit!))) return items;
 		items.push({ kind: 'divider' });
 		if (unitIsRoot) items.push(...sourceRemovalItems(folderIdSource(view.unit!)));
 		else {

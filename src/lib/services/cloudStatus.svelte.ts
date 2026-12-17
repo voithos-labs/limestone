@@ -4,13 +4,14 @@ export type SyncPhase = 'syncing' | 'synced' | 'offline' | 'error' | 'unconfirme
 export type SyncKind = 'none' | 'local' | 'paused' | 'syncing' | 'synced' | 'attention';
 
 export type FileSync = 'ok' | 'full' | 'paused' | 'failed' | 'large';
-export type StuckWhy = 'server' | 'large' | 'local';
+export type StuckWhy = 'server' | 'large' | 'local' | 'denied';
 
 export const STUCK: Record<StuckWhy, string> = {
 	server: 'The server turned this note down, so it is only on this device',
 	large: 'This note is too large to sync, so it is only on this device',
 	local:
-		'This note could not be updated on this device. Sync keeps trying: closing other apps that have it open may help.'
+		'This note could not be updated on this device. Sync keeps trying: closing other apps that have it open may help.',
+	denied: 'You can view this note but not change it, so your edits are only on this device'
 };
 
 export interface SourceSync {
@@ -26,12 +27,79 @@ export interface SyncSummary {
 	label: string;
 }
 
+export type Role = 'viewer' | 'editor';
+
+export interface Person {
+	id: string | null;
+	name: string | null;
+	email: string;
+}
+
+export interface ShareRoot {
+	id: string;
+	folder_id: string | null;
+	document_id: string | null;
+	path: string;
+	role: Role;
+	created_at: string;
+}
+
+export interface Grant extends ShareRoot {
+	granted_by: string | null;
+	user_id: string | null;
+	name: string | null;
+	email: string;
+}
+
+export interface Share {
+	mine: boolean;
+	active: boolean;
+	owner: Person;
+	editors_share: boolean;
+	grants: Grant[];
+	roots: ShareRoot[];
+}
+
+export function covers(
+	root: Pick<ShareRoot, 'document_id' | 'path'>,
+	relPath: string,
+	docId?: string
+): boolean {
+	if (root.document_id) return root.document_id === docId;
+	return !root.path || relPath.toLowerCase().startsWith(`${root.path.toLowerCase()}/`);
+}
+
 class CloudStatus {
 	signedIn = $state(false);
 	expired = $state(false);
 	readonly synced = new SvelteSet<string>();
 	readonly sources = new SvelteMap<string, SourceSync>();
+	readonly shares = new SvelteMap<string, Share>();
+	me = $state<string | null>(null);
 	private who: string | null = null;
+
+	guest(sourceId: string): Share | null {
+		const share = this.shares.get(sourceId);
+		return share && !share.mine ? share : null;
+	}
+
+	access(sourceId: string, relPath: string, docId?: string): 'owner' | Role | 'ended' {
+		const share = this.guest(sourceId);
+		if (!share) return 'owner';
+		const roles = share.roots.filter((r) => covers(r, relPath, docId)).map((r) => r.role);
+		if (!share.active || !roles.length) return 'ended';
+		return roles.includes('editor') ? 'editor' : 'viewer';
+	}
+
+	canEdit(sourceId: string, relPath: string, docId?: string): boolean {
+		const access = this.access(sourceId, relPath, docId);
+		return access === 'owner' || access === 'editor';
+	}
+
+	people(sourceId: string, relPath: string, docId?: string): Grant[] {
+		const grants = this.shares.get(sourceId)?.grants ?? [];
+		return grants.filter((g) => covers(g, relPath, docId));
+	}
 
 	private set(id: string, phase: SyncPhase, more: Partial<SourceSync> = {}): void {
 		const was = this.sources.get(id);

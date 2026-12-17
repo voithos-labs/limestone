@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { reportError, toasts } from '#lib/overlays.svelte.js';
 	import SourceRemoval from '../dialogs/SourceRemoval.svelte';
+	import ShareDialog from '../dialogs/ShareDialog.svelte';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import Folder, {
 		folderId,
 		folderIdSource,
@@ -721,7 +723,16 @@
 		return items;
 	});
 
-	const fabShown = $derived(showNewFab && !docked && fabItems.length > 0);
+	let shareOpen = $state(false);
+	const shareSource = $derived(
+		unitKind === 'folder' && !view.temporary ? folderIdSource(view.unit!) : null
+	);
+	const canAdd = $derived(
+		unitKind !== 'folder' ||
+			cloudStatus.canEdit(folderIdSource(view.unit!), `${folderIdPath(view.unit!)}/`)
+	);
+
+	const fabShown = $derived(showNewFab && !docked && canAdd && fabItems.length > 0);
 
 	async function newDoc(todo: boolean) {
 		try {
@@ -837,6 +848,7 @@
 			return;
 		}
 		moreOpen = false;
+		if (value === 'share') shareOpen = true;
 		if (value === 'add-cover') pickCover();
 		if (value === 'show-cover') view.coverHidden = false;
 		if (value === 'crop-cover') startCrop();
@@ -952,6 +964,7 @@
 					overCover={!!view.cover && !view.coverHidden && coverReady}
 					onOpenNewTab={(id, name) => onOpenUnit(id, name, true)}
 					onOpenUnit={(id, name) => onOpenUnit(id, name)}
+					onShare={() => (shareOpen = true)}
 					onMore={(anchor) => {
 						moreAnchor = anchor;
 						moreOpen = true;
@@ -1069,6 +1082,16 @@
 		view.cover = ref;
 	}}
 />
+
+{#if shareSource}
+	<ShareDialog
+		bind:open={shareOpen}
+		name={view.slug}
+		sourceId={shareSource}
+		path={folderIdPath(view.unit!)}
+		folderId={view.id}
+	/>
+{/if}
 
 <SourceRemoval
 	bind:this={removal}

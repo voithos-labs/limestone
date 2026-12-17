@@ -58,6 +58,7 @@ export interface SyncStore {
 	folders(): Promise<{ row: FolderRow; sync: FolderSync | null }[]>;
 	/** make the local folder match this row, replacing whatever else sits at its rel_dir */
 	applyFolder(row: FolderRow): Promise<void>;
+	leave(id: string): Promise<void>;
 	saveFolders(state: Record<string, FolderSync>): Promise<void>;
 }
 
@@ -72,7 +73,7 @@ export interface SyncResult {
 	stuck: { id: string; error: string; why: Stuck }[];
 }
 
-export type Stuck = 'server' | 'large' | 'local';
+export type Stuck = 'server' | 'large' | 'local' | 'denied';
 
 class Rejected extends Error {}
 
@@ -282,6 +283,12 @@ export async function syncSource(
 		}
 	};
 
+	const deny = (id: string) => {
+		if (stuck.has(id)) return;
+		stuck.add(id);
+		result.stuck.push({ id, error: 'not allowed to change this note', why: 'denied' });
+	};
+
 	const keys = new Map<string, string>();
 	const keyOf = (path: string) => {
 		let key = keys.get(path);
@@ -323,11 +330,28 @@ export async function syncSource(
 		stale.add(id);
 	};
 
+	const putBack = async (id: string, row: Row, rev: number) => {
+		const doc = docs.get(id)!;
+		if (doc.row.purged_at) {
+			await store.leave(id);
+			docs.delete(id);
+			stale.delete(id);
+			return;
+		}
+		if (!row.deleted_at) await vacate(row.rel_path, id);
+		await store.applyRow(row);
+		doc.row = row;
+		doc.sync = { ...(doc.sync ?? { cursor: 0, pushed: [] }), rev, base: row };
+		stale.add(id);
+	};
+
 	// rows
 	const listing: {
 		documents: Record<string, unknown>[];
 		folders: Record<string, unknown>[];
+		roles?: Record<string, 'viewer' | 'editor'>;
 	} = await call('GET', `/sources/${sourceId}/documents`);
+	const { roles } = listing;
 	const since: Record<string, number> = {};
 	for (const server of listing.documents) {
 		const id = server.id as string;
@@ -347,6 +371,19 @@ export async function syncSource(
 			}
 			since[id] = cursor;
 		});
+	}
+
+	if (roles) {
+		for (const [id, doc] of [...docs]) {
+			if (!doc.sync?.base || id in roles) continue;
+			await alone(id, async () => {
+				if (!doc.row.deleted_at && (await store.unpushed(id, doc.sync!.pushed)).changes.length)
+					return deny(id);
+				await store.leave(id);
+				docs.delete(id);
+				stale.delete(id);
+			});
+		}
 	}
 
 	// changes
@@ -407,13 +444,19 @@ export async function syncSource(
 	}
 
 	type Unit = { id: string; row: Row | null; heads: string[]; changes: Change[]; size: number };
+	interface Conflict {
+		id: string;
+		reason: 'rev' | 'path' | 'denied';
+		current?: Record<string, unknown>;
+	}
 	interface Pushed {
 		documents: { id: string; rev: number }[];
-		conflicts: { id: string; reason: 'rev' | 'path'; current?: Record<string, unknown> }[];
+		conflicts: Conflict[];
 		unknown: string[];
+		denied: string[];
 		cursors: { id: string; before: number; after: number }[];
 		folders: { id: string; rev: number }[];
-		folder_conflicts: { id: string; reason: 'rev' | 'path'; current?: Record<string, unknown> }[];
+		folder_conflicts: Conflict[];
 	}
 	const send = async (units: Unit[], folderRows: FolderRow[]): Promise<boolean> => {
 		let res: Pushed;
@@ -447,7 +490,8 @@ export async function syncSource(
 		}
 		for (const { id, heads, changes } of units) {
 			const doc = docs.get(id)!;
-			if (!changes.length || res.unknown.includes(id) || !doc.sync) continue;
+			if (res.denied.includes(id)) deny(id);
+			if (!changes.length || res.unknown.includes(id) || !doc.sync || stuck.has(id)) continue;
 			doc.sync.pushed = heads;
 			result.pushedChanges += changes.length;
 			stale.add(id);
@@ -465,6 +509,10 @@ export async function syncSource(
 			await alone(conflict.id, async () => {
 				if (conflict.reason === 'rev' && conflict.current) {
 					await take(conflict.id, doc.row, conflict.current);
+				} else if (conflict.reason === 'denied') {
+					const { current } = conflict;
+					if (current) await putBack(conflict.id, rowOf(current), current.rev as number);
+					else deny(conflict.id);
 				} else {
 					doc.row = nextName(doc.row);
 					await store.applyRow(doc.row);
@@ -478,7 +526,12 @@ export async function syncSource(
 			foldersStale = true;
 		}
 		for (const conflict of res.folder_conflicts) {
-			if (conflict.reason === 'rev' && conflict.current) await takeFolder(conflict.current);
+			if (conflict.reason === 'denied' && conflict.current) {
+				const row = folderOf(conflict.current);
+				await store.applyFolder(row);
+				folders.set(row.id, { row, sync: { rev: conflict.current.rev as number, base: row } });
+				foldersStale = true;
+			} else if (conflict.reason === 'rev' && conflict.current) await takeFolder(conflict.current);
 			// another row holds that folder and this device hasn't seen it yet, the next pull settles it
 			else folders.delete(conflict.id);
 		}
@@ -493,6 +546,11 @@ export async function syncSource(
 				const dirty = changed(row, sync?.base ?? null);
 				const pending = await store.unpushed(row.id, sync?.pushed ?? []);
 				if (!dirty && !pending.changes.length) return;
+				if (roles && sync?.base && roles[row.id] !== 'editor') {
+					if (dirty) await putBack(row.id, sync.base, sync.rev);
+					if (pending.changes.length) deny(row.id);
+					return;
+				}
 				const size = pending.changes.reduce((sum, c) => sum + c.bytes.length, 0);
 				units.push({ id: row.id, row: dirty ? row : null, ...pending, size });
 			})

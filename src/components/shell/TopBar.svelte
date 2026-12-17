@@ -27,9 +27,11 @@
 		CircleX,
 		Scale,
 		Columns2,
-		Copy
+		Copy,
+		Users
 	} from '@lucide/svelte';
 	import { ctxMenu, contextMenu, type CtxEntry } from '#lib/overlays.svelte.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import { listSources, sourceName, type Source } from '#lib/models/Source.js';
 	import { folderId } from '#lib/models/Folder.js';
 	import View from '#lib/models/View.svelte.js';
@@ -93,6 +95,16 @@
 					action: () => editor.openHome()
 				}
 			},
+			{
+				label: 'Shared',
+				icon: Users,
+				action: () => editor.showPreview(TabState.forShared()),
+				aux: {
+					icon: SquareArrowOutUpRight,
+					label: 'Open in new tab',
+					action: () => editor.openShared()
+				}
+			},
 			{ divider: true },
 			...bmViews.map((v): CtxEntry => ({
 				label: v.slug,
@@ -115,6 +127,7 @@
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		try {
 			[bmSources, bmViews] = await Promise.all([listSources(), View.listSaved()]);
+			bmSources = bmSources.filter((s) => !cloudStatus.guest(s.id));
 			bmViews = bmViews
 				.filter((v) => !v.builtin)
 				.sort((a, b) => b.accessedAt.getTime() - a.accessedAt.getTime());
@@ -364,6 +377,8 @@
 		<Bookmark size={13} />
 	{:else if d.origin.type === 'home'}
 		<House size={13} />
+	{:else if d.origin.type === 'shared'}
+		<Users size={13} />
 	{:else if d.origin.type === 'licenses'}
 		<Scale size={13} />
 	{:else if d.origin.type === 'pdf'}
@@ -418,6 +433,8 @@
 							{/if}
 						{:else if ed.preview?.origin.type === 'home'}
 							<House size={14} />
+						{:else if ed.preview?.origin.type === 'shared'}
+							<Users size={14} />
 						{:else if ed.preview?.origin.type === 'markdown'}
 							<TextAlignStart size={14} />
 						{:else if ed.preview?.origin.type === 'pdf'}

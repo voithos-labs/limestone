@@ -7,6 +7,7 @@
 	import { onSourceReconciled } from '#lib/models/Source.js';
 	import { foldersHidden } from '#lib/models/Settings.svelte.js';
 	import SyncMark from '../ui/SyncMark.svelte';
+	import ShareMark from '../ui/ShareMark.svelte';
 	import Folder, { folderId, folderIdSource, folderIdPath } from '#lib/models/Folder.js';
 	import Tag, { tagSlug } from '#lib/models/Tag.js';
 	import FaceSwitcher from './FaceSwitcher.svelte';
@@ -57,6 +58,7 @@
 		hasCover = false,
 		docPicker,
 		onMore,
+		onShare,
 		onOpenNewTab,
 		onOpenUnit,
 		titleProblem = () => null,
@@ -69,6 +71,7 @@
 		hasCover?: boolean;
 		docPicker?: DocPicker;
 		onMore?: (anchor: HTMLElement) => void;
+		onShare?: () => void;
 		onOpenNewTab?: (id: string, name: string) => void;
 		onOpenUnit?: (id: string, name: string) => void;
 		titleProblem?: (name: string) => string | null;
@@ -580,7 +583,16 @@
 
 {#snippet moreButton()}
 	{#if syncSource}
-		<span class="more-sync"><SyncMark sourceId={syncSource} /></span>
+		<span class="more-sync">
+			{#if !view.temporary}
+				<ShareMark
+					sourceId={syncSource}
+					relPath={`${folderIdPath(view.unit!)}/`}
+					onOpen={onShare}
+				/>
+			{/if}
+			<SyncMark sourceId={syncSource} />
+		</span>
 	{/if}
 	<button
 		class="more-btn"
@@ -1369,6 +1381,8 @@
 
 	.more-sync {
 		display: inline-flex;
+		align-items: center;
+		gap: 4px;
 		flex-shrink: 0;
 		margin-left: auto;
 	}

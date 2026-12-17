@@ -2,6 +2,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
+import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
+
 export interface Source {
 	id: string;
 	title: string;
@@ -54,7 +56,8 @@ export function pickCreationSource(
 	sources: Source[],
 	defaultId: string | null
 ): Source | undefined {
-	return sources.find((s) => s.id === defaultId) ?? sources[0];
+	const own = sources.filter((s) => !cloudStatus.guest(s.id));
+	return own.find((s) => s.id === defaultId) ?? own[0];
 }
 
 export async function creationSource(): Promise<Source | undefined> {

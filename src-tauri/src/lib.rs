@@ -383,6 +383,8 @@ pub fn run() {
             commands::history_commands::sync_save,
             commands::history_commands::sync_folders_load,
             commands::history_commands::sync_folders_save,
+            commands::history_commands::share_load,
+            commands::history_commands::share_save,
             commands::history_commands::sync_assets,
             commands::history_commands::sync_assets_save,
             commands::history_commands::sync_epoch,

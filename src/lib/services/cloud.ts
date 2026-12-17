@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { appDataDir, join } from '@tauri-apps/api/path';
+import { copyFile, exists, mkdir } from '@tauri-apps/plugin-fs';
+import { v4 as uuidv4 } from 'uuid';
 
 import { execute, select } from '#lib/services/db.js';
 import {
@@ -13,6 +15,10 @@ import {
 } from '#lib/services/history.js';
 import {
 	createSource,
+	creationSource,
+	defaultNoteDir,
+	listSources,
+	sourceName,
 	moveSource,
 	removeSource,
 	getSource,
@@ -23,12 +29,20 @@ import {
 	type SourceConfig
 } from '#lib/models/Source.js';
 import MarkdownHandle from '#lib/models/MarkdownHandle.js';
-import { tagSlug } from '#lib/models/Tag.js';
+import { tagId, tagSlug } from '#lib/models/Tag.js';
 import { folderId, folderIdPath } from '#lib/models/Folder.js';
 import { appViewsReplaced, onAppViewChange, onViewFileChange } from '#lib/models/View.svelte.js';
 import { appSettings, onSettingChange } from '#lib/models/Settings.svelte.js';
 import { sanitizeSegment } from '#lib/util/paths.js';
-import { cloudStatus, type FileSync } from '#lib/services/cloudStatus.svelte.js';
+import {
+	cloudStatus,
+	covers,
+	type FileSync,
+	type Person,
+	type Role,
+	type Share,
+	type ShareRoot
+} from '#lib/services/cloudStatus.svelte.js';
 import {
 	equal,
 	mergeKeys,
@@ -96,6 +110,8 @@ class Gone extends Error {}
 class SignedOut extends Error {}
 
 class Refused extends Error {}
+
+class Ended extends Error {}
 
 class Offline extends Error {}
 
@@ -201,17 +217,21 @@ const NO_FILE: BodyFile = { read: async () => null, write: async () => {} };
 
 /* ------------------------------ Source store ------------------------------ */
 
+type Roles = Record<string, Role>;
+
 interface ListingPart {
 	documents: { id: string }[];
 	folders: { id: string }[];
 	version: number;
 	since: number | null;
+	roles?: Roles;
 }
 
 interface Listing {
 	version: number;
 	documents: Map<string, { id: string; seq?: number }>;
 	folders: Map<string, { id: string }>;
+	roles?: Roles;
 }
 
 interface Cursor {
@@ -587,6 +607,25 @@ class SourceStore implements SyncStore {
 		this.pendingTags.set(row.id, row.tags);
 	}
 
+	async leave(id: string): Promise<void> {
+		const r = this.local.get(id);
+		if (r) {
+			const now = new Date().toISOString();
+			await this.applyRow({ ...this.toRow(r), deleted_at: now, purged_at: now });
+		}
+		this.fresh.delete(id);
+		this.purged.delete(id);
+		await invoke('sync_purged_set', { sourceId: this.sourceId, docId: id, sync: null });
+	}
+
+	async forgetDeletions(): Promise<void> {
+		for (const { row } of await this.docs()) if (row.deleted_at) await this.leave(row.id);
+		const state: Record<string, FolderSync> = {};
+		for (const { row, sync } of await this.folders())
+			if (sync && !row.deleted_at) state[row.id] = sync;
+		await this.saveFolders(state);
+	}
+
 	private async prune(relDir: string): Promise<void> {
 		if (!relDir) return;
 		const source = await getSource(this.sourceId);
@@ -684,7 +723,8 @@ async function round(sourceId: string): Promise<SyncResult | null> {
 	cloudStatus.begin(sourceId);
 	const store = stores.get(sourceId) ?? new SourceStore(sourceId);
 	stores.set(sourceId, store);
-	if (!store.announced) {
+	const guest = !!cloudStatus.guest(sourceId);
+	if (!store.announced && !guest) {
 		const source = await getSource(sourceId);
 		const res = await send(cloud, 'PUT', `/sources/${sourceId}`, {
 			title: source.title,
@@ -702,7 +742,8 @@ async function round(sourceId: string): Promise<SyncResult | null> {
 		if (held && heard && !store.stale) {
 			return Response.json({
 				documents: [...held.documents.values()],
-				folders: [...held.folders.values()]
+				folders: [...held.folders.values()],
+				roles: held.roles
 			});
 		}
 		if (rows) store.stale = false;
@@ -723,6 +764,7 @@ async function round(sourceId: string): Promise<SyncResult | null> {
 			}
 		);
 		if (rows && !res.ok) store.stale = true;
+		if (guest && (res.status === 403 || (rows && res.status === 404))) throw new Ended();
 		if (res.status === 403) throw new Refused();
 		const epoch = res.headers.get('x-epoch');
 		store.epoch ??= await invoke<number>('sync_epoch', { sourceId });
@@ -732,7 +774,14 @@ async function round(sourceId: string): Promise<SyncResult | null> {
 		}
 		if (!rows || !res.ok) return res;
 		const part: ListingPart = await res.json();
-		const whole = (part.since === null ? null : held) ?? {
+		const reshared =
+			part.since === null ||
+			part.folders.length > 0 ||
+			!part.documents.length ||
+			!equal(part.roles, held?.roles);
+		if (held && part.version !== held.version && reshared && cloudStatus.shares.has(sourceId))
+			requestAccount(false, true);
+		const whole: Listing = (part.since === null ? null : held) ?? {
 			version: 0,
 			documents: new Map(),
 			folders: new Map()
@@ -740,10 +789,15 @@ async function round(sourceId: string): Promise<SyncResult | null> {
 		for (const row of part.documents) whole.documents.set(row.id, row);
 		for (const row of part.folders) whole.folders.set(row.id, row);
 		whole.version = part.version;
+		if (part.roles) {
+			whole.roles = part.roles;
+			for (const id of whole.documents.keys()) if (!(id in part.roles)) whole.documents.delete(id);
+		}
 		store.listing = whole;
 		return Response.json({
 			documents: [...whole.documents.values()],
-			folders: [...whole.folders.values()]
+			folders: [...whole.folders.values()],
+			roles: whole.roles
 		});
 	});
 	await store.settle();
@@ -857,7 +911,7 @@ async function syncAssets(
 		.filter((a) => a.released && linked.has(a.rel_path))
 		.map((a) => a.rel_path);
 	for (const [rel_paths, released] of [[release, true] as const, [keep, false] as const]) {
-		if (!rel_paths.length) continue;
+		if (!rel_paths.length || cloudStatus.guest(sourceId)) continue;
 		const res = await post('/assets/release', { source_id: sourceId, rel_paths, released });
 		if (!res.ok) throw new Error(`asset release failed with ${res.status}`);
 	}
@@ -983,6 +1037,10 @@ async function attempt(sourceId: string): Promise<SyncResult | null> {
 	try {
 		return await round(sourceId);
 	} catch (e) {
+		if (e instanceof Ended || (e instanceof Gone && cloudStatus.guest(sourceId))) {
+			await endShare(sourceId);
+			return null;
+		}
 		if (e instanceof Gone) {
 			const clean = stores.get(sourceId)?.unsynced() === false;
 			const path = await getSource(sourceId).then(
@@ -1063,7 +1121,8 @@ export function syncNow(sourceId: string): Promise<SyncResult | null> {
 		})
 		.finally(() => {
 			running.delete(sourceId);
-			if (again.delete(sourceId)) schedule(sourceId, together ? SYNC_LIVE_MS : SYNC_DEBOUNCE_MS);
+			if (again.delete(sourceId))
+				schedule(sourceId, quick(sourceId) ? SYNC_LIVE_MS : SYNC_DEBOUNCE_MS);
 		});
 	running.set(sourceId, run);
 	return run;
@@ -1086,9 +1145,13 @@ function schedule(sourceId: string, wait: number): void {
 	);
 }
 
+function quick(sourceId: string): boolean {
+	return together || !!cloudStatus.shares.get(sourceId)?.active;
+}
+
 export function requestSync(sourceId: string, edit = false): void {
 	if (edit && timers.has(sourceId)) return;
-	const wait = together ? SYNC_LIVE_MS : SYNC_ALONE_MS;
+	const wait = quick(sourceId) ? SYNC_LIVE_MS : SYNC_ALONE_MS;
 	schedule(sourceId, edit ? wait : SYNC_DEBOUNCE_MS);
 }
 
@@ -1251,7 +1314,8 @@ async function joinMissing(
 ): Promise<void> {
 	const res = await call(cloud, '/sources');
 	if (!res.ok) throw new Error(`source listing failed with ${res.status}`);
-	const remote: CloudSource[] = (await res.json()).sources;
+	const { sources: remote, shared = [] }: SourceListing = await res.json();
+	await syncShares(cloud, remote, shared);
 	const local = new Set((await invoke<Source[]>('get_sources')).map((s) => s.id));
 	const seen = new Set(record.seen ?? []);
 	const before = seen.size;
@@ -1484,6 +1548,7 @@ async function noteAccount(): Promise<void> {
 		cloud?.url && cloud.token ? `${cloud.url} ${cloud.email ?? ''}` : null,
 		sources.filter((s) => s.synced).map((s) => s.id)
 	);
+	cloudStatus.me = cloud?.id ?? null;
 }
 
 async function forget(expired = true): Promise<void> {
@@ -1777,7 +1842,11 @@ export async function deleteCloudSource(sourceId: string): Promise<void> {
 
 export async function joinCloudSource(remote: CloudSource, path?: string): Promise<void> {
 	const name = sanitizeSegment(remote.title) || 'Synced';
-	const target = path ?? (await join(await appDataDir(), 'synced', remote.id, name));
+	await mountSource(remote, path ?? (await join(await appDataDir(), 'synced', remote.id, name)));
+	await enableCloudSync(remote.id);
+}
+
+async function mountSource(remote: CloudSource, target: string): Promise<void> {
 	const usable =
 		(await invoke<boolean>('is_empty_dir', { path: target })) ||
 		(await invoke<boolean>('is_source_folder', { path: target, id: remote.id }));
@@ -1787,7 +1856,254 @@ export async function joinCloudSource(remote: CloudSource, path?: string): Promi
 		asset_location: remote.config?.asset_location ?? ''
 	};
 	await createSource(target, remote.title, config, remote.id);
-	await enableCloudSync(remote.id);
+}
+
+/* --------------------------------- Sharing -------------------------------- */
+
+interface SourceListing {
+	sources: (CloudSource & { shared?: boolean })[];
+	shared?: (CloudSource & { owner: Person; roots: ShareRoot[] })[];
+}
+
+type People = Pick<Share, 'owner' | 'editors_share' | 'grants'>;
+
+export type ShareTarget = { folder_id: string } | { document_id: string };
+
+class ShareProblem extends Error {}
+
+export function describeShareError(e: unknown): string {
+	if (e instanceof ShareProblem) return e.message;
+	if (e instanceof Offline) return "The server can't be reached. Check your connection.";
+	if (e instanceof SignedOut) return 'You were signed out. Sign in again to share.';
+	if (e instanceof Unconfirmed) return 'Confirm your email before sharing.';
+	return "That didn't work. Try again in a moment.";
+}
+
+async function loadShares(): Promise<void> {
+	for (const { id } of await listSources()) {
+		const share = await invoke<Share | null>('share_load', { sourceId: id }).catch(() => null);
+		if (share) cloudStatus.shares.set(id, share);
+	}
+}
+
+async function saveShare(sourceId: string, share: Share | null): Promise<void> {
+	if (share) cloudStatus.shares.set(sourceId, share);
+	else cloudStatus.shares.delete(sourceId);
+	await invoke('share_save', { sourceId, state: share });
+}
+
+async function peopleIn(cloud: CloudConfig, sourceId: string): Promise<People> {
+	const res = await call(cloud, `/sources/${sourceId}/grants`);
+	if (!res.ok) throw new Error(`share listing failed with ${res.status}`);
+	const { owner, editors_share, grants }: People = await res.json();
+	return { owner, editors_share, grants };
+}
+
+async function syncShares(
+	cloud: CloudConfig,
+	own: SourceListing['sources'],
+	theirs: NonNullable<SourceListing['shared']>
+): Promise<void> {
+	const local = new Map((await listSources()).map((s) => [s.id, s]));
+	const home = await join(await appDataDir(), 'shared');
+	for (const { id, title, owner, roots } of theirs) {
+		const held = local.get(id);
+		if (held && !cloudStatus.guest(id) && !held.path.startsWith(home)) continue;
+		try {
+			const people = await peopleIn(cloud, id);
+			const name = sanitizeSegment(title) || 'Shared';
+			if (!held) await mountSource({ id, title }, await join(home, id, name));
+			else if (!cloudStatus.guest(id)?.active) await new SourceStore(id).forgetDeletions();
+			await saveShare(id, { ...people, mine: false, active: true, owner, roots });
+			if (!held?.synced) await enableCloudSync(id);
+		} catch (e) {
+			if (e instanceof SignedOut || e instanceof Offline) throw e;
+			console.error('joining a share failed', id, e);
+		}
+	}
+	for (const [id, share] of [...cloudStatus.shares]) {
+		if (share.mine && !own.some((s) => s.id === id && s.shared)) await saveShare(id, null);
+		if (!share.mine && share.active && !theirs.some((s) => s.id === id)) await endShare(id);
+	}
+	for (const { id, shared } of own) {
+		if (!shared || !local.has(id) || cloudStatus.guest(id)) continue;
+		await saveShare(id, { ...(await peopleIn(cloud, id)), mine: true, active: true, roots: [] });
+	}
+}
+
+async function endShare(sourceId: string): Promise<void> {
+	const share = cloudStatus.guest(sourceId);
+	if (!share) return;
+	const roots: ShareRoot[] = [];
+	for (const r of share.roots) if ((await rootRows(sourceId, r)).length) roots.push(r);
+	if (!roots.length) {
+		await disableCloudSync(sourceId).catch(() => dropSync(sourceId));
+		await removeSource(sourceId, true);
+		cloudStatus.shares.delete(sourceId);
+		return;
+	}
+	await saveShare(sourceId, { ...share, roots, active: false });
+	await disableCloudSync(sourceId).catch(() => dropSync(sourceId));
+}
+
+async function sharing(): Promise<CloudConfig> {
+	const cloud = await cloudConfig();
+	if (!cloud) throw new SignedOut();
+	return cloud;
+}
+
+export async function contacts(): Promise<Person[]> {
+	const res = await call(await sharing(), '/contacts');
+	if (!res.ok) throw new Error(`contacts failed with ${res.status}`);
+	return (await res.json()).contacts;
+}
+
+export async function refreshShare(sourceId: string): Promise<void> {
+	const cloud = await sharing();
+	const people = await peopleIn(cloud, sourceId);
+	const guest = cloudStatus.guest(sourceId);
+	if (guest) await saveShare(sourceId, { ...guest, ...people });
+	else if (!people.grants.length) await saveShare(sourceId, null);
+	else await saveShare(sourceId, { ...people, mine: true, active: true, roots: [] });
+}
+
+export async function shareWith(
+	sourceId: string,
+	target: ShareTarget,
+	email: string,
+	role: Role
+): Promise<void> {
+	const cloud = await sharing();
+	if (email.toLowerCase() === (await cloudSetting())?.email?.toLowerCase())
+		throw new ShareProblem("That's your own address. You already have access.");
+	const body = { ...target, email, role };
+	const post = () => send(cloud, 'POST', `/sources/${sourceId}/grants`, body);
+	let res = await post();
+	if (res.status === 404) {
+		await syncNow(sourceId);
+		res = await post();
+	}
+	if (res.status === 400) throw new ShareProblem("That email address doesn't look right.");
+	if (res.status === 403) throw new ShareProblem("You can't share this one. Ask its owner.");
+	if (res.status === 404) throw new ShareProblem("This hasn't synced yet. Try again in a moment.");
+	if (res.status === 409) throw new ShareProblem('They already own this.');
+	if (!res.ok) throw new Error(`sharing failed with ${res.status}`);
+	await refreshShare(sourceId);
+}
+
+async function dropGrant(sourceId: string, grantId: string): Promise<void> {
+	const path = `/sources/${sourceId}/grants/${grantId}`;
+	const res = await call(await sharing(), path, { method: 'DELETE' });
+	if (res.status === 403) throw new ShareProblem("You can't remove this person. Ask the owner.");
+	if (!res.ok && res.status !== 404) throw new Error(`unsharing failed with ${res.status}`);
+}
+
+export async function unshare(sourceId: string, grantId: string): Promise<void> {
+	await dropGrant(sourceId, grantId);
+	await refreshShare(sourceId);
+}
+
+export async function setEditorsShare(sourceId: string, editors_share: boolean): Promise<void> {
+	const res = await send(await sharing(), 'PUT', `/sources/${sourceId}/sharing`, { editors_share });
+	if (!res.ok) throw new Error(`sharing setting failed with ${res.status}`);
+	await refreshShare(sourceId);
+}
+
+export async function leaveShare(sourceId: string, root: ShareRoot): Promise<void> {
+	const share = cloudStatus.guest(sourceId);
+	if (!share) return;
+	if (share.active) await dropGrant(sourceId, root.id);
+	const roots = share.roots.filter((r) => r.id !== root.id);
+	if (!roots.length) {
+		await removeSyncedSource(sourceId);
+		cloudStatus.shares.delete(sourceId);
+		return;
+	}
+	await saveShare(sourceId, { ...share, roots });
+	if (share.active) {
+		const store = stores.get(sourceId);
+		if (store) store.stale = true;
+		requestSync(sourceId);
+		return;
+	}
+	const store = new SourceStore(sourceId);
+	await store.docs();
+	for (const r of await rootRows(sourceId, root))
+		if (!roots.some((other) => covers(other, r.rel_path, r.id))) await store.leave(r.id);
+}
+
+type RootRow = Pick<LocalRow, 'id' | 'title' | 'rel_path' | 'properties' | 'created_at'> & {
+	document_type: string;
+	tags: string;
+};
+
+async function rootRows(sourceId: string, root: ShareRoot): Promise<RootRow[]> {
+	const rows = await select<RootRow>(
+		`SELECT d.id, d.title, d.rel_path, d.properties, d.created_at, d.document_type,
+                (SELECT json_group_array(t.slug)
+                 FROM document_tags dt JOIN tags t ON t.id = dt.tag_id
+                 WHERE dt.document_id = d.id) AS tags
+         FROM documents d
+         WHERE d.source_id = ?1 AND d.deleted_at IS NULL AND d.mtime IS NOT NULL`,
+		[sourceId]
+	);
+	return rows.filter((r) => covers(root, r.rel_path, r.id));
+}
+
+export async function adoptShare(sourceId: string, root: ShareRoot): Promise<Source> {
+	const target = await creationSource();
+	if (!target) throw new ShareProblem('Add a source first, so there is a place to move this to.');
+	const from = await getSource(sourceId);
+	const rows = await rootRows(sourceId, root);
+	let top = '';
+	if (root.folder_id) {
+		const name = root.path.split('/').pop() || sourceName(from);
+		top = name;
+		for (let n = 2; await exists(`${target.path}/${top}`); n++) top = `${name} ${n}`;
+	}
+	const placed = (rel: string) => `${top}/${root.path ? rel.slice(root.path.length + 1) : rel}`;
+	const carry = async (rel: string, to: string) => {
+		const dest = `${target.path}/${to}`;
+		if ((await exists(dest)) || !(await exists(`${from.path}/${rel}`))) return;
+		await mkdir(dest.slice(0, dest.lastIndexOf('/')), { recursive: true });
+		await copyFile(`${from.path}/${rel}`, dest);
+	};
+	for (const r of rows) {
+		if (r.document_type !== 'md') {
+			await carry(r.rel_path, root.folder_id ? placed(r.rel_path) : r.rel_path);
+			continue;
+		}
+		const raw = await invoke<string>('read_document', { sourceId, relPath: r.rel_path });
+		const rel = root.folder_id
+			? placed(r.rel_path)
+			: await MarkdownHandle.uniqueRelPath(target, defaultNoteDir(target), r.title);
+		const title = rel.split('/').pop()!.replace(/\.md$/i, '');
+		const tags = (JSON.parse(r.tags) as string[]).map(tagId);
+		const copy = await MarkdownHandle.create(target, title, rel, tags, JSON.parse(r.properties));
+		await copy.saveContent(MarkdownHandle.deserialize(raw).body);
+		await copy.saveMeta({ createdAt: new Date(r.created_at) });
+		const files = await select<{ rel_path: string }>(
+			`SELECT rel_path FROM asset_refs WHERE document_id = ?1`,
+			[r.id]
+		);
+		for (const { rel_path } of files) await carry(rel_path, rel_path);
+	}
+	if (root.folder_id) {
+		const relDir = root.path;
+		const text = await invoke<string | null>('view_file_read', { sourceId, relDir });
+		if (text) {
+			await invoke('make_dir', { path: target.path, rel: top });
+			const view = { ...JSON.parse(text), id: uuidv4(), unit: folderId(target.id, top) };
+			await invoke('view_file_write', {
+				sourceId: target.id,
+				relDir: top,
+				text: JSON.stringify(view, null, 2)
+			});
+		}
+	}
+	await leaveShare(sourceId, root);
+	requestReconcile(target.id);
+	return target;
 }
 
 /* ------------------------------- Live socket ------------------------------ */
@@ -1818,6 +2134,7 @@ let socket: WebSocket | null = null;
 let live = false;
 let heard = false;
 let together = false;
+const strangers = new Set<string>();
 
 function hangUp(): void {
 	const ws = socket;
@@ -1845,6 +2162,11 @@ async function listen(): Promise<void> {
 		}
 		if (account) return requestAccount(true);
 		if (assets && stores.has(source)) stores.get(source)!.assetsStale = true;
+		if (!cloudStatus.synced.has(source)) {
+			if (strangers.has(source) && !cloudStatus.guest(source)) return;
+			strangers.add(source);
+			return requestAccount(false, true);
+		}
 		const store = stores.get(source);
 		if (store && !(changes && deliver(store, cursors, changes))) store.stale = true;
 		syncNow(source).catch((err) => report(source, err));
@@ -1882,9 +2204,14 @@ export function startCloudSync(): () => void {
 		SYNC_POLL_MS
 	);
 	live = true;
-	void noteAccount();
-	void requestAll();
-	void listen();
+	void loadShares()
+		.catch((e) => console.error('could not read what is shared', e))
+		.then(() => {
+			if (!live) return;
+			void noteAccount();
+			void requestAll();
+			void listen();
+		});
 	return () => {
 		offAppend();
 		offReconciled();

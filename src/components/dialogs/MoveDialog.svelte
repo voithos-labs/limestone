@@ -13,6 +13,7 @@
 	import { listSources, sourceName, type Source } from '#lib/models/Source.js';
 	import { listSavedViewJSON } from '#lib/models/View.svelte.js';
 	import { foldersHidden } from '#lib/models/Settings.svelte.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import FolderChips from '../views/FolderChips.svelte';
 	import { isMove, readMove, movingNow, canMoveInto, moveInto } from '#lib/views/move.svelte.js';
 	import { folderNameProblem, nameGuard } from '#lib/util/paths.js';
@@ -169,7 +170,7 @@
 			listSavedViewJSON().catch(() => [])
 		]);
 		folders = fs;
-		sources = ss;
+		sources = ss.filter((s) => !cloudStatus.guest(s.id));
 		projects = new Map(
 			saved
 				.filter((v) => v.unit?.startsWith('folder:'))

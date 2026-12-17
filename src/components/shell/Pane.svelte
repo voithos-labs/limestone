@@ -4,6 +4,7 @@
 	import type EditorState from '#lib/models/EditorState.svelte.js';
 	import { TabState } from '#lib/models/EditorState.svelte.js';
 	import HomePage from '../pages/HomePage.svelte';
+	import SharedPage from '../pages/SharedPage.svelte';
 	import SettingsPage from '../pages/SettingsPage.svelte';
 	import ViewPage from '../pages/ViewPage.svelte';
 	import FolderPage from '../pages/FolderPage.svelte';
@@ -74,6 +75,8 @@
 				<PdfViewer {tab} {editor} />
 			{:else if tab.content.type === 'home'}
 				<HomePage {editor} {onAddSource} />
+			{:else if tab.content.type === 'shared'}
+				<SharedPage {editor} />
 			{:else if tab.content.type === 'new'}
 				<ProjectSetup {tab} {editor} />
 			{:else if tab.content.type === 'licenses'}

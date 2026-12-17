@@ -213,6 +213,35 @@ pub fn sync_folders_save(app: AppHandle, source_id: String, state: Value) -> Res
     atomic_write(&path, &bytes).map_err(|e| e.to_string())
 }
 
+fn share_file(root: &Path) -> PathBuf {
+    root.join(".limestone").join("share.json")
+}
+
+#[tauri::command(async)]
+pub fn share_load(app: AppHandle, source_id: String) -> Result<Value, String> {
+    let path = share_file(&source_root(&app, &source_id)?);
+    Ok(fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or(Value::Null))
+}
+
+#[tauri::command]
+pub fn share_save(app: AppHandle, source_id: String, state: Value) -> Result<(), String> {
+    let root = source_root(&app, &source_id)?;
+    ensure_writable(&root)?;
+    let path = share_file(&root);
+    if state.is_null() {
+        return match fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        };
+    }
+    fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec(&state).map_err(|e| e.to_string())?;
+    atomic_write(&path, &bytes).map_err(|e| e.to_string())
+}
+
 fn assets_file(root: &Path) -> PathBuf {
     root.join(".limestone").join("assets.json")
 }
