@@ -398,7 +398,6 @@ pub fn run() {
             commands::history_commands::share_save,
             commands::history_commands::sync_assets,
             commands::history_commands::sync_assets_save,
-            commands::history_commands::sync_theirs,
             commands::history_commands::sync_theirs_save,
             commands::history_commands::sync_epoch,
             commands::history_commands::sync_reset,

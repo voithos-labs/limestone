@@ -69,6 +69,8 @@ pub struct DocMeta {
     // sync state object
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub sync: Value,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub theirs: Vec<String>,
 }
 
 pub fn read_meta(dir: &Path) -> Option<DocMeta> {
@@ -92,6 +94,12 @@ pub fn set_meta_sync(dir: &Path, seed: Option<DocMeta>, sync: Value) -> io::Resu
     };
     meta.sync = sync;
     write_meta(dir, &meta)
+}
+
+pub fn set_meta_theirs(dir: &Path, seed: DocMeta, theirs: Vec<String>) -> io::Result<()> {
+    let _guard = lock_meta();
+    let meta = read_meta(dir).unwrap_or(seed);
+    write_meta(dir, &DocMeta { theirs, ..meta })
 }
 
 pub fn has_history(dir: &Path) -> bool {
@@ -163,7 +171,7 @@ pub fn repath_meta(source_path: &Path, doc_id: &str, rel_path: &str) -> io::Resu
     }
 }
 
-const GITIGNORE: &[u8] = b"docs/\n";
+const GITIGNORE: &[u8] = b"docs/\nshare.json\n";
 
 pub fn ensure_writable(source_path: &Path) -> io::Result<()> {
     let ignore = source_path.join(".limestone").join(".gitignore");
@@ -206,6 +214,7 @@ pub fn rewrite_meta(
         mtime: mtime_ms(&file),
         fields: if empty { Value::Null } else { fields },
         sync: existing.as_ref().map_or(Value::Null, |m| m.sync.clone()),
+        theirs: existing.as_ref().map_or(Vec::new(), |m| m.theirs.clone()),
     };
     if existing.as_ref() == Some(&next) {
         return Ok(());
@@ -612,6 +621,31 @@ mod tests {
         set_meta_sync(&doc_dir(&root, "doc-2"), Some(seed), next.clone()).unwrap();
         let seeded = read_meta(&doc_dir(&root, "doc-2")).unwrap();
         assert_eq!((seeded.rel_path.as_str(), seeded.sync), ("c.md", next));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn meta_theirs_survives_a_reset_and_every_rewrite() {
+        let root = std::env::temp_dir().join(format!("limestone_theirs_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let dir = doc_dir(&root, "doc-1");
+        let seed = || DocMeta {
+            rel_path: "a.md".into(),
+            created_at: 7,
+            ..Default::default()
+        };
+        let theirs = vec!["assets/x.png".to_string()];
+
+        set_meta_theirs(&dir, seed(), theirs.clone()).unwrap();
+        set_meta_sync(&dir, None, serde_json::json!({ "rev": 1 })).unwrap();
+        repath_meta(&root, "doc-1", "b.md").unwrap();
+        rewrite_meta(&root, "doc-1", "b.md", |f| f["k"] = 1.into()).unwrap();
+        set_meta_sync(&dir, None, Value::Null).unwrap();
+
+        let meta = read_meta(&dir).unwrap();
+        assert_eq!((meta.rel_path.as_str(), meta.created_at), ("b.md", 7));
+        assert_eq!(meta.theirs, theirs);
         let _ = fs::remove_dir_all(&root);
     }
 

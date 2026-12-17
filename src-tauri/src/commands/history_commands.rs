@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::commands::source_commands::find_source;
 use crate::services::fs::{
     atomic_write, doc_dir, docs_root, has_history, move_dir, newest_change_ms, read_meta,
-    set_meta_sync, write_meta, DocMeta, META_FILE,
+    set_meta_sync, set_meta_theirs, write_meta, DocMeta, META_FILE,
 };
 use crate::services::Source;
 use crate::AppData;
@@ -142,8 +142,14 @@ async fn seed_meta(pool: &sqlx::SqlitePool, doc_id: &str) -> Result<Option<DocMe
     }))
 }
 
+#[derive(serde::Serialize)]
+pub struct DocSync {
+    sync: Value,
+    theirs: Vec<String>,
+}
+
 #[tauri::command(async)]
-pub fn sync_load(app: AppHandle, source_id: String) -> Result<HashMap<String, Value>, String> {
+pub fn sync_load(app: AppHandle, source_id: String) -> Result<HashMap<String, DocSync>, String> {
     let root = source_root(&app, &source_id)?;
     let mut out = HashMap::new();
     for entry in fs::read_dir(docs_root(&root))
@@ -154,8 +160,10 @@ pub fn sync_load(app: AppHandle, source_id: String) -> Result<HashMap<String, Va
         let Some(meta) = read_meta(&entry.path()) else {
             continue;
         };
-        if !meta.sync.is_null() {
-            out.insert(entry.file_name().to_string_lossy().into_owned(), meta.sync);
+        if !meta.sync.is_null() || !meta.theirs.is_empty() {
+            let id = entry.file_name().to_string_lossy().into_owned();
+            let DocMeta { sync, theirs, .. } = meta;
+            out.insert(id, DocSync { sync, theirs });
         }
     }
     Ok(out)
@@ -178,6 +186,25 @@ pub async fn sync_save(
         seed_meta(&app_data.db, &doc_id).await?
     };
     set_meta_sync(&dir, seed, sync).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn sync_theirs_save(
+    app: AppHandle,
+    source_id: String,
+    doc_id: String,
+    rel_path: String,
+    created_at: i64,
+    theirs: Vec<String>,
+) -> Result<(), String> {
+    let root = source_root(&app, &source_id)?;
+    ensure_writable(&root)?;
+    let seed = DocMeta {
+        rel_path,
+        created_at,
+        ..Default::default()
+    };
+    set_meta_theirs(&dir_of(&root, &doc_id)?, seed, theirs).map_err(|e| e.to_string())
 }
 
 fn epoch_file(root: &Path) -> PathBuf {
@@ -282,30 +309,6 @@ pub fn sync_assets_save(app: AppHandle, source_id: String, state: Value) -> Resu
     let root = source_root(&app, &source_id)?;
     ensure_writable(&root)?;
     let path = assets_file(&root);
-    fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-    let bytes = serde_json::to_vec(&state).map_err(|e| e.to_string())?;
-    atomic_write(&path, &bytes).map_err(|e| e.to_string())
-}
-
-fn theirs_file(root: &Path) -> PathBuf {
-    root.join(".limestone").join("theirs.json")
-}
-
-#[tauri::command]
-pub fn sync_theirs(app: AppHandle, source_id: String) -> Result<Value, String> {
-    let path = theirs_file(&source_root(&app, &source_id)?);
-    match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Object(Default::default())),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-#[tauri::command]
-pub fn sync_theirs_save(app: AppHandle, source_id: String, state: Value) -> Result<(), String> {
-    let root = source_root(&app, &source_id)?;
-    ensure_writable(&root)?;
-    let path = theirs_file(&root);
     fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     let bytes = serde_json::to_vec(&state).map_err(|e| e.to_string())?;
     atomic_write(&path, &bytes).map_err(|e| e.to_string())

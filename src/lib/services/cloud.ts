@@ -270,9 +270,7 @@ class SourceStore implements SyncStore {
 	delivered = new Map<string, Delivered>();
 	stale = true;
 	private fresh = new Map<string, Row>();
-	private theirs: Map<string, Set<string>> | null = null;
-	private keeping: Promise<void> = Promise.resolve();
-	private unkept = false;
+	private theirs = new Map<string, Set<string>>();
 
 	constructor(readonly sourceId: string) {}
 
@@ -319,23 +317,20 @@ class SourceStore implements SyncStore {
 			bodies: [mine, merged]
 		});
 		const own = new Set(had.map((p) => p.toLowerCase()));
-		const known = this.theirs!.get(id) ?? new Set<string>();
+		const known = this.theirs.get(id) ?? new Set<string>();
 		const added = has.map((p) => p.toLowerCase()).filter((p) => !own.has(p) && !known.has(p));
 		if (!added.length) return;
-		this.theirs!.set(id, new Set([...known, ...added]));
-		this.unkept = true;
-		this.keeping = this.keeping
-			.catch(() => {})
-			.then(async () => {
-				if (!this.unkept) return;
-				this.unkept = false;
-				const state = Object.fromEntries([...this.theirs!].map(([doc, p]) => [doc, [...p]]));
-				await invoke('sync_theirs_save', { sourceId: this.sourceId, state }).catch((e) => {
-					this.unkept = true;
-					throw e;
-				});
-			});
-		await this.keeping;
+		const theirs = [...known, ...added];
+		this.theirs.set(id, new Set(theirs));
+		const row = this.local.get(id);
+		const made = this.fresh.get(id);
+		await invoke('sync_theirs_save', {
+			sourceId: this.sourceId,
+			docId: id,
+			relPath: row?.rel_path ?? made!.rel_path,
+			createdAt: row?.created_at ?? ms(made!.created_at) ?? Date.now(),
+			theirs
+		});
 	}
 
 	async unreported(): Promise<{ doc_id: string; rel_paths: string[] }[]> {
@@ -348,7 +343,7 @@ class SourceStore implements SyncStore {
 		for (const { id, rel_path } of rows) {
 			const saved = this.states?.get(id);
 			if (!saved?.base || saved.refs?.includes(rel_path) || !sendable(rel_path)) continue;
-			if (this.theirs!.get(id)?.has(rel_path.toLowerCase())) continue;
+			if (this.theirs.get(id)?.has(rel_path.toLowerCase())) continue;
 			found.set(id, [...(found.get(id) ?? []), rel_path]);
 		}
 		return [...found].map(([doc_id, rel_paths]) => ({ doc_id, rel_paths }));
@@ -401,14 +396,17 @@ class SourceStore implements SyncStore {
 	}
 
 	async docs(): Promise<{ row: Row; sync: SyncState | null }[]> {
-		this.states ??= new Map(
-			Object.entries(await invoke<Record<string, Saved>>('sync_load', { sourceId: this.sourceId }))
-		);
-		this.theirs ??= new Map(
-			Object.entries(
-				await invoke<Record<string, string[]>>('sync_theirs', { sourceId: this.sourceId })
-			).map(([id, paths]) => [id, new Set(paths)])
-		);
+		if (!this.states) {
+			const held = await invoke<Record<string, { sync: Saved | null; theirs: string[] }>>(
+				'sync_load',
+				{ sourceId: this.sourceId }
+			);
+			this.states = new Map();
+			for (const [id, { sync, theirs }] of Object.entries(held)) {
+				if (sync) this.states.set(id, sync);
+				if (theirs.length) this.theirs.set(id, new Set(theirs));
+			}
+		}
 		const states = this.states;
 		const rows = await this.rows();
 		this.source = null;
