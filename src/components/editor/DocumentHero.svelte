@@ -35,6 +35,7 @@
 	import SyncMark from '../ui/SyncMark.svelte';
 	import ShareMark from '../ui/ShareMark.svelte';
 	import ShareDialog from '../dialogs/ShareDialog.svelte';
+	import { restoreShared } from '#lib/services/cloud.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import TagMenu from '../views/editors/TagMenu.svelte';
 	import MoveDialog from '../dialogs/MoveDialog.svelte';
@@ -52,6 +53,7 @@
 		TriangleAlert,
 		FileText,
 		RefreshCw,
+		RotateCcw,
 		History,
 		ArrowLeft,
 		ArrowRight,
@@ -132,6 +134,22 @@
 		fmMenuOpen = false;
 		if (value === 'reveal') revealDoc();
 		else onFrontmatterFix?.(value as 'keep' | 'rebuild');
+	}
+
+	let deniedMenuOpen = $state(false);
+	let deniedAnchor: HTMLElement | null = $state(null);
+	const deniedItems: MenuEntry[] = [
+		{ value: 'restore', label: 'Restore shared version', icon: RotateCcw, danger: true }
+	];
+
+	async function onDeniedSelect() {
+		deniedMenuOpen = false;
+		try {
+			await flushAll();
+			await restoreShared(source.id, handle.id);
+		} catch (e) {
+			reportError(e, "The shared version couldn't be restored.");
+		}
 	}
 
 	let title = $state(untrack(() => handle.title));
@@ -486,6 +504,7 @@
 	let shareOpen = $state(false);
 	const guest = $derived(!!cloudStatus.guest(source.id));
 	const locked = $derived(!cloudStatus.canEdit(source.id, relPath, handle.id));
+	const denied = $derived(cloudStatus.denied(source.id, relPath, handle.id));
 
 	const syncInMenu = $derived(hasSync && (!showSync || actionsInMenu));
 
@@ -683,7 +702,7 @@
 									onOpen={() => (shareOpen = true)}
 								/>
 							{/if}
-							{#if showSync && hasSync}
+							{#if showSync && hasSync && !denied}
 								<span class="props-chip meta-off">
 									<SyncMark sourceId={source.id} docId={handle.id} size={13} />
 								</span>
@@ -716,6 +735,17 @@
 								</button>
 							{/if}
 						</span>
+					{/if}
+					{#if denied}
+						<button
+							class="props-chip fm-error"
+							class:open={deniedMenuOpen}
+							bind:this={deniedAnchor}
+							title="Your edits are only on this device"
+							onclick={() => (deniedMenuOpen = !deniedMenuOpen)}
+						>
+							<TriangleAlert size={12} strokeWidth={1.75} />
+						</button>
 					{/if}
 					{#if frontmatterError}
 						<button
@@ -874,6 +904,22 @@
 			<span class="fm-error-msg">
 				Fix it in place, keep it as text under new frontmatter, or rebuild from what the app has
 				(tags and properties in the block are not recovered).
+			</span>
+		</div>
+	{/snippet}
+</Menu>
+<Menu
+	bind:open={deniedMenuOpen}
+	anchor={deniedAnchor}
+	items={deniedItems}
+	onSelect={onDeniedSelect}
+	minWidth={220}
+>
+	{#snippet header()}
+		<div class="fm-error-head">
+			<span class="fm-error-title">You can view this note but not change it</span>
+			<span class="fm-error-msg">
+				Your edits are only on this device. Restoring replaces them with the shared version.
 			</span>
 		</div>
 	{/snippet}

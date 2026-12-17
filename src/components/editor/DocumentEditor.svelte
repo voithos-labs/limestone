@@ -1300,6 +1300,7 @@
 	 editor from here. Code keeps the app's monospace whatever face the document wears. The px unit
 	 is load-bearing: a bare number makes the font-size rule it feeds invalid. -->
 <div
+	class:synced={!!handle && cloudStatus.synced.has(handle.source.id)}
 	class="doc-editor"
 	class:flow
 	class:history-open={historyOpen}
@@ -1380,6 +1381,62 @@
 </div>
 
 <style>
+	:global(.editor .md-image-broken) {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		box-sizing: border-box;
+		width: 240px;
+		max-width: 100%;
+		height: 150px;
+		padding: 0;
+		border: 1px solid var(--color-border);
+		border-radius: var(--md-image-radius, 4px);
+		background: transparent;
+		color: var(--color-ui-muted);
+		font-family: var(--font-ui);
+		font-size: 12px;
+		font-style: normal;
+		line-height: 16px;
+	}
+
+	:global(.editor .md-image-broken::before) {
+		content: 'Image not found';
+		padding-top: 30px;
+		background: linear-gradient(currentColor, currentColor) top center / 22px 22px no-repeat;
+		mask:
+			url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2 2 20 20M10.41 10.41a2 2 0 1 1-2.83-2.83M13.5 13.5 6 21M18 12l3 3M3.59 3.59A1.99 1.99 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.55 0 1.052-.22 1.41-.59M21 15V5a2 2 0 0 0-2-2H9'/%3E%3C/svg%3E")
+				top center / 22px 22px no-repeat,
+			linear-gradient(#000, #000) bottom / 100% 16px no-repeat;
+	}
+
+	.synced :global(.md-image-broken) {
+		animation: image-waiting 1.5s ease-in-out 10;
+	}
+
+	.synced :global(.md-image-broken::before) {
+		animation: image-quiet 15s;
+	}
+
+	@keyframes image-waiting {
+		from,
+		to {
+			border-color: transparent;
+			background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
+		}
+		50% {
+			border-color: transparent;
+			background: color-mix(in srgb, var(--color-text-primary) 11%, transparent);
+		}
+	}
+
+	@keyframes image-quiet {
+		from,
+		to {
+			visibility: hidden;
+		}
+	}
+
 	/* ---------------------- An annotation note's passage ---------------------- */
 
 	/* the passage above an annotation note's comment, styled like a citation card */

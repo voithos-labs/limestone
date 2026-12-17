@@ -208,6 +208,7 @@ async function changeHistory(
 export interface BodyFile {
 	read(): Promise<string | null>;
 	write(text: string): Promise<void>;
+	arrived?(mine: string, merged: string): Promise<void>;
 }
 
 export async function landHistory(
@@ -248,6 +249,7 @@ export async function landHistory(
 			[doc] = Automerge.applyChanges(doc, [bytes]);
 		}
 		const merged = doc.text;
+		const mine = delivered ? entry.doc.text : (body ?? '');
 		const moved = body !== null && merged !== body;
 		if (moved && shown !== undefined) {
 			gens.set(ref.id, historyGen(ref.id) + 1);
@@ -255,6 +257,7 @@ export async function landHistory(
 		}
 		entry.doc = doc;
 		try {
+			if (arriving.length) await file.arrived?.(mine, merged);
 			for (const { hash, bytes } of appends) await appendChange(entry, ref.id, hash, bytes);
 			if (moved) await file.write(merged);
 		} catch (e) {
@@ -265,6 +268,27 @@ export async function landHistory(
 	});
 	entry.chain = run.catch(() => {});
 	return run;
+}
+
+export async function dropUnpushed(ref: DocRef, pushed: string[], file: BodyFile): Promise<void> {
+	const entry = await historyEntry(ref);
+	const run = entry.chain.then(async () => {
+		const known = pushed.filter((h) => Automerge.hasHeads(entry.doc, [h]));
+		const hashes = Automerge.getChangesMetaSince(entry.doc, known)
+			.filter((c) => c.actor !== GENESIS_ACTOR)
+			.map((c) => c.hash);
+		await invoke('history_drop', { sourceId: entry.sourceId, docId: ref.id, hashes });
+		entry.doc = buildDoc(await ensureReady(), ref.id, await loadChunks(ref));
+		const { text } = entry.doc;
+		const live = liveBodies.get(ref.id);
+		if (live) {
+			gens.set(ref.id, historyGen(ref.id) + 1);
+			for (const l of live) l.write(text);
+		}
+		await file.write(text);
+	});
+	entry.chain = run.catch(() => {});
+	await run;
 }
 
 export interface UnpushedChange {

@@ -5,6 +5,7 @@ import { v4 as uuidv4 } from 'uuid';
 
 import { execute, select } from '#lib/services/db.js';
 import {
+	dropUnpushed,
 	historyText,
 	landHistory,
 	lastHistoryText,
@@ -25,6 +26,7 @@ import {
 	noteSelfWrite,
 	onSourceReconciled,
 	requestReconcile,
+	updateSource,
 	type Source,
 	type SourceConfig
 } from '#lib/models/Source.js';
@@ -90,7 +92,7 @@ interface At {
 	mtime: number;
 }
 
-type Saved = SyncState & Partial<At>;
+type Saved = SyncState & Partial<At> & { refs?: string[] };
 
 /* --------------------------------- Timing --------------------------------- */
 
@@ -213,8 +215,6 @@ function sameSet(a: string[], b: string[]): boolean {
 	return a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
 }
 
-const NO_FILE: BodyFile = { read: async () => null, write: async () => {} };
-
 /* ------------------------------ Source store ------------------------------ */
 
 type Roles = Record<string, Role>;
@@ -270,6 +270,9 @@ class SourceStore implements SyncStore {
 	delivered = new Map<string, Delivered>();
 	stale = true;
 	private fresh = new Map<string, Row>();
+	private theirs: Map<string, Set<string>> | null = null;
+	private keeping: Promise<void> = Promise.resolve();
+	private unkept = false;
 
 	constructor(readonly sourceId: string) {}
 
@@ -309,9 +312,57 @@ class SourceStore implements SyncStore {
 		};
 	}
 
+	private async arrived(id: string, mine: string, merged: string): Promise<void> {
+		if (mine === merged || !merged.includes('![')) return;
+		const [had, has] = await invoke<string[][]>('body_files', {
+			sourceId: this.sourceId,
+			bodies: [mine, merged]
+		});
+		const own = new Set(had.map((p) => p.toLowerCase()));
+		const known = this.theirs!.get(id) ?? new Set<string>();
+		const added = has.map((p) => p.toLowerCase()).filter((p) => !own.has(p) && !known.has(p));
+		if (!added.length) return;
+		this.theirs!.set(id, new Set([...known, ...added]));
+		this.unkept = true;
+		this.keeping = this.keeping
+			.catch(() => {})
+			.then(async () => {
+				if (!this.unkept) return;
+				this.unkept = false;
+				const state = Object.fromEntries([...this.theirs!].map(([doc, p]) => [doc, [...p]]));
+				await invoke('sync_theirs_save', { sourceId: this.sourceId, state }).catch((e) => {
+					this.unkept = true;
+					throw e;
+				});
+			});
+		await this.keeping;
+	}
+
+	async unreported(): Promise<{ doc_id: string; rel_paths: string[] }[]> {
+		const rows = await select<{ id: string; rel_path: string }>(
+			`SELECT d.id, a.rel_path FROM asset_refs a JOIN documents d ON d.id = a.document_id
+             WHERE d.source_id = ?1 AND d.document_type = 'md' AND d.deleted_at IS NULL`,
+			[this.sourceId]
+		);
+		const found = new Map<string, string[]>();
+		for (const { id, rel_path } of rows) {
+			const saved = this.states?.get(id);
+			if (!saved?.base || saved.refs?.includes(rel_path) || !sendable(rel_path)) continue;
+			if (this.theirs!.get(id)?.has(rel_path.toLowerCase())) continue;
+			found.set(id, [...(found.get(id) ?? []), rel_path]);
+		}
+		return [...found].map(([doc_id, rel_paths]) => ({ doc_id, rel_paths }));
+	}
+
+	async reported(id: string, relPaths: string[]): Promise<void> {
+		const was = this.states!.get(id);
+		if (was) await this.persist(id, { ...was, refs: [...(was.refs ?? []), ...relPaths] });
+	}
+
 	private file(id: string): BodyFile {
 		let whole = false;
 		return {
+			arrived: (mine, merged) => this.arrived(id, mine, merged),
 			read: async () => {
 				const r = this.local.get(id);
 				if (!r || r.deleted_at) return null;
@@ -352,6 +403,11 @@ class SourceStore implements SyncStore {
 	async docs(): Promise<{ row: Row; sync: SyncState | null }[]> {
 		this.states ??= new Map(
 			Object.entries(await invoke<Record<string, Saved>>('sync_load', { sourceId: this.sourceId }))
+		);
+		this.theirs ??= new Map(
+			Object.entries(
+				await invoke<Record<string, string[]>>('sync_theirs', { sourceId: this.sourceId })
+			).map(([id, paths]) => [id, new Set(paths)])
 		);
 		const states = this.states;
 		const rows = await this.rows();
@@ -439,7 +495,11 @@ class SourceStore implements SyncStore {
 
 	async applyChanges(id: string, changes: string[]): Promise<string[]> {
 		if (this.fresh.has(id)) {
-			const heads = await this.land(id, changes, NO_FILE);
+			const heads = await this.land(id, changes, {
+				...this.file(id),
+				read: async () => null,
+				write: async () => {}
+			});
 			await this.materialize(id);
 			const made = this.local.get(id);
 			if (made) this.at.set(id, { heads, mtime: made.mtime ?? 0 });
@@ -471,7 +531,8 @@ class SourceStore implements SyncStore {
 			pushed: sync.pushed,
 			base: sync.base,
 			heads: at?.heads,
-			mtime: at?.mtime
+			mtime: at?.mtime,
+			refs: this.states!.get(id)?.refs
 		});
 		await releaseHistory(id);
 	}
@@ -616,6 +677,14 @@ class SourceStore implements SyncStore {
 		this.fresh.delete(id);
 		this.purged.delete(id);
 		await invoke('sync_purged_set', { sourceId: this.sourceId, docId: id, sync: null });
+	}
+
+	async restore(id: string): Promise<void> {
+		const saved = this.states?.get(id);
+		if (!saved || !this.local.has(id)) throw new Error('this note has not synced yet');
+		await dropUnpushed(this.ref(id), saved.pushed, this.file(id));
+		this.at.delete(id);
+		await releaseHistory(id);
 	}
 
 	async forgetDeletions(): Promise<void> {
@@ -805,7 +874,7 @@ async function round(sourceId: string): Promise<SyncResult | null> {
 		requestReconcile(sourceId, store.reshaped);
 	store.reshaped = false;
 	if (result.stuck.length) console.error('notes that could not sync', result.stuck);
-	const files = await syncAssets(cloud, sourceId, store).catch((e): FileSync => {
+	const files = await syncFiles(cloud, sourceId, store).catch((e): FileSync => {
 		if (e instanceof SignedOut || e instanceof Gone || e instanceof Unconfirmed) throw e;
 		if (!(e instanceof Offline)) console.error('asset sync failed', e);
 		return 'failed';
@@ -841,6 +910,35 @@ interface AssetEntry {
 const FILE_RANK: FileSync[] = ['ok', 'failed', 'paused', 'large', 'full'];
 const MAX_ASSET_BYTES = 100 * 1024 * 1024;
 const ASSET_HOLD_MS = 15 * 60_000;
+
+const REFS_PER_PUSH = 200;
+
+function sendable(relPath: string): boolean {
+	if (relPath.length > 1024 || relPath.includes('\0') || /^([\\/]|[A-Za-z]:)/.test(relPath))
+		return false;
+	return !relPath.split(/[\\/]/).includes('..');
+}
+
+async function syncFiles(
+	cloud: CloudConfig,
+	sourceId: string,
+	store: SourceStore
+): Promise<FileSync> {
+	const refs = await store.unreported();
+	for (let i = 0; i < refs.length; i += REFS_PER_PUSH) {
+		const part = refs.slice(i, i + REFS_PER_PUSH);
+		const res = await send(cloud, 'POST', '/push', { refs: part });
+		if (!res.ok) throw new Error(`reporting files failed with ${res.status}`);
+		for (const { doc_id, rel_paths } of part) await store.reported(doc_id, rel_paths);
+	}
+	return syncAssets(cloud, sourceId, store);
+}
+
+function reloadImages(): void {
+	for (const img of document.images) {
+		if (img.src && img.complete && !img.naturalWidth) img.src = img.src;
+	}
+}
 
 async function syncAssets(
 	cloud: CloudConfig,
@@ -1002,13 +1100,29 @@ async function syncAssets(
 			hash,
 			replaces
 		});
-		if (!done) worse('failed');
+		if (done) reloadImages();
+		else worse('failed');
 		return done ? hash : null;
 	}
 
 	async function upload(relPath: string, mine: AssetStat): Promise<string | null> {
-		const asset = { source_id: sourceId, rel_path: relPath, hash: mine.hash };
+		const asset: Record<string, string> = {
+			source_id: sourceId,
+			rel_path: relPath,
+			hash: mine.hash
+		};
 		const loose = !linked.has(relPath);
+		const { roles } = store.listing ?? {};
+		if (roles) {
+			const notes = await select<{ id: string }>(
+				`SELECT d.id FROM asset_refs a JOIN documents d ON d.id = a.document_id
+                 WHERE d.source_id = ?1 AND a.rel_path = ?2 AND d.deleted_at IS NULL`,
+				[sourceId, relPath]
+			);
+			const note = notes.find((n) => roles[n.id] === 'editor');
+			if (!note && !loose) return '';
+			if (note) asset.document_id = note.id;
+		}
 		const res = await post('/assets/intent', { ...asset, size: mine.size, loose });
 		if (res.status === 413) {
 			worse('large');
@@ -1912,14 +2026,17 @@ async function syncShares(
 ): Promise<void> {
 	const local = new Map((await listSources()).map((s) => [s.id, s]));
 	const home = await join(await appDataDir(), 'shared');
-	for (const { id, title, owner, roots } of theirs) {
+	for (const { id, title, config, owner, roots } of theirs) {
 		const held = local.get(id);
 		if (held && !cloudStatus.guest(id) && !held.path.startsWith(home)) continue;
 		try {
 			const people = await peopleIn(cloud, id);
 			const name = sanitizeSegment(title) || 'Shared';
-			if (!held) await mountSource({ id, title }, await join(home, id, name));
+			if (!held) await mountSource({ id, title, config }, await join(home, id, name));
 			else if (!cloudStatus.guest(id)?.active) await new SourceStore(id).forgetDeletions();
+			const asset_location = config?.asset_location;
+			if (held && asset_location !== undefined && held.asset_location !== asset_location)
+				await updateSource(id, { note_location: held.note_location, asset_location });
 			await saveShare(id, { ...people, mine: false, active: true, owner, roots });
 			if (!held?.synced) await enableCloudSync(id);
 		} catch (e) {
@@ -2013,6 +2130,14 @@ export async function setEditorsShare(sourceId: string, editors_share: boolean):
 	const res = await send(await sharing(), 'PUT', `/sources/${sourceId}/sharing`, { editors_share });
 	if (!res.ok) throw new Error(`sharing setting failed with ${res.status}`);
 	await refreshShare(sourceId);
+}
+
+export async function restoreShared(sourceId: string, docId: string): Promise<void> {
+	await running.get(sourceId)?.catch(() => {});
+	const store = stores.get(sourceId);
+	if (!store) throw new Error('this source is not syncing');
+	await store.restore(docId);
+	await syncNow(sourceId);
 }
 
 export async function leaveShare(sourceId: string, root: ShareRoot): Promise<void> {

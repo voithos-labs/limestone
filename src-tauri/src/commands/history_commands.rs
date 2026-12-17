@@ -106,6 +106,28 @@ pub async fn history_append(
     Ok(())
 }
 
+#[tauri::command(async)]
+pub fn history_drop(
+    app: AppHandle,
+    source_id: String,
+    doc_id: String,
+    hashes: Vec<String>,
+) -> Result<(), String> {
+    let root = source_root(&app, &source_id)?;
+    ensure_writable(&root)?;
+    let dir = dir_of(&root, &doc_id)?;
+    for hash in hashes {
+        if !is_chunk(&hash) {
+            return Err(format!("invalid history change hash: {hash:?}"));
+        }
+        match fs::remove_file(dir.join(hash)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 async fn seed_meta(pool: &sqlx::SqlitePool, doc_id: &str) -> Result<Option<DocMeta>, String> {
     let row: Option<(String, i64)> =
         sqlx::query_as("SELECT rel_path, created_at FROM documents WHERE id = ?1")
@@ -260,6 +282,30 @@ pub fn sync_assets_save(app: AppHandle, source_id: String, state: Value) -> Resu
     let root = source_root(&app, &source_id)?;
     ensure_writable(&root)?;
     let path = assets_file(&root);
+    fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec(&state).map_err(|e| e.to_string())?;
+    atomic_write(&path, &bytes).map_err(|e| e.to_string())
+}
+
+fn theirs_file(root: &Path) -> PathBuf {
+    root.join(".limestone").join("theirs.json")
+}
+
+#[tauri::command]
+pub fn sync_theirs(app: AppHandle, source_id: String) -> Result<Value, String> {
+    let path = theirs_file(&source_root(&app, &source_id)?);
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Object(Default::default())),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+pub fn sync_theirs_save(app: AppHandle, source_id: String, state: Value) -> Result<(), String> {
+    let root = source_root(&app, &source_id)?;
+    ensure_writable(&root)?;
+    let path = theirs_file(&root);
     fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     let bytes = serde_json::to_vec(&state).map_err(|e| e.to_string())?;
     atomic_write(&path, &bytes).map_err(|e| e.to_string())

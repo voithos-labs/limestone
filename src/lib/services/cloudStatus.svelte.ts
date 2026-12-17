@@ -101,6 +101,14 @@ class CloudStatus {
 		return grants.filter((g) => covers(g, relPath, docId));
 	}
 
+	denied(sourceId: string, relPath: string, docId: string): boolean {
+		const stuck = this.sources.get(sourceId)?.stuck ?? [];
+		return (
+			this.access(sourceId, relPath, docId) === 'viewer' &&
+			stuck.some((s) => s.id === docId && s.why === 'denied')
+		);
+	}
+
 	private set(id: string, phase: SyncPhase, more: Partial<SourceSync> = {}): void {
 		const was = this.sources.get(id);
 		this.sources.set(id, {

@@ -212,6 +212,20 @@ pub async fn write_document(
     Ok(mtime)
 }
 
+#[tauri::command(async)]
+pub fn body_files(app: AppHandle, source_id: String, bodies: Vec<String>) -> Vec<Vec<String>> {
+    let loc = asset_location_of(&app, &source_id);
+    bodies
+        .iter()
+        .map(|body| {
+            scan_asset_refs(body)
+                .iter()
+                .filter_map(|target| asset_rel_path(target, &loc))
+                .collect()
+        })
+        .collect()
+}
+
 async fn index_body(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     source_id: &str,
