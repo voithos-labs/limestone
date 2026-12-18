@@ -1,6 +1,8 @@
 <script lang="ts">
-	import { moveConflict, type ConflictChoice } from '#lib/views/move.svelte.js';
+	import { moveConflict, shareMove, type ConflictChoice } from '#lib/views/move.svelte.js';
 	import { mark } from '#lib/overlays.svelte.js';
+	import { TabState } from '#lib/models/EditorState.svelte.js';
+	import ConfirmDialog from './ConfirmDialog.svelte';
 	import MarkText from '../ui/MarkText.svelte';
 	import type Session from '#lib/models/Session.svelte.js';
 
@@ -15,7 +17,18 @@
 				}
 			}
 		};
-		return () => (moveConflict.onReplaced = null);
+		shareMove.onMoved = (docId, copy) => {
+			for (const editor of session.editors) {
+				for (const t of [...editor.tabs]) {
+					if (t.content.type === 'markdown' && t.content.handle.id === docId)
+						editor.replaceTab(t.id, TabState.forDoc(copy));
+				}
+				const p = editor.preview;
+				if (p?.content.type === 'markdown' && p.content.handle.id === docId)
+					editor.closeTab(p.id, false);
+			}
+		};
+		return () => (moveConflict.onReplaced = shareMove.onMoved = null);
 	});
 
 	const conflict = $derived(moveConflict.current);
@@ -37,6 +50,14 @@
 		node.focus();
 	}
 </script>
+
+<ConfirmDialog
+	bind:open={() => !!shareMove.current, (open) => !open && shareMove.close()}
+	title={shareMove.title}
+	body={shareMove.error || shareMove.body}
+	action={shareMove.busy ? 'Moving…' : shareMove.error ? 'Try again' : 'Move'}
+	onConfirm={() => shareMove.run()}
+/>
 
 {#if conflict}
 	<div class="overlay dialog-layer" onkeydown={onKey} role="presentation">

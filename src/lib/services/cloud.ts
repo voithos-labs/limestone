@@ -5,6 +5,7 @@ import { v4 as uuidv4 } from 'uuid';
 
 import { execute, select } from '#lib/services/db.js';
 import {
+	copyHistory,
 	dropUnpushed,
 	historyText,
 	landHistory,
@@ -12,7 +13,8 @@ import {
 	onHistoryAppend,
 	releaseHistory,
 	unpushedHistory,
-	type BodyFile
+	type BodyFile,
+	type DocRef
 } from '#lib/services/history.js';
 import {
 	createSource,
@@ -32,9 +34,15 @@ import {
 } from '#lib/models/Source.js';
 import MarkdownHandle from '#lib/models/MarkdownHandle.js';
 import { tagId, tagSlug } from '#lib/models/Tag.js';
-import { folderId, folderIdPath } from '#lib/models/Folder.js';
-import { appViewsReplaced, onAppViewChange, onViewFileChange } from '#lib/models/View.svelte.js';
+import { folderId, folderIdPath, folderIdSource } from '#lib/models/Folder.js';
+import {
+	appViewsReplaced,
+	leftProjectKeys,
+	onAppViewChange,
+	onViewFileChange
+} from '#lib/models/View.svelte.js';
 import { appSettings, onSettingChange } from '#lib/models/Settings.svelte.js';
+import { flushAll } from '#lib/services/platform.js';
 import { sanitizeSegment } from '#lib/util/paths.js';
 import {
 	cloudStatus,
@@ -322,15 +330,25 @@ class SourceStore implements SyncStore {
 		const known = this.theirs.get(id) ?? new Set<string>();
 		const added = has.map((p) => p.toLowerCase()).filter((p) => !own.has(p) && !known.has(p));
 		if (!added.length) return;
-		const theirs = [...known, ...added];
-		this.theirs.set(id, new Set(theirs));
 		const row = this.local.get(id);
 		const made = this.fresh.get(id);
+		const relPath = row?.rel_path ?? made!.rel_path;
+		const createdAt = row?.created_at ?? ms(made!.created_at) ?? Date.now();
+		await this.markTheirs(id, relPath, createdAt, [...known, ...added]);
+	}
+
+	async markTheirs(
+		id: string,
+		relPath: string,
+		createdAt: number,
+		theirs: string[]
+	): Promise<void> {
+		this.theirs.set(id, new Set(theirs));
 		await invoke('sync_theirs_save', {
 			sourceId: this.sourceId,
 			docId: id,
-			relPath: row?.rel_path ?? made!.rel_path,
-			createdAt: row?.created_at ?? ms(made!.created_at) ?? Date.now(),
+			relPath,
+			createdAt,
 			theirs
 		});
 	}
@@ -349,6 +367,10 @@ class SourceStore implements SyncStore {
 			found.set(id, [...(found.get(id) ?? []), rel_path]);
 		}
 		return [...found].map(([doc_id, rel_paths]) => ({ doc_id, rel_paths }));
+	}
+
+	landed(id: string): boolean {
+		return !!this.states?.get(id)?.base;
 	}
 
 	async reported(id: string, relPaths: string[]): Promise<void> {
@@ -840,6 +862,10 @@ async function round(sourceId: string): Promise<SyncResult | null> {
 		if (epoch !== null && Number(epoch) !== store.epoch) {
 			store.listing = null;
 			throw new Stale(Number(epoch));
+		}
+		if (guest && path === '/push' && res.ok) {
+			const { documents }: { documents: { id: string }[] } = await res.clone().json();
+			if (documents.some(({ id }) => !store.listing?.roles?.[id])) store.stale = true;
 		}
 		if (!rows || !res.ok) return res;
 		const part: ListingPart = await res.json();
@@ -1757,6 +1783,7 @@ export interface AccountStatus {
 	email: string;
 	confirmed: boolean;
 	plan: string | null;
+	plan_name?: string | null;
 	storage: { used: number; limit: number };
 }
 
@@ -2223,8 +2250,8 @@ type RootRow = Pick<LocalRow, 'id' | 'title' | 'rel_path' | 'properties' | 'crea
 	tags: string;
 };
 
-async function rootRows(sourceId: string, root: ShareRoot): Promise<RootRow[]> {
-	const rows = await select<RootRow>(
+async function copyRows(sourceId: string): Promise<RootRow[]> {
+	return select<RootRow>(
 		`SELECT d.id, d.title, d.rel_path, d.properties, d.created_at, d.document_type,
                 (SELECT json_group_array(t.slug)
                  FROM document_tags dt JOIN tags t ON t.id = dt.tag_id
@@ -2233,7 +2260,91 @@ async function rootRows(sourceId: string, root: ShareRoot): Promise<RootRow[]> {
          WHERE d.source_id = ?1 AND d.deleted_at IS NULL AND d.mtime IS NOT NULL`,
 		[sourceId]
 	);
-	return rows.filter((r) => covers(root, r.rel_path, r.id));
+}
+
+async function rootRows(sourceId: string, root: ShareRoot): Promise<RootRow[]> {
+	return (await copyRows(sourceId)).filter((r) => covers(root, r.rel_path, r.id));
+}
+
+async function copyNote(
+	sourceId: string,
+	row: RootRow,
+	target: Source,
+	rel: string,
+	share?: SourceStore
+): Promise<MarkdownHandle> {
+	const raw = await invoke<string>('read_document', { sourceId, relPath: row.rel_path });
+	const held = share
+		? await invoke<Record<string, { theirs: string[] }>>('sync_load', { sourceId })
+		: {};
+	const { body, skipped } = await invoke<{ body: string; skipped: string[] }>('copy_body_files', {
+		sourceId,
+		newSourceId: target.id,
+		body: MarkdownHandle.deserialize(raw).body,
+		skip: held[row.id]?.theirs ?? [],
+		suffix: share ? uuidv4().slice(0, 4) : null
+	});
+	const title = rel.split('/').pop()!.replace(/\.md$/i, '');
+	const tags = (JSON.parse(row.tags) as string[]).map(tagId);
+	const copy = await MarkdownHandle.create(target, title, rel, tags, JSON.parse(row.properties));
+	if (share) {
+		// todo: consider if we want a prompt to clear history when moving to a shared location
+		await copyHistory({ id: row.id, source: { id: sourceId } }, copy);
+		if (skipped.length) await share.markTheirs(copy.id, rel, row.created_at, skipped);
+	}
+	await copy.saveContent(body);
+	await copy.saveMeta({ createdAt: new Date(row.created_at) });
+	return copy;
+}
+
+async function copyOne(
+	doc: DocRef,
+	target: Source,
+	dir: string,
+	share?: SourceStore
+): Promise<MarkdownHandle> {
+	await flushAll();
+	const row = (await copyRows(doc.source.id)).find((r) => r.id === doc.id);
+	if (!row) throw new Error('this note has no file to copy');
+	const rel = await MarkdownHandle.uniqueRelPath(target, dir, row.title);
+	const properties = JSON.parse(row.properties);
+	const was = row.rel_path.split('/').slice(0, -1).join('/');
+	for (const key of await leftProjectKeys(
+		{ sourceId: doc.source.id, dir: was },
+		{ sourceId: target.id, dir }
+	))
+		delete properties.views?.[key];
+	const copied = { ...row, properties: JSON.stringify(properties) };
+	return copyNote(doc.source.id, copied, target, rel, share);
+}
+
+export async function copyToNotes(doc: DocRef, folder: string): Promise<MarkdownHandle> {
+	return copyOne(doc, await getSource(folderIdSource(folder)), folderIdPath(folder));
+}
+
+export async function copyIntoShare(
+	doc: DocRef,
+	target: Source,
+	dir: string
+): Promise<MarkdownHandle> {
+	const store = stores.get(target.id) ?? new SourceStore(target.id);
+	stores.set(target.id, store);
+	const copy = await copyOne(doc, target, dir, store);
+	try {
+		for (let n = 0; n < 3; n++) {
+			const result = await syncNow(target.id);
+			if (store.landed(copy.id)) return copy;
+			if (!result) break;
+			const stuck = result.stuck.find((s) => s.id === copy.id);
+			if (stuck?.why === 'denied')
+				throw new ShareProblem("You can't add notes to this folder any more.");
+			if (stuck) break;
+		}
+		throw new ShareProblem("The note couldn't be sent, so it stays where it is. Try again later.");
+	} catch (e) {
+		if (await copy.delete()) await invoke('purge_document', { id: copy.id });
+		throw e;
+	}
 }
 
 export async function adoptShare(sourceId: string, root: ShareRoot): Promise<Source> {
@@ -2259,20 +2370,10 @@ export async function adoptShare(sourceId: string, root: ShareRoot): Promise<Sou
 			await carry(r.rel_path, root.folder_id ? placed(r.rel_path) : r.rel_path);
 			continue;
 		}
-		const raw = await invoke<string>('read_document', { sourceId, relPath: r.rel_path });
 		const rel = root.folder_id
 			? placed(r.rel_path)
 			: await MarkdownHandle.uniqueRelPath(target, defaultNoteDir(target), r.title);
-		const title = rel.split('/').pop()!.replace(/\.md$/i, '');
-		const tags = (JSON.parse(r.tags) as string[]).map(tagId);
-		const copy = await MarkdownHandle.create(target, title, rel, tags, JSON.parse(r.properties));
-		await copy.saveContent(MarkdownHandle.deserialize(raw).body);
-		await copy.saveMeta({ createdAt: new Date(r.created_at) });
-		const files = await select<{ rel_path: string }>(
-			`SELECT rel_path FROM asset_refs WHERE document_id = ?1`,
-			[r.id]
-		);
-		for (const { rel_path } of files) await carry(rel_path, rel_path);
+		await copyNote(sourceId, r, target, rel);
 	}
 	if (root.folder_id) {
 		const relDir = root.path;

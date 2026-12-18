@@ -103,6 +103,24 @@ class CloudStatus {
 		return access === 'owner' || access === 'editor';
 	}
 
+	canPlace(sourceId: string, relDir: string): boolean {
+		return this.canEdit(sourceId, `${relDir}/`);
+	}
+
+	shareRoot(sourceId: string, path: string): boolean {
+		return !!this.guest(sourceId)?.roots.some((r) => r.folder_id && r.path === path);
+	}
+
+	sharedPlaces(): { sourceId: string; path: string; owner: Person }[] {
+		return [...this.shares]
+			.filter(([, share]) => !share.mine && share.active)
+			.flatMap(([sourceId, { roots, owner }]) =>
+				roots
+					.filter((r) => r.folder_id && r.role === 'editor')
+					.map(({ path }) => ({ sourceId, path, owner }))
+			);
+	}
+
 	people(sourceId: string, relPath: string, docId?: string): Grant[] {
 		const grants = this.shares.get(sourceId)?.grants ?? [];
 		return grants.filter((g) => covers(g, relPath, docId));

@@ -2,7 +2,8 @@ use crate::commands::history_commands::{ensure_writable, move_doc_dir};
 use crate::commands::source_commands::{find_source, source_root};
 use crate::commands::OpError;
 use crate::services::body::{
-    asset_rel_path, merge_body_tags, rewrite_tags, scan_asset_refs, tag_mentions,
+    asset_rel_path, merge_body_tags, rewrite_asset_refs, rewrite_tags, scan_asset_refs,
+    tag_mentions,
 };
 use crate::services::fs::{
     atomic_write, doc_dir, has_history, is_taken, move_file, mtime_ms, read_meta, read_text,
@@ -14,6 +15,7 @@ use crate::AppData;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::SqlitePool;
+use std::collections::HashMap;
 use std::path::Path;
 use tauri::{AppHandle, State};
 
@@ -224,6 +226,86 @@ pub fn body_files(app: AppHandle, source_id: String, bodies: Vec<String>) -> Vec
                 .collect()
         })
         .collect()
+}
+
+#[derive(Serialize)]
+pub struct CopiedBody {
+    body: String,
+    skipped: Vec<String>,
+}
+
+#[tauri::command(async)]
+pub fn copy_body_files(
+    app: AppHandle,
+    source_id: String,
+    new_source_id: String,
+    body: String,
+    skip: Vec<String>,
+    suffix: Option<String>,
+) -> Result<CopiedBody, OpError> {
+    let root = root_of(&app, &source_id)?;
+    let dest_root = root_of(&app, &new_source_id)?;
+    let loc = asset_location_of(&app, &source_id);
+    let dest_loc = asset_location_of(&app, &new_source_id);
+    let dest_loc = dest_loc.trim_matches('/');
+    let mut skipped = Vec::new();
+    let mut renamed: HashMap<String, String> = HashMap::new();
+    for target in scan_asset_refs(&body) {
+        let Some(rel) = asset_rel_path(&target, &loc) else {
+            continue;
+        };
+        if skip.contains(&rel.to_lowercase()) {
+            skipped.extend(asset_rel_path(&target, dest_loc).map(|p| p.to_lowercase()));
+            continue;
+        }
+        let Ok(src) = resolve_in_source(&root, &rel) else {
+            continue;
+        };
+        if !src.is_file() {
+            continue;
+        }
+        let bytes = std::fs::read(&src).map_err(OpError::from)?;
+        let name = rel.rsplit('/').next().unwrap_or(&rel);
+        let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+        let stem = match &suffix {
+            Some(s) => format!("{stem} {s}"),
+            None => stem.to_string(),
+        };
+        let mut n = 1;
+        let placed = loop {
+            let leaf = if n == 1 {
+                format!("{stem}.{ext}")
+            } else {
+                format!("{stem} {n}.{ext}")
+            };
+            let to = if dest_loc.is_empty() {
+                leaf
+            } else {
+                format!("{dest_loc}/{leaf}")
+            };
+            let dest = resolve_in_source(&dest_root, &to).map_err(OpError::from)?;
+            if !dest.exists() {
+                if let Some(dir) = dest.parent() {
+                    std::fs::create_dir_all(dir).map_err(OpError::from)?;
+                }
+                atomic_write(&dest, &bytes).map_err(OpError::from)?;
+                break to;
+            }
+            if std::fs::read(&dest).is_ok_and(|held| held == bytes) {
+                break to;
+            }
+            n += 1;
+        };
+        renamed.insert(target, placed);
+    }
+    let out = rewrite_asset_refs(&body, |target| {
+        let to = renamed.get(target)?;
+        (asset_rel_path(target, dest_loc).as_ref() != Some(to)).then(|| to.clone())
+    });
+    Ok(CopiedBody {
+        body: out.unwrap_or(body),
+        skipped,
+    })
 }
 
 async fn index_body(

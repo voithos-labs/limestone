@@ -34,6 +34,7 @@
 	import NewFolderDialog from '../dialogs/NewFolderDialog.svelte';
 	import frog from '#assets/art/frog.txt?raw';
 	import { openProjectSetup } from '#lib/views/project.svelte.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import {
 		isMove,
 		readMove,
@@ -334,6 +335,7 @@
 	let overCrumb: string | null = $state(null);
 
 	function crumbCanTake(targetPath: string, p: MovePayload | null): boolean {
+		if (!cloudStatus.canPlace(sourceId, targetPath)) return false;
 		if (p?.kind === 'folder') {
 			const fp = folderIdPath(p.id);
 			return fp !== targetPath && !targetPath.startsWith(fp + '/');

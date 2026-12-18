@@ -35,7 +35,7 @@
 	import SyncMark from '../ui/SyncMark.svelte';
 	import ShareMark from '../ui/ShareMark.svelte';
 	import ShareDialog from '../dialogs/ShareDialog.svelte';
-	import { restoreShared } from '#lib/services/cloud.js';
+	import { copyToNotes, describeShareError, restoreShared } from '#lib/services/cloud.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import TagMenu from '../views/editors/TagMenu.svelte';
 	import MoveDialog from '../dialogs/MoveDialog.svelte';
@@ -367,7 +367,7 @@
 		const newRel = dir ? `${dir}/${file}` : file;
 		if (target.id === source.id && newRel === relPath) return;
 		try {
-			if (!(await moveNote(handle, target, newRel))) return;
+			if (!(await moveNote(handle, target, newRel)) || handle.deletedAt) return;
 			source = target;
 			folderList = await Folder.list();
 		} catch (e) {
@@ -537,8 +537,11 @@
 			: []),
 		...(isNote ? [{ value: 'share', label: 'Share…', icon: Users } as MenuEntry] : []),
 		...(guest ? [] : [{ value: 'move', label: 'Move to…', icon: FolderInput } as MenuEntry]),
-		...(isNote
+		...(isNote && cloudStatus.canPlace(source.id, folderDir(relPath))
 			? [{ value: 'duplicate', label: 'Duplicate document', icon: Copy } as MenuEntry]
+			: []),
+		...(isNote && guest
+			? [{ value: 'copy-out', label: 'Copy to your notes…', icon: FolderInput } as MenuEntry]
 			: []),
 		{ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink },
 		...(guest
@@ -577,6 +580,16 @@
 		}
 	}
 
+	let copyOpen = $state(false);
+
+	async function copyOut(folder: string) {
+		try {
+			onDuplicated?.(await copyToNotes(handle as MarkdownHandle, folder));
+		} catch (e) {
+			onError(e, describeShareError(e), () => copyOut(folder));
+		}
+	}
+
 	async function revealDoc() {
 		try {
 			await flushAll();
@@ -598,6 +611,7 @@
 		if (value === 'share') shareOpen = true;
 		if (value === 'move') folderOpen = true;
 		if (value === 'duplicate') duplicateDoc();
+		if (value === 'copy-out') copyOpen = true;
 		if (value === 'reveal') revealDoc();
 		if (value === 'confirm-delete') onDelete?.();
 	}
@@ -934,6 +948,7 @@
 	/>
 {/if}
 
+<MoveDialog bind:open={copyOpen} value={currentFolderId} name={title} copy onMove={copyOut} />
 <MoveDialog
 	bind:open={folderOpen}
 	value={currentFolderId}

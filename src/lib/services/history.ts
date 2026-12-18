@@ -345,6 +345,27 @@ export async function removeHistory(ref: DocRef): Promise<void> {
 	for (const cb of appendListeners) cb(ref.source.id, ref.id);
 }
 
+export async function copyHistory(from: DocRef, to: DocRef): Promise<void> {
+	await settleHistory(from.id);
+	const [actor, chunks] = await Promise.all([ensureReady(), loadChunks(from)]);
+	const [doc, attached] = loadChain(actor, GENESIS_ACTOR, chunks);
+	Automerge.free(doc);
+	await invoke('history_copy', {
+		sourceId: from.source.id,
+		docId: from.id,
+		newSourceId: to.source.id,
+		newDocId: to.id
+	});
+	if (attached) return;
+	const root = genesis(legacyGenesisActor(from.id));
+	await invoke('history_append', {
+		sourceId: to.source.id,
+		docId: to.id,
+		hash: await changeHash(root),
+		data: toBase64(root)
+	});
+}
+
 interface HistoryOrphan {
 	doc_id: string;
 	source_id: string;

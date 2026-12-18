@@ -10,7 +10,7 @@
 		X
 	} from '@lucide/svelte';
 	import Folder, { folderId, folderIdPath, folderIdSource } from '#lib/models/Folder.js';
-	import { listSources, sourceName, type Source } from '#lib/models/Source.js';
+	import { creationSource, listSources, sourceName, type Source } from '#lib/models/Source.js';
 	import { listSavedViewJSON } from '#lib/models/View.svelte.js';
 	import { foldersHidden } from '#lib/models/Settings.svelte.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
@@ -25,11 +25,15 @@
 		open = $bindable(false),
 		value,
 		name,
+		shared = true,
+		copy = false,
 		onMove
 	}: {
 		open: boolean;
 		value: string;
 		name: string;
+		shared?: boolean;
+		copy?: boolean;
 		onMove: (folderId: string) => Promise<void> | void;
 	} = $props();
 
@@ -45,7 +49,20 @@
 	const sourcePlaces = $derived(
 		sources.map((s): Place => ({ id: folderId(s.id, ''), slug: sourceName(s) }))
 	);
-	const multiSource = $derived(sources.length > 1);
+	const verb = $derived(copy ? 'Copy' : 'Move');
+	const inShare = $derived(!copy && !!cloudStatus.guest(folderIdSource(value)));
+	const sharePlaces = $derived(
+		cloudStatus
+			.sharedPlaces()
+			.filter((p) => (inShare ? p.sourceId === folderIdSource(value) : shared && !copy))
+			.map(({ sourceId, path, owner }) => ({
+				id: folderId(sourceId, path),
+				slug: path.split('/').pop() || guestNames.get(sourceId) || 'Shared',
+				from: owner.name || owner.email
+			}))
+	);
+	let guestNames: Map<string, string> = $state(new Map());
+	const multiSource = $derived(sources.length + sharePlaces.length > 1);
 	const hideFolders = $derived(foldersHidden());
 
 	const q = $derived(query.trim().toLowerCase());
@@ -68,7 +85,11 @@
 	});
 
 	const sections = $derived.by(() => {
-		if (!q && at === null) return [{ id: 'sources', label: 'Sources', places }];
+		if (!q && at === null)
+			return [
+				{ id: 'sources', label: 'Sources', places },
+				{ id: 'shared', label: 'Shared with you', places: sharePlaces }
+			].filter((sec) => sec.places.length > 0);
 		return [
 			{ id: 'projects', label: 'Projects', places: places.filter((p) => projects.has(p.id)) },
 			{ id: 'folders', label: 'Folders', places: places.filter((p) => !projects.has(p.id)) }
@@ -136,13 +157,15 @@
 	}
 
 	function whereOf(f: Place): string {
-		if (!q) return '';
+		if (!q) return sharePlaces.find((p) => p.id === f.id)?.from ?? '';
 		const p = folderIdPath(f.id);
 		const base = at === null ? '' : folderIdPath(at);
 		const rel = base ? p.slice(base.length + 1) : p;
 		const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
 		if (at !== null || !multiSource) return dir;
-		const src = sourcePlaces.find((s) => s.id === folderId(folderIdSource(f.id), ''))?.slug ?? '';
+		const id = folderIdSource(f.id);
+		const src =
+			sourcePlaces.find((s) => s.id === folderId(id, ''))?.slug ?? guestNames.get(id) ?? '';
 		return dir ? `${src} / ${dir}` : src;
 	}
 
@@ -152,16 +175,22 @@
 		const root = sourcePlaces.find((p) => p.id === folderId(src, ''));
 		const segs = folderIdPath(at).split('/').filter(Boolean);
 		return [
-			{ id: folderId(src, ''), slug: root?.slug ?? '' },
+			{ id: folderId(src, ''), slug: root?.slug ?? guestNames.get(src) ?? '' },
 			...segs.map((seg, i) => ({ id: folderId(src, segs.slice(0, i + 1).join('/')), slug: seg }))
-		];
+		].filter((c) => canPlace(c.id));
 	});
 
 	const target = $derived(selected ?? at);
 	const targetName = $derived(
-		selected ? ([...folders, ...sourcePlaces].find((p) => p.id === selected)?.slug ?? '') : ''
+		selected
+			? ([...folders, ...sourcePlaces, ...sharePlaces].find((p) => p.id === selected)?.slug ?? '')
+			: ''
 	);
-	const canMove = $derived(!!target && target !== value && !busy);
+	const canMove = $derived(!!target && target !== value && canPlace(target) && !busy);
+
+	function canPlace(id: string): boolean {
+		return cloudStatus.canPlace(folderIdSource(id), folderIdPath(id));
+	}
 
 	async function load() {
 		const [fs, ss, saved] = await Promise.all([
@@ -169,8 +198,16 @@
 			listSources(),
 			listSavedViewJSON().catch(() => [])
 		]);
-		folders = fs;
-		sources = ss.filter((s) => !cloudStatus.guest(s.id));
+		const source = folderIdSource(value);
+		folders = fs.filter((f) => {
+			const id = folderIdSource(f.id);
+			const open = inShare ? id === source : (shared && !copy) || !cloudStatus.guest(id);
+			return open && canPlace(f.id);
+		});
+		guestNames = new Map(
+			ss.filter((s) => cloudStatus.guest(s.id)).map((s) => [s.id, sourceName(s)])
+		);
+		sources = inShare ? [] : ss.filter((s) => !cloudStatus.guest(s.id));
 		projects = new Map(
 			saved
 				.filter((v) => v.unit?.startsWith('folder:'))
@@ -181,7 +218,11 @@
 	$effect(() => {
 		if (!open) return;
 		untrack(() => {
-			at = value;
+			at = !copy && canPlace(value) ? value : null;
+			if (copy)
+				creationSource().then((s) => {
+					if (s && at === null) at = folderId(s.id, '');
+				});
 			selected = null;
 			query = '';
 			busy = false;
@@ -247,13 +288,13 @@
 		<div
 			class="dialog"
 			role="dialog"
-			aria-label="Move {name}"
+			aria-label="{verb} {name}"
 			tabindex="-1"
 			onclick={(e) => e.stopPropagation()}
 		>
 			<div class="head">
 				<h3 class="title-h">
-					Move
+					{verb}
 					<span class="title-chip">
 						<span class="title-icon"><FileText size={14} strokeWidth={1.75} /></span>
 						<span class="title-name">{name}</span>
@@ -375,7 +416,11 @@
 				<button class="btn ghost" type="button" onclick={() => (open = false)}>Cancel</button>
 				<button class="btn primary" type="button" disabled={!canMove} onclick={confirm}>
 					<span class="btn-label">
-						{target === value ? 'Already here' : selected ? `Move to ${targetName}` : 'Move here'}
+						{target === value
+							? 'Already here'
+							: selected
+								? `${verb} to ${targetName}`
+								: `${verb} here`}
 					</span>
 				</button>
 			</div>

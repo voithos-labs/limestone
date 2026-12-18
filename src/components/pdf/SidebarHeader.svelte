@@ -529,7 +529,13 @@
 	}}
 	minWidth={160}
 />
-<MoveDialog bind:open={folderOpen} value={currentFolderId} name={title} onMove={onPickFolder} />
+<MoveDialog
+	bind:open={folderOpen}
+	value={currentFolderId}
+	name={title}
+	shared={false}
+	onMove={onPickFolder}
+/>
 <TagMenu
 	bind:open={tagMenuOpen}
 	anchor={tagAnchor}

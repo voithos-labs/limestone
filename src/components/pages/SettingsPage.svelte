@@ -537,10 +537,7 @@
 		return fresh && authCode.length === 6;
 	});
 
-	const planLabel = $derived.by(() => {
-		const plan = status?.plan ?? 'free';
-		return `${plan[0].toUpperCase()}${plan.slice(1)} plan`;
-	});
+	const planLabel = $derived(`${status?.plan_name ?? 'Very Human'} plan`);
 
 	const storageShare = $derived(
 		status && status.storage.limit > 0 ? Math.min(1, status.storage.used / status.storage.limit) : 0

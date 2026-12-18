@@ -107,6 +107,27 @@ pub async fn history_append(
 }
 
 #[tauri::command(async)]
+pub fn history_copy(
+    app: AppHandle,
+    source_id: String,
+    doc_id: String,
+    new_source_id: String,
+    new_doc_id: String,
+) -> Result<(), String> {
+    let from = dir_of(&source_root(&app, &source_id)?, &doc_id)?;
+    let root = source_root(&app, &new_source_id)?;
+    ensure_writable(&root)?;
+    let to = dir_of(&root, &new_doc_id)?;
+    fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+    for entry in fs::read_dir(&from).into_iter().flatten().flatten() {
+        if is_chunk(&entry.file_name().to_string_lossy()) {
+            fs::copy(entry.path(), to.join(entry.file_name())).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
 pub fn history_drop(
     app: AppHandle,
     source_id: String,

@@ -14,7 +14,7 @@
 		body: string;
 		action: string;
 		danger?: boolean;
-		onConfirm: () => void | Promise<void>;
+		onConfirm: () => unknown;
 	} = $props();
 
 	let busy = $state(false);
@@ -27,8 +27,7 @@
 		if (busy) return;
 		busy = true;
 		try {
-			await onConfirm();
-			open = false;
+			if ((await onConfirm()) !== false) open = false;
 		} finally {
 			busy = false;
 		}

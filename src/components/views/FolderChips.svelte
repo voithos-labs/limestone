@@ -14,7 +14,8 @@
 		Trash2,
 		SquareArrowOutUpRight
 	} from '@lucide/svelte';
-	import Folder, { folderIdPath, folderIdSource, isSourceRoot } from '#lib/models/Folder.js';
+	import Folder, { folderIdPath, folderIdSource } from '#lib/models/Folder.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import { getSource } from '#lib/models/Source.js';
 	import View, { listSavedViewJSON, saveViewJSON, type CoverArt } from '#lib/models/View.svelte.js';
 	import { history } from '#lib/views/FaceRows.svelte.js';
@@ -64,6 +65,11 @@
 		cards?: boolean;
 	} = $props();
 
+	function isRoot(id: string): boolean {
+		const path = folderIdPath(id);
+		return path === '' || cloudStatus.shareRoot(folderIdSource(id), path);
+	}
+
 	function onWindowPointerDown(e: PointerEvent) {
 		if (!selected) return;
 		if ((e.target as Element | null)?.closest?.('.folder, button, .ctx-menu')) return;
@@ -79,7 +85,7 @@
 			return;
 		if (document.querySelector('.menu, .pop, .overlay, .ctx-menu, [role="dialog"]')) return;
 		const f = folders.find((o) => o.id === selected);
-		if (!f || isSourceRoot(f.id)) return;
+		if (!f || isRoot(f.id)) return;
 		e.preventDefault();
 		if (e.key === 'F2') startRename(f);
 		else deleteFolder(f);
@@ -214,7 +220,7 @@
 	}
 
 	function entries(f: F): CtxEntry[] {
-		if (isSourceRoot(f.id)) return [];
+		if (isRoot(f.id)) return [];
 		const isProject = projects.has(f.id);
 		return [
 			{ label: 'Open', icon: ChevronRight, action: () => onOpen(f) },
@@ -286,7 +292,7 @@
 		{@const emoji = projects.get(f.id)?.emoji}
 		{@const cover = cards ? projects.get(f.id)?.cover : undefined}
 		{@const where = whereOf?.(f) ?? ''}
-		{@const root = isSourceRoot(f.id)}
+		{@const root = isRoot(f.id)}
 		<div
 			class="folder"
 			class:card={cards}
