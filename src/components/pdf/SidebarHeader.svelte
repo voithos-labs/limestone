@@ -21,7 +21,7 @@
 	import { moveNote } from '#lib/views/move.svelte.js';
 	import MarkdownHandle from '#lib/models/MarkdownHandle.js';
 	import type PdfHandle from '#lib/models/PdfHandle.js';
-	import { sourceName, listSources, type Source } from '#lib/models/Source.js';
+	import { getSource, sourceName, listSources, type Source } from '#lib/models/Source.js';
 	import { folderId, folderIdPath, folderIdSource } from '#lib/models/Folder.js';
 	import { listSavedViewJSON } from '#lib/models/View.svelte.js';
 	import { foldersHidden } from '#lib/models/Settings.svelte.js';
@@ -172,7 +172,9 @@
 	let folderOpen = $state(false);
 
 	async function onPickFolder(groupId: string) {
-		const target = sources.find((s) => s.id === folderIdSource(groupId)) ?? source;
+		const target =
+			sources.find((s) => s.id === folderIdSource(groupId)) ??
+			(await getSource(folderIdSource(groupId)));
 		const dir = folderIdPath(groupId);
 		const file = fileName(relPath);
 		const newRel = dir ? `${dir}/${file}` : file;

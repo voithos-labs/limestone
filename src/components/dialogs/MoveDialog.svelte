@@ -137,7 +137,7 @@
 				folderIdSource(parent),
 				path ? { id: parent, path } : undefined
 			);
-			folders = await Folder.list();
+			folders = offered(await Folder.list());
 			naming = false;
 			go(made.id);
 		} catch (e) {
@@ -192,18 +192,22 @@
 		return cloudStatus.canPlace(folderIdSource(id), folderIdPath(id));
 	}
 
+	function offered(all: Folder[]): Folder[] {
+		const source = folderIdSource(value);
+		return all.filter((f) => {
+			const id = folderIdSource(f.id);
+			const open = inShare ? id === source : (shared && !copy) || !cloudStatus.guest(id);
+			return open && canPlace(f.id);
+		});
+	}
+
 	async function load() {
 		const [fs, ss, saved] = await Promise.all([
 			Folder.list(),
 			listSources(),
 			listSavedViewJSON().catch(() => [])
 		]);
-		const source = folderIdSource(value);
-		folders = fs.filter((f) => {
-			const id = folderIdSource(f.id);
-			const open = inShare ? id === source : (shared && !copy) || !cloudStatus.guest(id);
-			return open && canPlace(f.id);
-		});
+		folders = offered(fs);
 		guestNames = new Map(
 			ss.filter((s) => cloudStatus.guest(s.id)).map((s) => [s.id, sourceName(s)])
 		);

@@ -307,7 +307,11 @@ fn percent_encode(path: &str) -> String {
     for c in path.chars() {
         match c {
             '%' | '#' | '(' | ')' | '<' | '>' => out.push_str(&format!("%{:02X}", c as u32)),
-            c if c.is_ascii_whitespace() => out.push_str(&format!("%{:02X}", c as u32)),
+            c if c.is_whitespace() => {
+                for b in c.encode_utf8(&mut [0; 4]).bytes() {
+                    out.push_str(&format!("%{b:02X}"));
+                }
+            }
             c => out.push(c),
         }
     }
@@ -410,8 +414,9 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
+            let hex = |b: u8| (b as char).to_digit(16);
+            if let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push((hi * 16 + lo) as u8);
                 i += 3;
                 continue;
             }
@@ -669,6 +674,22 @@ mod asset_ref_tests {
             scan_asset_refs(&out)[..2],
             ["assets/one 2.png", "assets/b(1).png"]
         );
+    }
+
+    #[test]
+    fn a_percent_before_wide_text_is_kept_as_written() {
+        assert_eq!(
+            scan_asset_refs("![](100%完成.png) ![](a%é.png) ![](b%2"),
+            ["100%完成.png", "a%é.png"]
+        );
+    }
+
+    #[test]
+    fn a_renamed_path_keeps_its_narrow_spaces() {
+        let name = "shot 10.15\u{202f}AM.png";
+        let out = rewrite_asset_refs("![](a.png)", |_| Some(name.into())).unwrap();
+        assert_eq!(out, "![](shot%2010.15%E2%80%AFAM.png)");
+        assert_eq!(scan_asset_refs(&out), [name]);
     }
 
     #[test]

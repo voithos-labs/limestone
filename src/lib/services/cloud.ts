@@ -2287,14 +2287,23 @@ async function copyNote(
 	const title = rel.split('/').pop()!.replace(/\.md$/i, '');
 	const tags = (JSON.parse(row.tags) as string[]).map(tagId);
 	const copy = await MarkdownHandle.create(target, title, rel, tags, JSON.parse(row.properties));
-	if (share) {
-		// todo: consider if we want a prompt to clear history when moving to a shared location
-		await copyHistory({ id: row.id, source: { id: sourceId } }, copy);
-		if (skipped.length) await share.markTheirs(copy.id, rel, row.created_at, skipped);
+	try {
+		if (share) {
+			// todo: consider if we want a prompt to clear history when moving to a shared location
+			await copyHistory({ id: row.id, source: { id: sourceId } }, copy);
+			if (skipped.length) await share.markTheirs(copy.id, rel, row.created_at, skipped);
+		}
+		await copy.saveContent(body);
+		await copy.saveMeta({ createdAt: new Date(row.created_at) });
+	} catch (e) {
+		await dropCopy(copy).catch((err) => console.error('removing a failed copy failed', err));
+		throw e;
 	}
-	await copy.saveContent(body);
-	await copy.saveMeta({ createdAt: new Date(row.created_at) });
 	return copy;
+}
+
+export async function dropCopy(copy: MarkdownHandle): Promise<void> {
+	if (await copy.delete()) await invoke('purge_document', { id: copy.id });
 }
 
 async function copyOne(
@@ -2319,7 +2328,9 @@ async function copyOne(
 }
 
 export async function copyToNotes(doc: DocRef, folder: string): Promise<MarkdownHandle> {
-	return copyOne(doc, await getSource(folderIdSource(folder)), folderIdPath(folder));
+	const target = await getSource(folderIdSource(folder));
+	if (cloudStatus.guest(target.id)) throw new ShareProblem('Pick a folder in your own notes.');
+	return copyOne(doc, target, folderIdPath(folder));
 }
 
 export async function copyIntoShare(
@@ -2329,22 +2340,20 @@ export async function copyIntoShare(
 ): Promise<MarkdownHandle> {
 	const store = stores.get(target.id) ?? new SourceStore(target.id);
 	stores.set(target.id, store);
-	const copy = await copyOne(doc, target, dir, store);
-	try {
-		for (let n = 0; n < 3; n++) {
-			const result = await syncNow(target.id);
-			if (store.landed(copy.id)) return copy;
-			if (!result) break;
-			const stuck = result.stuck.find((s) => s.id === copy.id);
-			if (stuck?.why === 'denied')
-				throw new ShareProblem("You can't add notes to this folder any more.");
-			if (stuck) break;
-		}
-		throw new ShareProblem("The note couldn't be sent, so it stays where it is. Try again later.");
-	} catch (e) {
-		if (await copy.delete()) await invoke('purge_document', { id: copy.id });
-		throw e;
+	return copyOne(doc, target, dir, store);
+}
+
+export async function sendShareCopy(copy: MarkdownHandle): Promise<boolean> {
+	const sourceId = copy.source.id;
+	for (let n = 0; n < 3; n++) {
+		const result = await syncNow(sourceId);
+		if (stores.get(sourceId)?.landed(copy.id)) return true;
+		if (!result) break;
+		const stuck = result.stuck.find((s) => s.id === copy.id);
+		if (stuck?.why === 'denied') return false;
+		if (stuck) break;
 	}
+	throw new ShareProblem("The note couldn't be sent, so it stays where it is. Try again later.");
 }
 
 export async function adoptShare(sourceId: string, root: ShareRoot): Promise<Source> {

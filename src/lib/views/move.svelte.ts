@@ -6,7 +6,7 @@ import Folder, { folderIdPath, folderIdSource } from '#lib/models/Folder.js';
 import { mark, errorKind, toasts } from '#lib/overlays.svelte.js';
 import { getSource, sourceName, type Source } from '#lib/models/Source.js';
 import { flushAll } from '#lib/services/platform.js';
-import { copyIntoShare, describeShareError } from '#lib/services/cloud.js';
+import { copyIntoShare, describeShareError, dropCopy, sendShareCopy } from '#lib/services/cloud.js';
 import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 
 // Moving things between places by drag: a document or folder picked up in one list and dropped
@@ -218,6 +218,8 @@ class ShareMoveController {
 	error = $state('');
 	onMoved: ((docId: string, copy: MarkdownHandle) => void) | null = null;
 	private settle: ((moved: boolean) => void) | null = null;
+	private made: MarkdownHandle | null = null;
+	private sent = false;
 
 	readonly title = $derived(
 		this.current ? `Move to ${this.current.dir.split('/').pop() || 'shared notes'}?` : ''
@@ -248,16 +250,24 @@ class ShareMoveController {
 	}
 
 	async run(): Promise<boolean> {
-		const { doc, target, dir } = this.current!;
+		const move = this.current!;
+		const { doc, target, dir } = move;
 		this.busy = true;
 		this.error = '';
 		try {
-			const copy = await copyIntoShare(doc, target, dir);
+			const copy = (this.made ??= await copyIntoShare(doc, target, dir));
+			if (!this.sent && !(await sendShareCopy(copy))) {
+				this.made = null;
+				await dropCopy(copy);
+				this.error = "You can't add notes to this folder any more.";
+				return false;
+			}
+			this.sent = true;
 			this.onMoved?.(doc.id, copy);
 			await tick();
 			await flushAll();
 			await doc.delete();
-			this.close(true);
+			if (this.current === move) this.close(true);
 			return true;
 		} catch (e) {
 			console.error('moving into a share failed', e);
@@ -270,8 +280,12 @@ class ShareMoveController {
 
 	close(moved = false): void {
 		const settle = this.settle;
+		const left = this.sent ? null : this.made;
 		this.current = null;
 		this.settle = null;
+		this.made = null;
+		this.sent = false;
+		if (left) dropCopy(left).catch((e) => console.error('removing an unsent copy failed', e));
 		settle?.(moved);
 	}
 }

@@ -1291,7 +1291,10 @@
 	</button>
 {/snippet}
 
-<svelte:window onkeydowncapture={onCaptureKey} />
+<svelte:window
+	onkeydowncapture={onCaptureKey}
+	onfocus={() => activeSection === ACCOUNT && statusError && void loadStatus()}
+/>
 
 <div class="settings-page">
 	<div class="settings-top">

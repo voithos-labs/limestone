@@ -1106,7 +1106,8 @@ async function loadViews(): Promise<Map<string, ViewJSON>> {
 	for (const group of byId.values()) {
 		const keeper = group.find((e) => e.json.unit === e.row.id) ?? group[0];
 		for (const e of group) {
-			if (e !== keeper || all.has(e.json.id)) {
+			const arrived = !!e.json.unit && folderIdSource(e.json.unit) !== folderIdSource(e.row.id);
+			if (e !== keeper || arrived || all.has(e.json.id)) {
 				e.json = { ...e.json, id: uuidv4() };
 				dirty.add(e.json.id);
 			}
