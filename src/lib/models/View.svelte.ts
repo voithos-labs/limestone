@@ -1015,6 +1015,7 @@ interface ViewJSON {
 	emoji?: string;
 	cover?: string;
 	cover_hidden?: boolean;
+	pinned?: boolean;
 	accessed_at?: Date;
 }
 
@@ -1294,6 +1295,7 @@ class View {
 	emoji: string = $state(''); // user-set per-view emoji
 	cover: string = $state('');
 	coverHidden: boolean = $state(false);
+	pinned: boolean = $state(false);
 	accessedAt: Date = $state(new Date());
 	private pristine = '';
 	private base = '';
@@ -1324,6 +1326,7 @@ class View {
 		this.emoji = this.builtin ? '' : (json.emoji ?? '');
 		this.cover = this.builtin ? '' : (json.cover ?? '');
 		this.coverHidden = json.cover_hidden ?? false;
+		this.pinned = json.pinned ?? false;
 		// the store hands dates back as strings; the model always holds Dates
 		this.accessedAt = new Date(json.accessed_at ?? json.updated_at);
 		// a stateful field with no home has nowhere to read or write; drop it and its uses
@@ -1349,7 +1352,7 @@ class View {
 		const base = JSON.parse(this.base);
 		const mine = JSON.parse(JSON.stringify(this.stored()));
 		const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-		const keys = ['fields', 'filter', 'faces', 'state', 'emoji', 'cover', 'cover_hidden'];
+		const keys = ['fields', 'filter', 'faces', 'state', 'emoji', 'cover', 'cover_hidden', 'pinned'];
 		if (!this.unit) keys.push('slug');
 		let changed = false;
 		for (const key of keys) {
@@ -1659,6 +1662,14 @@ class View {
 		await deleteSavedView(this.id);
 	}
 
+	static async setPinned(id: string, pinned: boolean): Promise<void> {
+		const json = (await getViews()).get(id);
+		if (!json) return;
+		const view = new View(json);
+		view.pinned = pinned;
+		await view.save();
+	}
+
 	static async listSaved(): Promise<View[]> {
 		return (await listSavedViewJSON()).map((j) => new View(j));
 	}
@@ -1678,6 +1689,7 @@ class View {
 			emoji: this.emoji,
 			cover: this.cover,
 			cover_hidden: this.coverHidden || undefined,
+			pinned: this.pinned || undefined,
 			accessed_at: this.accessedAt
 		};
 	}

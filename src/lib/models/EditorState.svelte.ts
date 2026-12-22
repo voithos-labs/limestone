@@ -127,6 +127,12 @@ export class TabState {
 		}
 	}
 
+	static placeOf(content: TabContent): string | null {
+		if (content.type === 'home' || content.type === 'shared') return content.id;
+		if (content.type !== 'view' || content.view.temporary || content.view.builtin) return null;
+		return content.view.id;
+	}
+
 	get origin(): TabContent {
 		const first = this.place ?? this.id;
 		if (TabState.idOf(this.content) === first) return this.content;
@@ -346,7 +352,8 @@ class EditorState {
 	constructor(json?: EditorJSON, tabs?: TabState[]) {
 		this.focused = json?.focused ?? null;
 		if (json?.tabAccessOrderById) this.tabAccessOrderById = json.tabAccessOrderById;
-		if (json?.focusOrder) this.focusOrder = json.focusOrder;
+		if (json?.focusOrder)
+			this.focusOrder = json.focusOrder.filter((t) => (t.kind as string) !== 'preview');
 		if (json?.flex) this.flex = json.flex;
 		if (tabs) this.tabs = tabs;
 	}
@@ -468,14 +475,21 @@ class EditorState {
 		return tab ? (tab.place ?? TabState.idOf(tab.content)) : null;
 	}
 
-	showPlace(fresh: TabState) {
+	private openPlace(fresh: TabState): boolean {
+		const session = this.session;
+		if (!session?.railed || !TabState.placeOf(fresh.content)) return false;
+		const left = session.editors[0];
+		session.activate(left, true);
+		left.showPlace(fresh, true);
+		return true;
+	}
+
+	showPlace(fresh: TabState, atStart = false) {
 		const place = TabState.idOf(fresh.content);
 		const holds = (t: TabState) => TabState.idOf(t.content) === place;
 		let tab = this.tabs.find((t) => t.place === place);
-		if (tab && tab === this.focusedTab && !holds(tab)) {
-			this.closeTab(tab.id, false);
-			tab = undefined;
-		}
+		if (tab && !holds(tab) && (atStart || tab === this.focusedTab))
+			return this.showInTab(tab, fresh.content);
 		tab ??= this.strip.find(holds);
 		if (!tab) {
 			tab = new TabState(fresh.content, fresh.state, false, uuidv4());
@@ -520,6 +534,11 @@ class EditorState {
 	}
 
 	openView(view: View) {
+		if (this.openPlace(TabState.forView(view))) {
+			const shown = this.session?.editors[0].focusedView;
+			if (shown?.id === view.id) shown.state.folder = view.state.folder;
+			return;
+		}
 		const existing = this.strip.find((t) => TabState.idOf(t.content) === view.id);
 		// one tab per project: an open one moves to the folder asked for
 		if (existing?.content.type === 'view') existing.content.view.state.folder = view.state.folder;
@@ -530,6 +549,7 @@ class EditorState {
 	// a tab navigates like a browser tab: it keeps its slot and its identity, remembering where it
 	// was so the reader can go back, even if that content is open elsewhere
 	showViewInTab(tab: TabState, view: View) {
+		if (this.session?.railed && TabState.placeOf({ type: 'view', view })) return this.openView(view);
 		this.showInTab(tab, { type: 'view', view });
 	}
 
@@ -598,12 +618,14 @@ class EditorState {
 
 	// the landing page; one of it, focused if it's already open
 	openHome() {
+		if (this.openPlace(TabState.forHome())) return;
 		const existing = this.strip.find((t) => t.content.type === 'home');
 		const tab = existing ?? this.openTab(TabState.forHome());
 		this.focusTab({ kind: 'tab', id: tab.id });
 	}
 
 	openShared() {
+		if (this.openPlace(TabState.forShared())) return;
 		const tab = this.openTab(TabState.forShared());
 		this.focusTab({ kind: 'tab', id: tab.id });
 	}
@@ -611,6 +633,18 @@ class EditorState {
 	openLicenses() {
 		const tab = this.openTab(TabState.forLicenses());
 		this.focusTab({ kind: 'tab', id: tab.id });
+	}
+
+	recentTargets(): FocusTarget[] {
+		const open = (t: FocusTarget) =>
+			t.kind === 'tab' ? this.tabs.some((tab) => tab.id === t.id) : t.kind !== 'search';
+		const recent = this.focusOrder.filter(open).reverse();
+		const now = this.focused;
+		const unseen = this.strip
+			.filter((tab) => !recent.some((t) => t.kind === 'tab' && t.id === tab.id))
+			.map((tab): FocusTarget => ({ kind: 'tab', id: tab.id }));
+		const rest = [...recent, ...unseen];
+		return now && open(now) ? [now, ...rest.filter((t) => !this.sameTarget(t, now))] : rest;
 	}
 
 	focusAdjacentTab(delta: number) {
@@ -628,6 +662,15 @@ class EditorState {
 	 */
 	replaceTab(oldId: string, tab: TabState) {
 		const held = this.tabs.find((t) => t.id === oldId && t.place !== null);
+		if (this.session?.railed && tab.content.type === 'view' && TabState.placeOf(tab.content)) {
+			if (held?.back) {
+				this.goBack(held);
+				held.forward = [];
+			}
+			this.openView(tab.content.view);
+			if (!held) this.closeTab(oldId, false);
+			return;
+		}
 		if (held) {
 			TabState.remember(held.content, held.state);
 			held.content = tab.content;

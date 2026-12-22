@@ -1,5 +1,5 @@
 import Session from '#lib/models/Session.svelte.js';
-import { palette } from '#lib/overlays.svelte.js';
+import { palette, tabSwitcher } from '#lib/overlays.svelte.js';
 import type { SettingsState } from '#lib/models/Settings.svelte.js';
 import MarkdownHandle from '#lib/models/MarkdownHandle.js';
 import type { EditorInstance } from '@voithos-labs/aragonite';
@@ -23,6 +23,7 @@ export const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
 	{ id: 'tabs', label: 'Tabs' },
 	{ id: 'documents', label: 'Documents' },
 	{ id: 'navigation', label: 'Navigation' },
+	{ id: 'sidebar', label: 'Sidebar' },
 	{ id: 'views', label: 'Views' }
 ];
 
@@ -118,10 +119,24 @@ export const actions: Action[] = [
 		run: () => palette.show()
 	},
 	{
+		id: 'tab.recent',
+		title: 'Recent tab',
+		category: 'tabs',
+		defaultKeys: ['ctrl+tab'],
+		run: (session) => tabSwitcher.step(session.active, 1)
+	},
+	{
+		id: 'tab.recent_back',
+		title: 'Recent tab, backwards',
+		category: 'tabs',
+		defaultKeys: ['ctrl+shift+tab'],
+		run: (session) => tabSwitcher.step(session.active, -1)
+	},
+	{
 		id: 'tab.next',
 		title: 'Next tab',
 		category: 'tabs',
-		defaultKeys: ['ctrl+tab', 'mod+]', 'mod+alt+arrowright'],
+		defaultKeys: ['mod+]', 'mod+alt+arrowright'],
 		run: (session) => session.active.focusAdjacentTab(1)
 	},
 	{
@@ -129,7 +144,7 @@ export const actions: Action[] = [
 		title: 'Previous tab',
 		category: 'tabs',
 		// `mod+,` stays with settings, the way it reads on every other desktop app
-		defaultKeys: ['ctrl+shift+tab', 'mod+[', 'mod+alt+arrowleft'],
+		defaultKeys: ['mod+[', 'mod+alt+arrowleft'],
 		run: (session) => session.active.focusAdjacentTab(-1)
 	},
 	{
@@ -250,7 +265,15 @@ export const actions: Action[] = [
 			input?.focus();
 			input?.select();
 		}
-	}
+	},
+	...Array.from({ length: 9 }, (_, i): Action => ({
+		id: `sidebar.item_${i + 1}`,
+		title: `Sidebar item ${i + 1}`,
+		category: 'sidebar',
+		defaultKeys: [isMac ? `ctrl+${i + 1}` : `alt+${i + 1}`],
+		when: (session) => session.railed,
+		run: () => document.querySelectorAll<HTMLElement>('.rail .items .item:not(.add)')[i]?.click()
+	}))
 ];
 
 function activeSearchInput(): HTMLInputElement | null {

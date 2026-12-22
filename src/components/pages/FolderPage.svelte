@@ -186,7 +186,7 @@
 		p: FolderPresence,
 		kind: 'project' | 'folder'
 	): { headline: string; detail: string; actions: GoneAction[] } | null {
-		const close = { label: 'Close', run: () => editor.closeTab(view.id, false) };
+		const close = { label: 'Close', run: () => editor.closeTab(tab?.id ?? view.id, false) };
 		switch (p.state) {
 			case 'removed':
 				return {
@@ -776,7 +776,7 @@
 
 <SourceRemoval
 	bind:this={removal}
-	onDone={() => editor.closeTab(view.id, false)}
+	onDone={() => editor.closeTab(tab?.id ?? view.id, false)}
 	onError={(message) => toasts.push(message)}
 />
 

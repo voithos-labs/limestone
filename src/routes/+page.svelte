@@ -12,6 +12,7 @@
 	import Rail from '../components/shell/Rail.svelte';
 	import { resolveWindowStyle } from '#lib/services/platform.js';
 	import Palette from '../components/overlays/Palette.svelte';
+	import TabSwitcher from '../components/overlays/TabSwitcher.svelte';
 	import MoveConflictDialog from '../components/dialogs/MoveConflictDialog.svelte';
 	import WelcomeDialog from '../components/dialogs/WelcomeDialog.svelte';
 	import { addSourceRequest, settingsRequest } from '#lib/overlays.svelte.js';
@@ -47,7 +48,7 @@
 		untrack(() => session?.editors[0].focusTab({ kind }));
 	});
 
-	const rail = $derived(session?.settings.get<boolean>('appearance.sidebar') ?? false);
+	const rail = $derived(session?.railed ?? false);
 	const isMac = $derived(
 		resolveWindowStyle(session?.settings.get<string>('appearance.window_style') ?? null) === 'macos'
 	);
@@ -278,6 +279,7 @@
 	// the last tab closes.
 	$effect(() => {
 		if (!session) return;
+		if (rail) session.settlePlaces();
 		for (const ed of session.editors) {
 			const railHome = rail && ed === session.editors[0];
 			if (ed.strip.length === 0 && !railHome) {
@@ -293,6 +295,7 @@
 				(f?.kind === 'tab' && ed.tabs.some((t) => t.id === f.id));
 			if (!valid) {
 				if (railHome) ed.showPlace(TabState.forHome());
+				else if (rail) ed.focusTab({ kind: 'tab', id: ed.strip[0].id });
 				else ed.openHome();
 			}
 		}
@@ -355,6 +358,7 @@
 	</div>
 	<ContextMenu />
 	<Palette {session} onAddSource={addSource} />
+	<TabSwitcher />
 	<MoveConflictDialog {session} />
 	<WelcomeDialog {session} />
 {/if}

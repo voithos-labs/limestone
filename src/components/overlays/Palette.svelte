@@ -127,7 +127,15 @@
 		}
 	];
 
-	const SKIP_ACTIONS = new Set(['tab.new', 'tab.next', 'tab.prev', 'palette.open', 'doc.new']);
+	const SKIP_ACTIONS = new Set([
+		'tab.new',
+		'tab.next',
+		'tab.prev',
+		'tab.recent',
+		'tab.recent_back',
+		'palette.open',
+		'doc.new'
+	]);
 	function actionItem(a: Action): Item {
 		return {
 			id: `act:${a.id}`,
@@ -148,7 +156,7 @@
 	};
 	const appCommands = $derived([
 		sourceCommand,
-		...actions.filter((a) => !SKIP_ACTIONS.has(a.id)).map(actionItem)
+		...actions.filter((a) => !SKIP_ACTIONS.has(a.id) && a.category !== 'sidebar').map(actionItem)
 	]);
 
 	// ── Search results into items ─────────────────────────────────────────────

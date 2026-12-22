@@ -478,7 +478,7 @@
 		p: FolderPresence,
 		kind: 'project' | 'folder'
 	): { headline: string; detail: string; actions: GoneAction[] } | null {
-		const close = { label: 'Close', run: () => editor.closeTab(view.id, false) };
+		const close = { label: 'Close', run: () => editor.closeTab(tab?.id ?? view.id, false) };
 		switch (p.state) {
 			case 'removed':
 				return {
@@ -528,7 +528,7 @@
 		}
 		try {
 			await view.unsave();
-			editor.closeTab(view.id, false);
+			editor.closeTab(tab?.id ?? view.id, false);
 		} catch (e) {
 			reportError(e, `${subject} couldn't be removed.`);
 		}
@@ -805,14 +805,14 @@
 		if (unitKind === 'tag') {
 			try {
 				await Tag.delete(await Tag.fromID(view.unit));
-				editor.closeTab(view.id, false);
+				editor.closeTab(tab?.id ?? view.id, false);
 			} catch (e) {
 				reportError(e, `${mark('tag', view.slug)} couldn't be deleted.`);
 			}
 		} else {
 			try {
 				await Folder.delete(folderIdSource(view.unit), folderIdPath(view.unit));
-				editor.closeTab(view.id, false);
+				editor.closeTab(tab?.id ?? view.id, false);
 			} catch (e) {
 				Folder.reportOpError(e, `${mark('folder', view.slug)} couldn't be deleted.`, deleteUnit);
 			}
@@ -839,7 +839,7 @@
 	async function deleteView() {
 		try {
 			await view.unsave();
-			editor.closeTab(view.id, false);
+			editor.closeTab(tab?.id ?? view.id, false);
 		} catch (e) {
 			console.error('delete view failed', e);
 		}
@@ -1098,7 +1098,7 @@
 
 <SourceRemoval
 	bind:this={removal}
-	onDone={() => editor.closeTab(view.id, false)}
+	onDone={() => editor.closeTab(tab?.id ?? view.id, false)}
 	onError={(message) => toasts.push(message)}
 />
 

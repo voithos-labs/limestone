@@ -1,14 +1,15 @@
 <script lang="ts">
 	import type Session from '#lib/models/Session.svelte.js';
 	import { TabState } from '#lib/models/EditorState.svelte.js';
-	import View from '#lib/models/View.svelte.js';
+	import View, { onAppViewChange, onViewFileChange } from '#lib/models/View.svelte.js';
+	import { ctxMenu, mark, reportError, type CtxEntry } from '#lib/overlays.svelte.js';
 	import { getViewIcon } from '#lib/views/filterDisplay.js';
 	import { openProjectSetup } from '#lib/views/project.svelte.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import { cloudAccount, displayName } from '#lib/services/cloud.js';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
 	import Avatar from '../ui/Avatar.svelte';
-	import { GripVertical, House, Users, FolderInput, Plus, Settings, CircleUser } from '@lucide/svelte';
+	import { GripVertical, House, Users, FolderInput, Plus, Settings, CircleUser, Pin, PinOff } from '@lucide/svelte';
 
 	let { session, grip }: { session: Session; grip: boolean } = $props();
 
@@ -16,11 +17,12 @@
 	const shown = $derived(editor.shownPlace);
 
 	let projects: View[] = $state([]);
+	const pinned = $derived(projects.filter((v) => v.pinned));
+	const others = $derived(projects.filter((v) => !v.pinned));
 	let account = $state<{ url: string; email: string; id: string } | null>(null);
 	let name = $state('');
 
-	$effect(() => {
-		void editor.focused;
+	function loadProjects() {
 		View.listSaved()
 			.then((saved) => {
 				projects = saved
@@ -28,7 +30,36 @@
 					.sort((a, b) => a.slug.localeCompare(b.slug));
 			})
 			.catch((e) => console.error('rail projects failed', e));
+	}
+
+	$effect(() => {
+		void editor.focused;
+		loadProjects();
 	});
+
+	$effect(() => {
+		const stops = [onAppViewChange(loadProjects), onViewFileChange(loadProjects)];
+		return () => stops.forEach((stop) => stop());
+	});
+
+	async function togglePin(v: View) {
+		try {
+			await View.setPinned(v.id, !v.pinned);
+			loadProjects();
+		} catch (e) {
+			reportError(e, `${mark('project', v.slug)} couldn't be ${v.pinned ? 'unpinned' : 'pinned'}.`);
+		}
+	}
+
+	function projectMenu(v: View): CtxEntry[] {
+		return [
+			{
+				label: v.pinned ? 'Unpin' : 'Pin',
+				icon: v.pinned ? PinOff : Pin,
+				action: () => void togglePin(v)
+			}
+		];
+	}
 
 	$effect(() => {
 		void cloudStatus.signedIn;
@@ -46,12 +77,6 @@
 		editor.showPlace(tab);
 	}
 
-	function openProject(v: View, e: MouseEvent) {
-		session.activate(editor, true);
-		if (e.ctrlKey || e.metaKey) editor.openView(v);
-		else editor.showPlace(TabState.forView(v));
-	}
-
 	function openPage(kind: 'account' | 'sources' | 'settings') {
 		session.activate(editor, true);
 		editor.focusTab({ kind });
@@ -62,6 +87,20 @@
 		getCurrentWindow().startDragging();
 	}
 </script>
+
+{#snippet project(v: View)}
+	{@const Icon = getViewIcon(v)}
+	<button
+		class="item"
+		class:active={shown === v.id}
+		title={v.slug}
+		tabindex="-1"
+		use:ctxMenu={() => projectMenu(v)}
+		onclick={() => show(TabState.forView(v))}
+	>
+		{#if v.emoji}<span class="emoji">{v.emoji}</span>{:else}<Icon size={16} />{/if}
+	</button>
+{/snippet}
 
 <aside class="rail" onmousedown={drag} role="presentation">
 	{#if grip}
@@ -88,17 +127,12 @@
 			<Users size={16} />
 		</button>
 		<div class="rule"></div>
-		{#each projects as v (v.id)}
-			{@const Icon = getViewIcon(v)}
-			<button
-				class="item"
-				class:active={shown === v.id}
-				title={v.slug}
-				tabindex="-1"
-				onclick={(e) => openProject(v, e)}
-			>
-				{#if v.emoji}<span class="emoji">{v.emoji}</span>{:else}<Icon size={16} />{/if}
-			</button>
+		{#each pinned as v (v.id)}
+			{@render project(v)}
+		{/each}
+		{#if pinned.length && others.length}<div class="rule"></div>{/if}
+		{#each others as v (v.id)}
+			{@render project(v)}
 		{/each}
 		<button
 			class="item add"
