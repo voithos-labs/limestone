@@ -45,6 +45,9 @@ tauri-plugin-store = "2.4.2"
 keyring = "4"
 notify = "8.2.0"
 notify-debouncer-full = "0.7.0"
+shrink = { path = "crates/shrink", version = "0.1.0" }
+
+[dev-dependencies]
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 
 [target.'cfg(windows)'.dependencies]

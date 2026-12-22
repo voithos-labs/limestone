@@ -7,7 +7,7 @@
 		importSourceAsset,
 		importSourceAssetBytes
 	} from '#lib/services/assets.js';
-	import { ImageUp, FolderOpen } from '@lucide/svelte';
+	import { Image, ImageUp, FolderOpen } from '@lucide/svelte';
 
 	let {
 		open = $bindable(false),
@@ -156,7 +156,7 @@
 
 			<div class="drop" class:busy>
 				{#if busy}
-					<span class="dots"><i></i><i></i><i></i></span>
+					<Image size={24} strokeWidth={1.75} />
 					<p class="hint">Fitting your image</p>
 				{:else}
 					<ImageUp size={24} />
@@ -190,7 +190,10 @@
 		display: flex;
 		flex-direction: column;
 		align-items: center;
+		justify-content: center;
 		gap: 12px;
+		min-height: 168px;
+		box-sizing: border-box;
 		padding: 28px 16px;
 		border: 1px dashed var(--color-border);
 		border-radius: 10px;
@@ -201,43 +204,24 @@
 	}
 
 	.drop.busy {
-		justify-content: center;
-		min-height: 148px;
+		border-color: transparent;
+		animation: breathe 1.5s ease-in-out infinite;
 	}
 
-	.dots {
-		display: inline-flex;
-		gap: 6px;
-		height: 24px;
-		align-items: center;
-	}
-
-	.dots i {
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
-		background: var(--color-accent);
-		animation: hop 900ms ease-in-out infinite;
-	}
-
-	.dots i:nth-child(2) {
-		animation-delay: 150ms;
-	}
-
-	.dots i:nth-child(3) {
-		animation-delay: 300ms;
-	}
-
-	@keyframes hop {
-		0%,
-		60%,
-		100% {
-			transform: translateY(0);
-			opacity: 0.55;
+	@keyframes breathe {
+		from,
+		to {
+			background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
 		}
-		30% {
-			transform: translateY(-7px);
-			opacity: 1;
+		50% {
+			background: color-mix(in srgb, var(--color-text-primary) 11%, transparent);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.drop.busy {
+			background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
+			animation: none;
 		}
 	}
 

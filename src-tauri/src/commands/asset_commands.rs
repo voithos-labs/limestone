@@ -13,40 +13,9 @@ fn shrink(
     ext: String,
     max_edge: Option<u32>,
 ) -> Result<(Vec<u8>, String), OpError> {
-    use image::ImageDecoder;
-    let Some(max) = max_edge else {
-        return Ok((bytes, ext));
-    };
-    fn bad<E>(_: E) -> OpError {
-        OpError::new("invalid_data")
-    }
-    let mut decoder = image::ImageReader::new(std::io::Cursor::new(&bytes))
-        .with_guessed_format()
-        .map_err(bad)?
-        .into_decoder()
-        .map_err(bad)?;
-    let orientation = decoder
-        .orientation()
-        .unwrap_or(image::metadata::Orientation::NoTransforms);
-    let mut img = image::DynamicImage::from_decoder(decoder).map_err(bad)?;
-    if img.width().max(img.height()) <= max
-        && orientation == image::metadata::Orientation::NoTransforms
-    {
-        return Ok((bytes, ext));
-    }
-    img.apply_orientation(orientation);
-    if img.width().max(img.height()) > max {
-        img = img.resize(max, max, image::imageops::FilterType::CatmullRom);
-    }
-    let mut out = std::io::Cursor::new(Vec::new());
-    if img.color().has_alpha() {
-        img.write_to(&mut out, image::ImageFormat::Png)
-            .map_err(bad)?;
-        Ok((out.into_inner(), "png".to_string()))
-    } else {
-        let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92);
-        img.to_rgb8().write_with_encoder(enc).map_err(bad)?;
-        Ok((out.into_inner(), "jpg".to_string()))
+    match max_edge {
+        Some(max) => shrink::shrink(bytes, ext, max).map_err(|_| OpError::new("invalid_data")),
+        None => Ok((bytes, ext)),
     }
 }
 
