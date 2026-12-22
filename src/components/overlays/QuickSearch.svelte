@@ -50,7 +50,7 @@
 	});
 
 	function findViewTabByUnit(unitId: string): TabState | undefined {
-		return editor.tabs.find((t) => t.content.type === 'view' && t.content.view.unit === unitId);
+		return editor.strip.find((t) => t.content.type === 'view' && t.content.view.unit === unitId);
 	}
 
 	// Hosted in a real tab -> replace it in place; otherwise open a fresh tab.
@@ -142,7 +142,7 @@
 			return;
 		}
 		if (result.kind === 'view') {
-			const existing = editor.tabs.find(
+			const existing = editor.strip.find(
 				(t) => t.content.type === 'view' && t.content.view.id === result.id
 			);
 			if (existing) {
@@ -179,7 +179,7 @@
 			openInTab(TabState.forView(await View.forUnit(unitId, sourceName(source))));
 			return;
 		}
-		const existing = editor.tabs.find((d) => d.id === result.id);
+		const existing = editor.strip.find((d) => d.id === result.id);
 		if (existing) {
 			if (result.page) existing.state[OPEN_AT_PAGE] = result.page;
 			editor.focusTab({ kind: 'tab', id: existing.id });

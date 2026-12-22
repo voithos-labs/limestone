@@ -228,7 +228,7 @@
 			snippet: r.snippet?.trim() ? highlightSnippet(r.snippet) : undefined,
 			run: async (newTab) => {
 				const next = TabState.forDoc(await Doc.load(r.id));
-				const open = editor.tabs.find((t) => t.id === r.id) ?? next;
+				const open = editor.strip.find((t) => t.id === r.id) ?? next;
 				if (r.page) open.state[OPEN_AT_PAGE] = r.page;
 				openContent(next, newTab);
 			}

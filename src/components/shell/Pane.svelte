@@ -34,7 +34,7 @@
 				'macos'
 	);
 	const flush = $derived(
-		(railed || editor !== session.editors[0]) && !!tab && tab === editor.tabs[0]
+		(railed || editor !== session.editors[0]) && !!tab && tab === editor.strip[0]
 	);
 	let el: HTMLElement | undefined = $state();
 	let docEditor: DocumentEditor | undefined = $state();

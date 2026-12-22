@@ -11,8 +11,8 @@
 	$effect(() => {
 		moveConflict.onReplaced = (docId) => {
 			for (const editor of session.editors) {
-				for (const t of [...editor.tabs, editor.preview]) {
-					if (t?.content.type === 'markdown' && t.content.handle.id === docId)
+				for (const t of [...editor.tabs]) {
+					if (t.content.type === 'markdown' && t.content.handle.id === docId)
 						editor.closeTab(t.id, false);
 				}
 			}
@@ -23,9 +23,6 @@
 					if (t.content.type === 'markdown' && t.content.handle.id === docId)
 						editor.replaceTab(t.id, TabState.forDoc(copy));
 				}
-				const p = editor.preview;
-				if (p?.content.type === 'markdown' && p.content.handle.id === docId)
-					editor.closeTab(p.id, false);
 			}
 		};
 		return () => (moveConflict.onReplaced = shareMove.onMoved = null);

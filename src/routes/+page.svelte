@@ -280,7 +280,7 @@
 		if (!session) return;
 		for (const ed of session.editors) {
 			const railHome = rail && ed === session.editors[0];
-			if (ed.tabs.length === 0 && !railHome) {
+			if (ed.strip.length === 0 && !railHome) {
 				if (session.editors.length > 1) session.closeEditor(ed);
 				else ed.openHome();
 				return;
@@ -290,10 +290,9 @@
 				f?.kind === 'settings' ||
 				f?.kind === 'account' ||
 				f?.kind === 'sources' ||
-				(f?.kind === 'preview' && !!ed.preview) ||
 				(f?.kind === 'tab' && ed.tabs.some((t) => t.id === f.id));
 			if (!valid) {
-				if (railHome) ed.showPreview(TabState.forHome());
+				if (railHome) ed.showPlace(TabState.forHome());
 				else ed.openHome();
 			}
 		}

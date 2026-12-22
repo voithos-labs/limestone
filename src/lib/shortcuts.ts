@@ -140,7 +140,7 @@ export const actions: Action[] = [
 		run: (session) => {
 			const ed = session.active;
 			const f = ed.focused;
-			if (f?.kind === 'tab' && !ed.isPinned(f.id)) ed.closeTab(f.id);
+			if (f?.kind === 'tab' && !ed.isPinned(f.id) && !ed.focusedTab?.place) ed.closeTab(f.id);
 		}
 	},
 	{
@@ -158,8 +158,8 @@ export const actions: Action[] = [
 		run: (session) => {
 			const ed = session.active;
 			const tab = ed.focusedTab;
-			if (!tab || tab === ed.preview) return;
-			if (session.editors.length > 1 || ed.tabs.length > 1)
+			if (!tab || tab.place) return;
+			if (session.editors.length > 1 || ed.strip.length > 1)
 				session.moveTab(tab, ed, session.beside(ed));
 		}
 	},

@@ -58,12 +58,12 @@
 
 	// the bookmark shows its pick on a transient surface, not a tab: gone once you go elsewhere
 	function openUnitView(unitId: string, name: string, newTab = false) {
-		const existing = editor.tabs.find(
+		const existing = editor.strip.find(
 			(t) => t.content.type === 'view' && t.content.view.unit === unitId
 		);
 		if (existing) return editor.focusTab({ kind: 'tab', id: existing.id });
 		View.forUnit(unitId, name)
-			.then((v) => (newTab ? editor.openView(v) : editor.showPreview(TabState.forView(v))))
+			.then((v) => (newTab ? editor.openView(v) : editor.showPlace(TabState.forView(v))))
 			.catch(console.error);
 	}
 
@@ -90,7 +90,7 @@
 			{
 				label: 'Home',
 				icon: House,
-				action: () => editor.showPreview(TabState.forHome()),
+				action: () => editor.showPlace(TabState.forHome()),
 				aux: {
 					icon: SquareArrowOutUpRight,
 					label: 'Open in new tab',
@@ -100,7 +100,7 @@
 			{
 				label: 'Shared',
 				icon: Users,
-				action: () => editor.showPreview(TabState.forShared()),
+				action: () => editor.showPlace(TabState.forShared()),
 				aux: {
 					icon: SquareArrowOutUpRight,
 					label: 'Open in new tab',
@@ -117,7 +117,7 @@
 					label: 'Open in new tab',
 					action: () => editor.openView(v)
 				},
-				action: () => editor.showPreview(TabState.forView(v))
+				action: () => editor.showPlace(TabState.forView(v))
 			})),
 			...(bmViews.length ? [{ divider: true } as CtxEntry] : []),
 			{ label: 'New project', icon: Plus, action: () => openProjectSetup(editor) }
@@ -179,7 +179,7 @@
 		from.focusTab(target);
 
 		dragFrom = from;
-		dragTab = from.tabs[index];
+		dragTab = from.strip[index];
 		dragStartX = e.clientX;
 		dragStartY = e.clientY;
 		dragDeltaX = 0;
@@ -212,7 +212,7 @@
 
 		if (paneRects.length === 1) {
 			const r = paneRects[0];
-			if (dragFrom.tabs.length < 2 || x < r.left + r.width / 2) return null;
+			if (dragFrom.strip.length < 2 || x < r.left + r.width / 2) return null;
 			const box = { left: r.left + r.width / 2, top: r.top, width: r.width / 2, height: r.height };
 			return { editor: null, index: 0, box };
 		}
@@ -220,7 +220,7 @@
 		const p = over(paneRects);
 		const target = session.editors[p];
 		if (!target || target === dragFrom) return null;
-		return { editor: target, index: target.tabs.length, box: paneRects[p] };
+		return { editor: target, index: target.strip.length, box: paneRects[p] };
 	}
 
 	function onPointerMove(e: PointerEvent) {
@@ -253,7 +253,7 @@
 		// A tab reorders only within its own pinned/unpinned zone
 		const pinnedCount = dragFrom.pinnedCount;
 		const zoneStart = dragTab.pinned ? 0 : pinnedCount;
-		const zoneEnd = dragTab.pinned ? pinnedCount - 1 : dragFrom.tabs.length - 1;
+		const zoneEnd = dragTab.pinned ? pinnedCount - 1 : dragFrom.strip.length - 1;
 
 		const minDelta = own[zoneStart].left - own[originalIndex].left;
 		const maxDelta = own[zoneEnd].right - own[originalIndex].right;
@@ -328,7 +328,7 @@
 				label: split ? 'Move to other side' : 'Open to the side',
 				icon: Columns2,
 				action: () => session.moveTab(tab, from, session.beside(from)),
-				disabled: !split && from.tabs.length < 2
+				disabled: !split && from.strip.length < 2
 			},
 			...(tab.content.type === 'pdf'
 				? [{ label: 'Duplicate', icon: Copy, action: () => from.duplicateTab(tab) }]
@@ -339,7 +339,7 @@
 				label: 'Close all',
 				icon: CircleX,
 				action: () => from.closeUnpinned(),
-				disabled: from.tabs.every((t) => t.pinned)
+				disabled: from.strip.every((t) => t.pinned)
 			}
 		];
 	}
@@ -394,6 +394,7 @@
 <nav class="nav-bar" class:mac={isMac} class:railed={rail && !isMac} onmousedown={handleDrag} bind:this={navEl}>
 	{#each session.editors as ed, s (ed)}
 		{@const pinnedCount = ed.pinnedCount}
+		{@const shownPlace = ed.focusedTab?.place ? ed.focusedTab : null}
 		<div class="strip" class:inactive={session.editors.length > 1 && session.active !== ed}>
 			{#if s === 0}
 				<!-- Leading: traffic lights on macOS, the logo drag handle elsewhere -->
@@ -420,27 +421,27 @@
 				<!-- Bookmarks: a menu of places, not a tab -->
 				<div
 					class="tab icon-tab bookmarks"
-					class:active={ed.focused?.kind === 'preview'}
+					class:active={!!shownPlace}
 					onclick={openBookmarks}
 					role="button"
 					tabindex="-1"
 				>
 					<span class="bm-icon">
-						{#if ed.preview?.origin.type === 'view'}
-							{@const shown = ed.preview.origin.view}
+						{#if shownPlace?.origin.type === 'view'}
+							{@const shown = shownPlace.origin.view}
 							{#if shown.emoji}
 								<span class="tab-emoji">{shown.emoji}</span>
 							{:else}
 								{@const ShownIcon = getViewIcon(shown)}
 								<ShownIcon size={14} />
 							{/if}
-						{:else if ed.preview?.origin.type === 'home'}
+						{:else if shownPlace?.origin.type === 'home'}
 							<House size={14} />
-						{:else if ed.preview?.origin.type === 'shared'}
+						{:else if shownPlace?.origin.type === 'shared'}
 							<Users size={14} />
-						{:else if ed.preview?.origin.type === 'markdown'}
+						{:else if shownPlace?.origin.type === 'markdown'}
 							<TextAlignStart size={14} />
-						{:else if ed.preview?.origin.type === 'pdf'}
+						{:else if shownPlace?.origin.type === 'pdf'}
 							<PdfIcon size={14} />
 						{:else}
 							<Bookmark size={16} />
@@ -455,7 +456,7 @@
 
 			<!-- Tabs -->
 			<div class="tabs-scroll">
-				{#each ed.tabs as d, i (d.id)}
+				{#each ed.strip as d, i (d.id)}
 					{@const target: FocusTarget = {kind: 'tab', id: d.id}}
 					{#if i === pinnedCount && pinnedCount > 0}
 						<div class="pin-divider"></div>

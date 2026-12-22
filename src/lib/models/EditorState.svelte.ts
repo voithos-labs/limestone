@@ -49,8 +49,7 @@ export type FocusTarget =
 	| { kind: 'settings' }
 	| { kind: 'account' }
 	| { kind: 'sources' }
-	| { kind: 'search' }
-	| { kind: 'preview' };
+	| { kind: 'search' };
 
 // ── Tabs ─────────────────────────────────────────────────────────────────────────────
 
@@ -68,6 +67,7 @@ export type TabJSON = TabJSONBase & {
 	history?: TabJSONBase[];
 	forward?: TabJSONBase[];
 	tab_id?: string;
+	place?: string;
 	detail?: string;
 };
 
@@ -89,6 +89,7 @@ export class TabState {
 	content: TabContent = $state() as TabContent;
 	state: Record<string, any> = $state({});
 	pinned: boolean = $state(false);
+	place: string | null = $state(null);
 	// places this tab showed before the current one, most recent last; travels in state.json
 	history: Visit[] = $state([]);
 	forward: Visit[] = $state([]);
@@ -127,8 +128,9 @@ export class TabState {
 	}
 
 	get origin(): TabContent {
-		if (TabState.idOf(this.content) === this.id) return this.content;
-		return this.history.find((h) => TabState.idOf(h.content) === this.id)?.content ?? this.content;
+		const first = this.place ?? this.id;
+		if (TabState.idOf(this.content) === first) return this.content;
+		return this.history.find((h) => TabState.idOf(h.content) === first)?.content ?? this.content;
 	}
 
 	get title(): string {
@@ -170,6 +172,7 @@ export class TabState {
 		return {
 			...TabState.contentToJSON(this.content, this.state, this.pinned),
 			tab_id: this.id,
+			place: this.place ?? undefined,
 			detail: this.detail ?? undefined,
 			history: this.history.map((h) => TabState.contentToJSON(h.content, h.state, false)),
 			forward: this.forward.map((h) => TabState.contentToJSON(h.content, h.state, false))
@@ -255,6 +258,7 @@ export class TabState {
 			? new TabState(loaded.content, loaded.state, loaded.pinned, json.tab_id)
 			: loaded;
 		tab.detail = json.detail ?? null;
+		tab.place = json.place ?? null;
 		tab.history = await TabState.visitsFromJSON(json.history);
 		tab.forward = await TabState.visitsFromJSON(json.forward);
 		return tab;
@@ -315,8 +319,6 @@ export interface EditorJSON {
 	focusOrder?: FocusTarget[];
 	focused?: FocusTarget;
 	flex?: number;
-	places?: TabJSON[];
-	placeShown?: string;
 }
 
 /**
@@ -326,7 +328,8 @@ export interface EditorJSON {
  * It tracks your active tabs within a given 'editor' ; for which you may have two (or more?)
  * in split-screen mode
  *
- * `this.tabs` is the editor's ordered tab list
+ * `this.tabs` is every open tab; `this.strip` is the ordered ones in the top bar, the rest are
+ * the sidebar's, each marked with the `place` it belongs to
  *
  * tab actions, such as closing a tab or reordering it, are performed by the id of the underlying
  * handle rather than the index of the tab in .tabs
@@ -334,22 +337,14 @@ export interface EditorJSON {
 class EditorState {
 	tabs: TabState[] = $state([]);
 	focused: FocusTarget | null = $state(null);
-	// the bookmark's surface: one transient tab outside the strip, shown until focus goes
-	// anywhere else, never persisted
-	preview: TabState | null = $state(null);
-	places: TabState[] = $state([]);
 	flex: number = $state(1);
 	session: Session | null = null;
 	private tabAccessOrderById: string[] = $state([]); // reverse accessed order, last = most recent
 	private focusOrder: FocusTarget[] = $state([]);
 	private closedTabs: { tab: TabState; index: number }[] = [];
 
-	constructor(json?: EditorJSON, tabs?: TabState[], places?: TabState[]) {
+	constructor(json?: EditorJSON, tabs?: TabState[]) {
 		this.focused = json?.focused ?? null;
-		if (places) this.places = places;
-		if (json?.focused?.kind === 'preview' && json.placeShown) {
-			this.preview = this.places.find((p) => p.id === json.placeShown) ?? null;
-		}
 		if (json?.tabAccessOrderById) this.tabAccessOrderById = json.tabAccessOrderById;
 		if (json?.focusOrder) this.focusOrder = json.focusOrder;
 		if (json?.flex) this.flex = json.flex;
@@ -365,17 +360,22 @@ class EditorState {
 	private mostRecentValidFocus(): FocusTarget | null {
 		for (let i = this.focusOrder.length - 1; i >= 0; i--) {
 			const t = this.focusOrder[i];
-			if (t.kind === 'preview') {
-				if (this.preview) return t;
-				continue;
-			}
-			if (t.kind !== 'tab') return t;
+			if (t.kind === 'settings' || t.kind === 'account' || t.kind === 'sources') return t;
+			if (t.kind !== 'tab') continue;
 			if (this.tabs.some((tab) => tab.id === t.id)) return t;
 		}
 		return null;
 	}
 
 	// ── Getters ─────────────────────────────────────────────────────────────────────────
+
+	get strip(): TabState[] {
+		return this.tabs.filter((t) => t.place === null);
+	}
+
+	private set strip(ordered: TabState[]) {
+		this.tabs = [...this.tabs.filter((t) => t.place !== null), ...ordered];
+	}
 
 	get peer(): EditorState | null {
 		return this.session?.editors.find((e) => e !== this) ?? null;
@@ -386,7 +386,6 @@ class EditorState {
 	}
 
 	get focusedTab(): TabState | undefined {
-		if (this.focused?.kind === 'preview') return this.preview ?? undefined;
 		if (this.focused?.kind !== 'tab') return undefined;
 		const id = this.focused.id;
 		return this.tabs.find((v) => v.id === id);
@@ -437,17 +436,7 @@ class EditorState {
 			}
 		}
 
-		const places: TabState[] = [];
-		for (const placeJson of json.places ?? []) {
-			try {
-				const place = await TabState.loadFromJSON(placeJson);
-				if (!places.some((p) => p.id === place.id)) places.push(place);
-			} catch (e) {
-				console.error(`Failed to load a sidebar place from editor state json: ${e}`);
-			}
-		}
-
-		return new EditorState(json, tabs, places);
+		return new EditorState(json, tabs);
 	}
 
 	toJSON(): EditorJSON {
@@ -456,12 +445,7 @@ class EditorState {
 			tabAccessOrderById: this.tabAccessOrderById,
 			focusOrder: this.focusOrder,
 			focused: this.focused ?? undefined,
-			flex: this.flex,
-			places: this.places.map((p) => p.toJSON()),
-			placeShown:
-				this.focused?.kind === 'preview' && this.preview && this.places.includes(this.preview)
-					? this.preview.id
-					: undefined
+			flex: this.flex
 		};
 	}
 
@@ -469,7 +453,6 @@ class EditorState {
 
 	focusTab(tab: FocusTarget) {
 		if (this.isTabFocused(tab)) return;
-		if (tab.kind !== 'preview') this.preview = null;
 		this.focused = tab;
 		if (tab.kind === 'tab') {
 			// update accessed order: filter out id, then append to end to update order
@@ -480,40 +463,26 @@ class EditorState {
 		this.focusOrder = [...this.focusOrder.filter((t) => !this.sameTarget(t, tab)), tab];
 	}
 
-	// show something in the bookmark's transient surface, replacing whatever was there; if
-	// it's already a real tab, that tab is the place to be
-	showPreview(tab: TabState) {
-		const shown = TabState.idOf(tab.content);
-		const existing = this.tabs.find((t) => TabState.idOf(t.content) === shown);
-		if (existing) return this.focusTab({ kind: 'tab', id: existing.id });
-		this.preview = tab;
-		this.focused = { kind: 'preview' };
-		this.focusOrder = [...this.focusOrder.filter((t) => t.kind !== 'preview'), { kind: 'preview' }];
-	}
-
 	get shownPlace(): string | null {
-		if (this.focused?.kind === 'preview') return this.preview?.id ?? null;
 		const tab = this.focusedTab;
-		return tab ? TabState.idOf(tab.content) : null;
+		return tab ? (tab.place ?? TabState.idOf(tab.content)) : null;
 	}
 
 	showPlace(fresh: TabState) {
-		const key = fresh.id;
-		let kept = this.places.find((p) => p.id === key);
-		if (kept && this.preview === kept && this.focused?.kind === 'preview') {
-			if (TabState.idOf(kept.content) === key) return;
-			this.places = this.places.filter((p) => p !== kept);
-			kept = undefined;
+		const place = TabState.idOf(fresh.content);
+		const holds = (t: TabState) => TabState.idOf(t.content) === place;
+		let tab = this.tabs.find((t) => t.place === place);
+		if (tab && tab === this.focusedTab && !holds(tab)) {
+			this.closeTab(tab.id, false);
+			tab = undefined;
 		}
-		if (!kept) {
-			const existing = this.tabs.find((t) => TabState.idOf(t.content) === key);
-			if (existing) return this.focusTab({ kind: 'tab', id: existing.id });
-			this.places.push(fresh);
-			kept = this.places[this.places.length - 1];
+		tab ??= this.strip.find(holds);
+		if (!tab) {
+			tab = new TabState(fresh.content, fresh.state, false, uuidv4());
+			tab.place = place;
+			this.tabs.push(tab);
 		}
-		this.preview = kept;
-		this.focused = { kind: 'preview' };
-		this.focusOrder = [...this.focusOrder.filter((t) => t.kind !== 'preview'), { kind: 'preview' }];
+		this.focusTab({ kind: 'tab', id: tab.id });
 	}
 
 	/**
@@ -528,18 +497,18 @@ class EditorState {
 		return added;
 	}
 
-	insertTab(tab: TabState, index = this.tabs.length) {
+	insertTab(tab: TabState, index = this.strip.length) {
 		if (!this.tabs.some((t) => t.id === tab.id)) {
 			const pinned = this.pinnedCount;
 			const at = tab.pinned ? Math.min(index, pinned) : Math.max(index, pinned);
-			this.tabs.splice(at, 0, tab);
+			this.strip = this.strip.toSpliced(at, 0, tab);
 		}
 		this.focusTab({ kind: 'tab', id: tab.id });
 	}
 
 	// `state` is merged into the tab's own, e.g. a heading for the editor to jump to once it opens
 	openDoc(doc: AnyDoc, state: Record<string, any> = {}) {
-		const existing = this.tabs.find((t) => TabState.idOf(t.content) === doc.id);
+		const existing = this.strip.find((t) => TabState.idOf(t.content) === doc.id);
 		const tab = existing ?? this.openTab(TabState.forDoc(doc));
 		Object.assign(tab.state, state);
 		this.focusTab({ kind: 'tab', id: tab.id });
@@ -547,11 +516,11 @@ class EditorState {
 
 	duplicateTab(tab: TabState) {
 		const copy = new TabState(tab.content, $state.snapshot(tab.state), false, uuidv4());
-		this.insertTab(copy, this.tabs.indexOf(tab) + 1);
+		this.insertTab(copy, this.strip.indexOf(tab) + 1);
 	}
 
 	openView(view: View) {
-		const existing = this.tabs.find((t) => TabState.idOf(t.content) === view.id);
+		const existing = this.strip.find((t) => TabState.idOf(t.content) === view.id);
 		// one tab per project: an open one moves to the folder asked for
 		if (existing?.content.type === 'view') existing.content.view.state.folder = view.state.folder;
 		const tab = existing ?? this.openTab(TabState.forView(view));
@@ -601,9 +570,9 @@ class EditorState {
 
 	openDetail(content: TabContent, origin: string) {
 		const id = TabState.idOf(content);
-		const open = this.tabs.find((t) => !t.detail && TabState.idOf(t.content) === id);
+		const open = this.strip.find((t) => !t.detail && TabState.idOf(t.content) === id);
 		if (open) return this.focusTab({ kind: 'tab', id: open.id });
-		let tab = this.tabs.find((t) => t.detail === origin);
+		let tab = this.strip.find((t) => t.detail === origin);
 		if (!tab) {
 			tab = new TabState(content, TabState.recall(content), false, uuidv4());
 			this.openTab(tab);
@@ -618,7 +587,7 @@ class EditorState {
 		TabState.remember(tab.content, tab.state);
 		tab.content = content;
 		tab.state = state;
-		if (tab !== this.preview) this.focusTab({ kind: 'tab', id: tab.id });
+		this.focusTab({ kind: 'tab', id: tab.id });
 	}
 
 	openNewTab() {
@@ -629,7 +598,7 @@ class EditorState {
 
 	// the landing page; one of it, focused if it's already open
 	openHome() {
-		const existing = this.tabs.find((t) => t.content.type === 'home');
+		const existing = this.strip.find((t) => t.content.type === 'home');
 		const tab = existing ?? this.openTab(TabState.forHome());
 		this.focusTab({ kind: 'tab', id: tab.id });
 	}
@@ -645,18 +614,26 @@ class EditorState {
 	}
 
 	focusAdjacentTab(delta: number) {
-		const count = this.tabs.length;
+		const strip = this.strip;
+		const count = strip.length;
 		if (count === 0) return;
 		const f = this.focused;
-		const cur = f?.kind === 'tab' ? this.tabs.findIndex((t) => t.id === f.id) : -1;
+		const cur = f?.kind === 'tab' ? strip.findIndex((t) => t.id === f.id) : -1;
 		const base = cur === -1 ? (delta > 0 ? -1 : 0) : cur;
-		this.focusTab({ kind: 'tab', id: this.tabs[(base + delta + count) % count].id });
+		this.focusTab({ kind: 'tab', id: strip[(base + delta + count) % count].id });
 	}
 
 	/**
 	 * Swap the tab `oldId` for `tab` in place
 	 */
 	replaceTab(oldId: string, tab: TabState) {
+		const held = this.tabs.find((t) => t.id === oldId && t.place !== null);
+		if (held) {
+			TabState.remember(held.content, held.state);
+			held.content = tab.content;
+			held.state = tab.state;
+			return;
+		}
 		const existing = this.tabs.find((t) => t.id === tab.id && t.id !== oldId);
 		if (existing) {
 			this.closeTab(oldId, false);
@@ -679,34 +656,29 @@ class EditorState {
 	}
 
 	closeTab(id: string, remember = true) {
-		if (this.preview?.id === id) {
-			this.places = this.places.filter((p) => p !== this.preview);
-			this.preview = null;
-			this.focusOrder = this.focusOrder.filter((t) => t.kind !== 'preview');
-			if (this.focused?.kind === 'preview') this.focused = this.mostRecentValidFocus();
-			return;
-		}
-		const idx = this.tabs.findIndex((v) => v.id === id);
-		if (idx === -1) return;
-		TabState.remember(this.tabs[idx].content, this.tabs[idx].state);
+		const tab = this.tabs.find((v) => v.id === id);
+		if (!tab) return;
+		const idx = this.strip.indexOf(tab);
+		TabState.remember(tab.content, tab.state);
 
-		if (remember) {
-			this.closedTabs.push({ tab: this.tabs[idx], index: idx });
+		if (remember && idx !== -1) {
+			this.closedTabs.push({ tab, index: idx });
 			if (this.closedTabs.length > 25) this.closedTabs.shift();
 		}
 
-		this.tabs.splice(idx, 1);
+		this.tabs = this.tabs.filter((t) => t !== tab);
 		this.tabAccessOrderById = this.tabAccessOrderById.filter((v) => v != id);
 		this.focusOrder = this.focusOrder.filter((t) => !(t.kind === 'tab' && t.id === id));
 
 		if (this.focused?.kind === 'tab' && this.focused.id === id) {
 			const prev = this.mostRecentValidFocus();
+			const strip = this.strip;
 			if (prev) {
 				this.focused = prev;
-			} else if (this.tabs.length > 0) {
+			} else if (strip.length > 0) {
 				this.focused = {
 					kind: 'tab',
-					id: this.tabs[Math.min(idx, this.tabs.length - 1)].id
+					id: strip[Math.min(Math.max(idx, 0), strip.length - 1)].id
 				};
 			} else {
 				this.focused = null;
@@ -721,15 +693,17 @@ class EditorState {
 			this.focusTab({ kind: 'tab', id: entry.tab.id });
 			return;
 		}
-		const idx = Math.min(entry.index, this.tabs.length);
-		this.tabs.splice(idx, 0, entry.tab);
+		const idx = Math.min(entry.index, this.strip.length);
+		this.strip = this.strip.toSpliced(idx, 0, entry.tab);
 		this.focusTab({ kind: 'tab', id: entry.tab.id });
 	}
 
 	moveTab(fromIndex: number, toIndex: number) {
 		if (fromIndex === toIndex) return;
-		const [tab] = this.tabs.splice(fromIndex, 1);
-		this.tabs.splice(toIndex, 0, tab);
+		const strip = this.strip;
+		const [tab] = strip.splice(fromIndex, 1);
+		strip.splice(toIndex, 0, tab);
+		this.strip = strip;
 	}
 
 	get pinnedCount(): number {
@@ -737,22 +711,26 @@ class EditorState {
 	}
 
 	reorderTab(fromIndex: number, toIndex: number, pinned: boolean) {
-		const [tab] = this.tabs.splice(fromIndex, 1);
+		const strip = this.strip;
+		const [tab] = strip.splice(fromIndex, 1);
 		tab.pinned = pinned;
-		const pinnedRem = this.tabs.filter((t) => t.pinned).length;
+		const pinnedRem = strip.filter((t) => t.pinned).length;
 		const dest = pinned
 			? Math.min(Math.max(toIndex, 0), pinnedRem)
-			: Math.min(Math.max(toIndex, pinnedRem), this.tabs.length);
-		this.tabs.splice(dest, 0, tab);
+			: Math.min(Math.max(toIndex, pinnedRem), strip.length);
+		strip.splice(dest, 0, tab);
+		this.strip = strip;
 	}
 
 	togglePin(id: string) {
-		const idx = this.tabs.findIndex((t) => t.id === id);
+		const strip = this.strip;
+		const idx = strip.findIndex((t) => t.id === id);
 		if (idx === -1) return;
-		const [tab] = this.tabs.splice(idx, 1);
+		const [tab] = strip.splice(idx, 1);
 		tab.pinned = !tab.pinned;
-		const pinnedRem = this.tabs.filter((t) => t.pinned).length;
-		this.tabs.splice(pinnedRem, 0, tab);
+		const pinnedRem = strip.filter((t) => t.pinned).length;
+		strip.splice(pinnedRem, 0, tab);
+		this.strip = strip;
 	}
 
 	isPinned(id: string): boolean {
@@ -761,7 +739,7 @@ class EditorState {
 
 	/** Close all unpinned tabs (pinned tabs are kept). */
 	closeUnpinned() {
-		const toClose = this.tabs.filter((t) => !t.pinned).map((t) => t.id);
+		const toClose = this.strip.filter((t) => !t.pinned).map((t) => t.id);
 		for (const id of toClose) this.closeTab(id);
 	}
 
