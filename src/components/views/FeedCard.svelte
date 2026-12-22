@@ -1,3 +1,29 @@
+<script lang="ts" module>
+	const waiting: (() => void)[] = [];
+	let draining = false;
+
+	function drain() {
+		waiting.shift()?.();
+		if (waiting.length) requestAnimationFrame(drain);
+		else draining = false;
+	}
+
+	function queueMount(mount: () => void) {
+		waiting.push(mount);
+		if (draining) return;
+		draining = true;
+		requestAnimationFrame(drain);
+	}
+
+	export function scrollerOf(node: Element): Element | null {
+		for (let el = node.parentElement; el; el = el.parentElement) {
+			const flow = getComputedStyle(el).overflowY;
+			if (flow === 'auto' || flow === 'scroll') return el;
+		}
+		return null;
+	}
+</script>
+
 <script lang="ts">
 	import type { MemberRow } from '#lib/models/View.svelte.js';
 	import { TabState } from '#lib/models/EditorState.svelte.js';
@@ -68,10 +94,10 @@
 		const io = new IntersectionObserver(
 			([entry]) => {
 				if (!entry.isIntersecting) return;
-				near = true;
+				queueMount(() => (near = true));
 				io.disconnect();
 			},
-			{ rootMargin: '200px 0px' }
+			{ root: scrollerOf(node), rootMargin: '1200px 0px' }
 		);
 		io.observe(node);
 		return () => io.disconnect();
@@ -160,6 +186,7 @@
 <article
 	class="feed-card {tint}"
 	class:tinted={!!tint}
+	class:pending={!mounted || (!tab && !failed)}
 	class:active
 	bind:this={el}
 	onpointerdowncapture={(e) => {
@@ -258,6 +285,10 @@
 	:global(:root[data-theme-type='light']) .feed-card:not(.tinted):focus-within,
 	:global(:root[data-theme-type='light']) .feed-card.active:not(.tinted) {
 		background: rgba(0, 0, 0, 0.025);
+	}
+
+	.feed-card.pending {
+		min-height: 180px;
 	}
 
 	.feed-card.tinted {

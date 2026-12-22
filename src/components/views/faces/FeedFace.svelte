@@ -6,7 +6,7 @@
 	import type { SettingsState } from '#lib/models/Settings.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
 	import { FaceRows } from '#lib/views/FaceRows.svelte.js';
-	import FeedCard from '../FeedCard.svelte';
+	import FeedCard, { scrollerOf } from '../FeedCard.svelte';
 	import { isStatusField } from '#lib/models/View.svelte.js';
 	import { statefulValue, statusOf, statusColor, tagClass } from '#lib/views/fieldValue.js';
 	import Doc, { type AnyDoc } from '#lib/models/Doc.js';
@@ -52,6 +52,17 @@
 		() => scope,
 		() => shown
 	);
+
+	function autoMore(node: HTMLElement) {
+		const io = new IntersectionObserver(
+			([entry]) => {
+				if (entry.isIntersecting) showMore();
+			},
+			{ root: scrollerOf(node), rootMargin: '1600px 0px' }
+		);
+		io.observe(node);
+		return { destroy: () => io.disconnect() };
+	}
 
 	function showMore() {
 		shown += STEP;
@@ -246,7 +257,7 @@
 	{:else if rows.rows.length === 0}
 		<div class="foot">{rows.query ? 'No matches' : 'No documents'}</div>
 	{:else if rows.total > rows.rows.length}
-		<button class="foot more" type="button" onclick={showMore}>
+		<button class="foot more" type="button" use:autoMore onclick={showMore}>
 			{rows.total - rows.rows.length} more
 		</button>
 	{/if}
