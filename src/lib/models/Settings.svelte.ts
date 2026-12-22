@@ -116,6 +116,14 @@ export const SETTINGS_REGISTRY: SettingCategory[] = [
 				description: 'Shrink pinned tabs down to just their icon.'
 			},
 			{
+				key: 'appearance.sidebar',
+				type: 'boolean',
+				control: 'toggle',
+				group: 'Interface',
+				label: 'Sidebar',
+				description: 'Show projects, account and settings in a rail on the left.'
+			},
+			{
 				key: 'appearance.ui_scale_percent',
 				type: 'number',
 				control: 'select',

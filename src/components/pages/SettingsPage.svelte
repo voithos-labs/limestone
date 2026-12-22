@@ -126,12 +126,16 @@
 	} from '@lucide/svelte';
 	import { appDataDir } from '@tauri-apps/api/path';
 
-	let { viewTab, session }: { viewTab: ViewTab; session: Session } = $props();
+	let {
+		viewTab,
+		session,
+		page
+	}: { viewTab: ViewTab; session: Session; page?: 'account' | 'sources' } = $props();
 
 	// sent here to add a source (the bookmark menu). An effect rather than a flag read at mount:
 	// the page may already be open, in which case there is no mount to read it
 	$effect(() => {
-		if (!addSourceRequest.pending) return;
+		if (!addSourceRequest.pending || !hosts(SOURCES)) return;
 		addSourceRequest.take();
 		activeSection = SOURCES;
 		addSource();
@@ -146,6 +150,12 @@
 	const registryTabs = SETTINGS_REGISTRY.filter((c) => c.id !== SOURCES);
 	const sourcesCategory = SETTINGS_REGISTRY.find((c) => c.id === SOURCES);
 	const sectionIds = [GENERAL, ...registryTabs.map((c) => c.id), SHORTCUTS, SOURCES, ACCOUNT];
+	const railed = $derived(settings.get<boolean>('appearance.sidebar') ?? false);
+
+	function hosts(section: string): boolean {
+		if (page) return page === section;
+		return !(railed && (section === SOURCES || section === ACCOUNT));
+	}
 
 	let activeSection = $state('');
 	let contentEl: HTMLElement | null = $state(null);
@@ -204,7 +214,7 @@
 		searchGroups.reduce((n, g) => n + g.defs.length, 0) + (themeMatches ? 2 : 0)
 	);
 
-	const sectionItems: MenuItem[] = [
+	const allSections: MenuItem[] = [
 		{ value: GENERAL, label: 'General', icon: SlidersHorizontal },
 		...registryTabs.map((c) => ({
 			value: c.id,
@@ -215,6 +225,7 @@
 		{ value: SOURCES, label: 'Sources', icon: FolderInput },
 		{ value: ACCOUNT, label: 'Account', icon: UserRound }
 	];
+	const sectionItems = $derived(allSections.filter((i) => hosts(i.value)));
 
 	let currentItem = $derived(sectionItems.find((i) => i.value === activeSection));
 
@@ -470,14 +481,15 @@
 		themes = await session.listThemes();
 		accentSetting = (await getSetting<string>('appearance.accent')) ?? 'default';
 		const saved = viewTab.state?.activeSection;
-		activeSection = saved && sectionIds.includes(saved) ? saved : sectionIds[0];
+		activeSection =
+			page ?? (saved && sectionIds.includes(saved) && hosts(saved) ? saved : sectionIds[0]);
 		loadSources();
 		loadGeneral();
 		loadAccount();
 	});
 
 	$effect(() => {
-		if (!settingsRequest.section || !activeSection) return;
+		if (!settingsRequest.section || !activeSection || !hosts(settingsRequest.section)) return;
 		const section = settingsRequest.take();
 		if (section && sectionIds.includes(section)) untrack(() => selectSection(section));
 	});
@@ -968,6 +980,7 @@
 	}
 
 	function selectSection(section: string) {
+		if (!hosts(section)) return settingsRequest.open(section);
 		activeSection = section;
 		storageOpen = false;
 		stuckSource = null;
@@ -1313,7 +1326,8 @@
 	onfocus={() => activeSection === ACCOUNT && statusError && void loadStatus()}
 />
 
-<div class="settings-page">
+<div class="settings-page" class:solo={!!page}>
+	{#if !page}
 	<div class="settings-top">
 		<div
 			class="bar"
@@ -1374,6 +1388,7 @@
 			</label>
 		</div>
 	</div>
+	{/if}
 
 	<div class="settings-body" bind:this={contentEl}>
 		<div class="settings-inner">
@@ -2539,6 +2554,10 @@
 		max-width: var(--view-max-width, 1000px);
 		margin: 0 auto;
 		padding: 6px 48px 72px;
+	}
+
+	.settings-page.solo .settings-inner {
+		padding-top: 47px;
 	}
 
 	.group {

@@ -42,6 +42,8 @@
 	const settings = $derived(session.settings);
 	const editor = $derived(session.editors[0]);
 
+	const rail = $derived(settings.get<boolean>('appearance.sidebar') ?? false);
+
 	let compactTabs = $derived(settings.get<boolean>('appearance.compact_tabs') ?? false);
 
 	// Collapse pinned tabs to just their icon
@@ -389,7 +391,7 @@
 	<span class="tab-label">{d.origin.type === 'new' ? 'New project' : d.title}</span>
 {/snippet}
 
-<nav class="nav-bar" class:mac={isMac} onmousedown={handleDrag} bind:this={navEl}>
+<nav class="nav-bar" class:mac={isMac} class:railed={rail && !isMac} onmousedown={handleDrag} bind:this={navEl}>
 	{#each session.editors as ed, s (ed)}
 		{@const pinnedCount = ed.pinnedCount}
 		<div class="strip" class:inactive={session.editors.length > 1 && session.active !== ed}>
@@ -397,10 +399,11 @@
 				<!-- Leading: traffic lights on macOS, the logo drag handle elsewhere -->
 				{#if isMac}
 					<WindowControls style={windowStyle} native={nativeLights} />
-				{:else}
+				{:else if !rail}
 					{@render grip()}
 				{/if}
-
+			{/if}
+			{#if s === 0 && !rail}
 				<!-- Pinned icon tabs -->
 				<div
 					class="tab icon-tab"
@@ -570,6 +573,18 @@
 
 	.strip:first-child {
 		padding-left: 10px;
+	}
+
+	.nav-bar.railed .strip:first-child {
+		padding-left: 0;
+	}
+
+	.nav-bar.railed .tabs-scroll {
+		padding-left: 0;
+	}
+
+	.nav-bar.railed .tab.active:first-child::before {
+		display: none;
 	}
 
 	.strip:not(:last-child) {

@@ -45,7 +45,12 @@ import type Session from '#lib/models/Session.svelte.js';
 // ── Focus (used elsewhere) ───────────────────────────────────────────────────────────
 
 export type FocusTarget =
-	{ kind: 'tab'; id: string } | { kind: 'settings' } | { kind: 'search' } | { kind: 'preview' };
+	| { kind: 'tab'; id: string }
+	| { kind: 'settings' }
+	| { kind: 'account' }
+	| { kind: 'sources' }
+	| { kind: 'search' }
+	| { kind: 'preview' };
 
 // ── Tabs ─────────────────────────────────────────────────────────────────────────────
 
