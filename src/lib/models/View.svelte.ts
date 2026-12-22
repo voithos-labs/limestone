@@ -1203,6 +1203,14 @@ export function parseCover(cover: string) {
 	};
 }
 
+export function buildCover(ref: string, x: number, y: number, z: number): string {
+	const parts: string[] = [];
+	if (x !== 50) parts.push(`x=${x}`);
+	if (y !== 50) parts.push(`y=${y}`);
+	if (z !== 1) parts.push(`z=${z}`);
+	return parts.length ? `${ref}?${parts.join('&')}` : ref;
+}
+
 export async function coverArt(
 	unit: string | null | undefined,
 	cover: string

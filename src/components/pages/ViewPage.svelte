@@ -45,15 +45,16 @@
 	import DocFace from '../views/faces/DocFace.svelte';
 	import { DocPicker } from '#lib/views/project.svelte.js';
 	import { convertFileSrc } from '@tauri-apps/api/core';
-	import { parseCover } from '#lib/models/View.svelte.js';
+	import { buildCover, parseCover } from '#lib/models/View.svelte.js';
 	import { getSource } from '#lib/models/Source.js';
+	import Cover from '../ui/Cover.svelte';
 	import Menu from '../ui/Menu.svelte';
 	import CoverSourceDialog from '../dialogs/CoverSourceDialog.svelte';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import { projectMenuItems } from '#lib/views/project.svelte.js';
 	import DocumentEditor from '../editor/DocumentEditor.svelte';
 	import FeedFace from '../views/faces/FeedFace.svelte';
-	import { X, Check, FilePlus, FolderPlus, Settings, SquareCheck } from '@lucide/svelte';
+	import { FilePlus, FolderPlus, Settings, SquareCheck } from '@lucide/svelte';
 	import NewFab, { fabContextMenu } from '../views/NewFab.svelte';
 	import { createInView } from '#lib/views/FaceRows.svelte.js';
 
@@ -357,30 +358,8 @@
 	// a journal's card body makes the note itself, so it lands on the day being read
 	let createSignal = $state(0);
 
-	function buildCover(ref: string, x: number, y: number, z: number) {
-		const parts: string[] = [];
-		if (Math.round(x) !== 50) parts.push(`x=${Math.round(x)}`);
-		if (Math.round(y) !== 50) parts.push(`y=${Math.round(y)}`);
-		if (z !== 1) parts.push(`z=${z.toFixed(2)}`);
-		return parts.length ? `${ref}?${parts.join('&')}` : ref;
-	}
-
-	let cropping = $state(false);
-	let cropX = $state(50);
-	let cropY = $state(50);
-	let cropZoom = $state(1);
-	let dragging = false;
-	let lastX = 0;
-	let lastY = 0;
-
-	const geo = $derived.by(() => {
-		if (cropping) return { x: cropX, y: cropY, z: cropZoom };
-		if (view.cover) {
-			const g = parseCover(view.cover);
-			return { x: g.x, y: g.y, z: g.z };
-		}
-		return { x: 50, y: 50, z: 1 };
-	});
+	let adjusting = $state(false);
+	const coverGeo = $derived(parseCover(view.cover));
 
 	let coverUrl = $state('');
 	let coverReady = $state(false);
@@ -393,18 +372,11 @@
 		}
 		const { ref } = parseCover(cover);
 		let cancelled = false;
-		(async () => {
-			const url = await coverUrlFor(ref).catch(() => '');
-			if (!url) return;
-			const img = new Image();
-			img.src = url;
-			try {
-				await img.decode();
-			} catch {}
-			if (cancelled) return;
-			coverUrl = url;
-			coverReady = true;
-		})();
+		void coverUrlFor(ref)
+			.catch(() => '')
+			.then((url) => {
+				if (!cancelled) coverUrl = url;
+			});
 		return () => {
 			cancelled = true;
 		};
@@ -606,49 +578,7 @@
 	function removeCover() {
 		view.cover = '';
 		view.coverHidden = false;
-		cropping = false;
-	}
-
-	function startCrop() {
-		const g = parseCover(view.cover);
-		cropX = g.x;
-		cropY = g.y;
-		cropZoom = g.z;
-		cropping = true;
-	}
-
-	function confirmCrop() {
-		const { ref } = parseCover(view.cover);
-		view.cover = buildCover(ref, cropX, cropY, cropZoom);
-		cropping = false;
-	}
-
-	function cropPointerDown(e: PointerEvent) {
-		if (!cropping) return;
-		if ((e.target as HTMLElement).closest('.cover-actions')) return;
-		dragging = true;
-		lastX = e.clientX;
-		lastY = e.clientY;
-		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-	}
-
-	function cropPointerMove(e: PointerEvent) {
-		if (!cropping || !dragging) return;
-		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		cropX = Math.min(100, Math.max(0, cropX - ((e.clientX - lastX) / rect.width) * 100));
-		cropY = Math.min(100, Math.max(0, cropY - ((e.clientY - lastY) / rect.height) * 100));
-		lastX = e.clientX;
-		lastY = e.clientY;
-	}
-
-	function cropPointerUp() {
-		dragging = false;
-	}
-
-	function cropWheel(e: WheelEvent) {
-		if (!cropping) return;
-		e.preventDefault();
-		cropZoom = Math.min(4, Math.max(1, cropZoom - e.deltaY * 0.002));
+		adjusting = false;
 	}
 
 	let moreOpen = $state(false);
@@ -854,7 +784,7 @@
 		if (value === 'share') shareOpen = true;
 		if (value === 'add-cover') pickCover();
 		if (value === 'show-cover') view.coverHidden = false;
-		if (value === 'crop-cover') startCrop();
+		if (value === 'crop-cover') adjusting = true;
 		if (value === 'hide-cover') view.coverHidden = true;
 		if (value === 'remove-cover') removeCover();
 		if (value === 'duplicate') duplicateView();
@@ -924,36 +854,17 @@
 				fabShown && fabContextMenu(e, fabItems, onFabSelect, '.view-chrome, .view-doc')}
 		>
 			<div class="view-chrome">
-				{#if view.cover && !view.coverHidden && coverReady}
-					<div
-						class="bar-cover"
-						class:cropping
-						role="presentation"
-						title={cropping ? 'Drag to move, scroll to zoom' : undefined}
-						onpointerdown={cropPointerDown}
-						onpointermove={cropPointerMove}
-						onpointerup={cropPointerUp}
-						onpointerleave={cropPointerUp}
-						onwheel={cropWheel}
-						style:background-image="url('{coverUrl}')"
-						style:background-position="{geo.x}% {geo.y}%"
-						style:background-size="{geo.z * 100}%"
-					>
-						{#if cropping}
-							<div class="cover-actions">
-								<button
-									class="cover-btn"
-									type="button"
-									title="Cancel"
-									onclick={() => (cropping = false)}
-								>
-									<X size={14} />
-								</button>
-								<button class="cover-btn" type="button" title="Confirm" onclick={confirmCrop}>
-									<Check size={14} />
-								</button>
-							</div>
-						{/if}
+				{#if view.cover && !view.coverHidden && coverUrl}
+					<div class="bar-cover" class:adjusting>
+						<Cover
+							url={coverUrl}
+							x={coverGeo.x}
+							y={coverGeo.y}
+							z={coverGeo.z}
+							bind:adjusting
+							bind:ready={coverReady}
+							onSave={(x, y, z) => (view.cover = buildCover(coverGeo.ref, x, y, z))}
+						/>
 					</div>
 				{/if}
 				<ViewHeader
@@ -964,7 +875,7 @@
 					{nav}
 					docTitle={openDocId ? docTitle : undefined}
 					onCloseDoc={() => (openDocId = null)}
-					overCover={!!view.cover && !view.coverHidden && coverReady}
+					overCover={!!view.cover && !view.coverHidden && !!coverUrl && coverReady}
 					onOpenNewTab={(id, name) => onOpenUnit(id, name, true)}
 					onOpenUnit={(id, name) => onOpenUnit(id, name)}
 					onShare={() => (shareOpen = true)}
@@ -1194,28 +1105,22 @@
 		position: absolute;
 		inset: 0 0 0 auto;
 		width: min(55%, 640px);
-		background-repeat: no-repeat;
 		opacity: 0.5;
 		pointer-events: none;
-		-webkit-mask-image: linear-gradient(to right, transparent, #000 85%);
-		mask-image: linear-gradient(to right, transparent, #000 85%);
+		--cover-mask: linear-gradient(to right, transparent, #000 85%);
+		--cover-controls-align: center;
 	}
 
-	:global(:root[data-theme-type='light']) .bar-cover:not(.cropping) {
+	:global(:root[data-theme-type='light']) .bar-cover:not(.adjusting) {
 		opacity: 0.85;
 		mix-blend-mode: multiply;
 		filter: saturate(0.8);
 	}
 
-	.bar-cover.cropping {
+	.bar-cover.adjusting {
 		z-index: 2;
 		opacity: 1;
 		pointer-events: auto;
-		cursor: grab;
-	}
-
-	.bar-cover.cropping:active {
-		cursor: grabbing;
 	}
 
 	.view-chrome :global(.filter-bar) {
@@ -1247,33 +1152,5 @@
 
 	.view-inner > :global(.list-face) {
 		padding-top: 6px;
-	}
-
-	.cover-actions {
-		position: absolute;
-		top: 50%;
-		right: 24px;
-		display: flex;
-		gap: 6px;
-		transform: translateY(-50%);
-	}
-
-	.cover-btn {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 26px;
-		height: 26px;
-		padding: 0;
-		border: none;
-		border-radius: 6px;
-		background: var(--color-bg);
-		color: var(--color-text-secondary);
-		cursor: pointer;
-		box-shadow: var(--menu-shadow);
-	}
-
-	.cover-btn:hover {
-		color: var(--color-text-primary);
 	}
 </style>

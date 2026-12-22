@@ -9,7 +9,17 @@
 	import { cloudAccount, displayName } from '#lib/services/cloud.js';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
 	import Avatar from '../ui/Avatar.svelte';
-	import { GripVertical, House, Users, FolderInput, Plus, Settings, CircleUser, Pin, PinOff } from '@lucide/svelte';
+	import {
+		GripVertical,
+		House,
+		Users,
+		FolderInput,
+		Plus,
+		Settings,
+		CircleUser,
+		Pin,
+		PinOff
+	} from '@lucide/svelte';
 
 	let { session, grip }: { session: Session; grip: boolean } = $props();
 
@@ -25,9 +35,7 @@
 	function loadProjects() {
 		View.listSaved()
 			.then((saved) => {
-				projects = saved
-					.filter((v) => !v.builtin)
-					.sort((a, b) => a.slug.localeCompare(b.slug));
+				projects = saved.filter((v) => !v.builtin).sort((a, b) => a.slug.localeCompare(b.slug));
 			})
 			.catch((e) => console.error('rail projects failed', e));
 	}
@@ -116,6 +124,7 @@
 			onclick={() => show(TabState.forHome())}
 		>
 			<House size={16} />
+			{#if shown === 'home'}<span class="notch"></span>{/if}
 		</button>
 		<button
 			class="item"
@@ -180,6 +189,8 @@
 
 <style>
 	.rail {
+		position: relative;
+		z-index: 1;
 		display: flex;
 		flex-direction: column;
 		align-items: center;
@@ -206,8 +217,10 @@
 		gap: 4px;
 		flex: 1;
 		min-height: 0;
-		width: 100%;
-		padding-top: 8px;
+		width: calc(100% + 12px);
+		margin-right: -12px;
+		padding: 8px 12px 0 0;
+		pointer-events: none;
 		overflow-y: auto;
 		scrollbar-width: none;
 	}
@@ -242,6 +255,7 @@
 		font: inherit;
 		cursor: pointer;
 		position: relative;
+		pointer-events: auto;
 	}
 
 	.item:hover {
@@ -275,6 +289,22 @@
 	.item.active::after {
 		bottom: -5px;
 		background: radial-gradient(circle at 0 100%, transparent 4.5px, var(--color-surface) 5px);
+	}
+
+	.notch {
+		display: none;
+		position: absolute;
+		top: -16px;
+		left: 100%;
+		width: 12px;
+		height: 64px;
+		background: var(--color-surface);
+		clip-path: path('M0 11.67 H2 A5 5 0 0 0 4.5 16 A5 5 0 0 1 7 20.33 V43.67 A5 5 0 0 1 4.5 48 A5 5 0 0 0 2 52.33 H0 Z');
+		pointer-events: none;
+	}
+
+	:global(.app-layout:has(.content-area:first-of-type .home .banner)) .notch {
+		display: block;
 	}
 
 	.item.add {

@@ -9,18 +9,18 @@
 	} from '#lib/services/assets.js';
 	import { ImageUp, FolderOpen } from '@lucide/svelte';
 
-	const COVER_MAX_EDGE = 1600;
-
 	let {
 		open = $bindable(false),
 		onPicked,
 		sourceId,
-		stem
+		stem,
+		maxEdge = 1600
 	}: {
 		open: boolean;
 		onPicked: (ref: string) => void;
 		sourceId?: string;
 		stem?: string;
+		maxEdge?: number;
 	} = $props();
 
 	const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg'];
@@ -49,8 +49,8 @@
 			const ext = name?.split('.').pop()?.toLowerCase() || extOfMime(blob.type);
 			finish(
 				sourceId
-					? await importSourceAssetBytes(sourceId, buf, ext, stem, COVER_MAX_EDGE)
-					: await importGlobalAssetBytes(buf, ext, COVER_MAX_EDGE)
+					? await importSourceAssetBytes(sourceId, buf, ext, stem, maxEdge)
+					: await importGlobalAssetBytes(buf, ext, maxEdge)
 			);
 		} catch (e) {
 			error = describeError(e, "That image couldn't be added.");
@@ -64,8 +64,8 @@
 		try {
 			finish(
 				sourceId
-					? await importSourceAsset(sourceId, path, stem, COVER_MAX_EDGE)
-					: await importGlobalAsset(path, COVER_MAX_EDGE)
+					? await importSourceAsset(sourceId, path, stem, maxEdge)
+					: await importGlobalAsset(path, maxEdge)
 			);
 		} catch (e) {
 			error = describeError(e, "That image couldn't be added.");

@@ -259,11 +259,12 @@ export const actions: Action[] = [
 		title: 'Search in view',
 		category: 'views',
 		defaultKeys: ['mod+f'],
-		when: () => !!activeSearchInput(),
+		when: () => !!activeSearchInput() || !!activeSearchButton(),
 		run: () => {
 			const input = activeSearchInput();
-			input?.focus();
-			input?.select();
+			if (!input) return activeSearchButton()?.click();
+			input.focus();
+			input.select();
 		}
 	},
 	...Array.from({ length: 9 }, (_, i): Action => ({
@@ -278,6 +279,10 @@ export const actions: Action[] = [
 
 function activeSearchInput(): HTMLInputElement | null {
 	return document.querySelector('.content-area.active .search-input');
+}
+
+function activeSearchButton(): HTMLButtonElement | null {
+	return document.querySelector('.content-area.active .search-open');
 }
 
 /**

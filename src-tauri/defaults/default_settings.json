@@ -13,6 +13,11 @@
 		"max_page_width": 1000,
 		"max_view_width": 1000
 	},
+	"home": {
+		"header": "date",
+		"cover": "",
+		"cover_full": false
+	},
 	"editor": {
 		"mode": "live",
 		"font": "Inter, system-ui, sans-serif",

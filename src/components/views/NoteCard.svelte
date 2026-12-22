@@ -117,7 +117,9 @@
 
 	const quietTags = $derived(
 		quiet
-			? (rows.rowTags[row.id] ?? []).filter((t) => !(checkField?.unit === t.id || isBuiltinUnit(t.id)))
+			? (rows.rowTags[row.id] ?? []).filter(
+					(t) => !(checkField?.unit === t.id || isBuiltinUnit(t.id))
+				)
 			: []
 	);
 	const untitled = $derived(
@@ -215,9 +217,9 @@
 		{:else}
 			<span class="name" class:editable={editMode} role="presentation" onclick={startRename}>
 				{#if !untitled}
-					<span class="name-text"
-						>{@html highlightTitle(row.title || 'untitled', hit?.match_indices ?? [])}</span
-					>
+					<span class="name-text">
+						{@html highlightTitle(row.title || 'untitled', hit?.match_indices ?? [])}
+					</span>
 				{/if}
 			</span>
 		{/if}
@@ -281,7 +283,9 @@
 			{/if}
 			<span class="quiet-where">
 				{#if place}
-					<span>{#if place.emoji}<span class="quiet-emoji">{place.emoji}</span>{/if}{place.label}</span>
+					<span>
+						{#if place.emoji}<span class="quiet-emoji">{place.emoji}</span>{/if}{place.label}
+					</span>
 				{/if}
 				{#each quietTags as t (t.id)}<span># {t.slug}</span>{/each}
 			</span>
@@ -338,14 +342,14 @@
 		gap: 6px;
 		padding: 15px 16px 13px;
 		border-radius: 8px;
-		background: transparent;
-		box-shadow: inset 0 0 0 1px var(--color-border);
+		background: var(--quiet-card-bg, transparent);
+		box-shadow: var(--quiet-card-shadow, inset 0 0 0 1px var(--color-border));
 	}
 
 	.card.quiet:hover,
 	.card.quiet:focus-within,
 	.card.quiet:focus-visible {
-		background: var(--chip-bg);
+		background: linear-gradient(var(--chip-bg), var(--chip-bg)), var(--quiet-card-bg, transparent);
 	}
 
 	.quiet .head {

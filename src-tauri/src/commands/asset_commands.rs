@@ -35,14 +35,16 @@ fn shrink(
         return Ok((bytes, ext));
     }
     img.apply_orientation(orientation);
-    let img = img.resize(max, max, image::imageops::FilterType::Triangle);
+    if img.width().max(img.height()) > max {
+        img = img.resize(max, max, image::imageops::FilterType::CatmullRom);
+    }
     let mut out = std::io::Cursor::new(Vec::new());
     if img.color().has_alpha() {
         img.write_to(&mut out, image::ImageFormat::Png)
             .map_err(bad)?;
         Ok((out.into_inner(), "png".to_string()))
     } else {
-        let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
+        let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92);
         img.to_rgb8().write_with_encoder(enc).map_err(bad)?;
         Ok((out.into_inner(), "jpg".to_string()))
     }
@@ -443,6 +445,24 @@ pub async fn asset_set_aside(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(w, h)
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn shrink_caps_large_images_and_leaves_small_ones() {
+        let (big, ext) = shrink(png(600, 300), "png".into(), Some(200)).unwrap();
+        let img = image::load_from_memory(&big).unwrap();
+        assert_eq!((img.width(), img.height(), ext.as_str()), (200, 100, "jpg"));
+        let small = png(100, 50);
+        let (same, ext) = shrink(small.clone(), "png".into(), Some(200)).unwrap();
+        assert_eq!((same, ext.as_str()), (small, "png"));
+    }
 
     #[test]
     fn download_only_replaces_the_expected_file() {
