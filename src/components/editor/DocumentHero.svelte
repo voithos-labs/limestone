@@ -385,38 +385,44 @@
 	let menuOpen = $state(false);
 	let menuAnchor: HTMLElement | null = $state(null);
 
-	// The back card sits above the title, and lifts off to float at the top of the scroller once
-	// the reader scrolls past it. Its slot keeps the space so the document doesn't jump
 	let innerEl: HTMLElement | null = $state(null);
-	let innerWidth = $state(0);
-	let backSlot: HTMLElement | null = $state(null);
-	let backEl: HTMLElement | null = $state(null);
-	let floating = $state(false);
-	let floatAt = $state({ x: 0, y: 0 });
-	const FLOAT_INSET = 14;
+	let navEl: HTMLElement | null = $state(null);
+	let navAt = $state({ x: 0, y: 0 });
+	let navTight = $state(false);
+	let navOver = $state(false);
+	const NAV_INSET = { x: 12, y: 14 };
 	$effect(() => {
-		void innerWidth;
-		const slot = backSlot;
+		const nav = navEl;
 		const inner = innerEl;
-		if (!slot || !inner) return;
-		let scroller: HTMLElement | null = slot.parentElement;
+		const head = headEl;
+		if (!nav || !inner || !head) return;
+		let scroller: HTMLElement | null = inner.parentElement;
 		while (scroller) {
 			const oy = getComputedStyle(scroller).overflowY;
 			if (oy === 'auto' || oy === 'scroll') break;
 			scroller = scroller.parentElement;
 		}
 		if (!scroller) return;
+		const host = scroller;
 		const update = () => {
-			const top = scroller!.getBoundingClientRect().top + FLOAT_INSET;
-			const r = slot.getBoundingClientRect();
-			floating = r.top < top;
-			floatAt = { x: r.left, y: top };
+			const pane = host.getBoundingClientRect();
+			const row = head.getBoundingClientRect();
+			const x = pane.left + NAV_INSET.x;
+			const y = pane.top + NAV_INSET.y;
+			const tight = row.left < x + nav.offsetWidth;
+			navAt = { x, y };
+			navTight = tight;
+			navOver = tight && row.top < y + nav.offsetHeight;
 		};
 		update();
-		scroller.addEventListener('scroll', update, { passive: true });
+		const sizes = new ResizeObserver(update);
+		sizes.observe(host);
+		sizes.observe(inner);
+		host.addEventListener('scroll', update, { passive: true });
 		window.addEventListener('resize', update);
 		return () => {
-			scroller!.removeEventListener('scroll', update);
+			sizes.disconnect();
+			host.removeEventListener('scroll', update);
 			window.removeEventListener('resize', update);
 		};
 	});
@@ -648,42 +654,35 @@
 	});
 </script>
 
-{#snippet place(p: Place)}
-	<span class="place">
-		{#if p.emoji}
-			<span class="place-emoji">{p.emoji}</span>
-		{:else}
-			<p.icon size={12} strokeWidth={1.75} />
-		{/if}
-		<span class="place-label">{p.label}</span>
-	</span>
-{/snippet}
-
-{#snippet backCard()}
-	{#if back || forward}
-		<div class="back-slot" bind:this={backSlot}>
-			<div
-				class="nav"
-				class:floating
-				bind:this={backEl}
-				style:left={floating ? `${floatAt.x}px` : null}
-				style:top={floating ? `${floatAt.y}px` : null}
-			>
-				{#if back}
-					<button class="chip" type="button" title={back.label} onclick={back.go}>
-						<span class="arrow"><ArrowLeft size={14} strokeWidth={2} /></span>
-						{@render place(back)}
-					</button>
-				{/if}
-				{#if forward}
-					<button class="chip" type="button" title={forward.label} onclick={forward.go}>
-						{@render place(forward)}
-						<span class="arrow"><ArrowRight size={14} strokeWidth={2} /></span>
-					</button>
-				{/if}
-			</div>
-		</div>
-	{/if}
+{#snippet navArrows()}
+	<div
+		class="nav"
+		class:over={navOver}
+		bind:this={navEl}
+		style:left="{navAt.x}px"
+		style:top="{navAt.y}px"
+	>
+		<button
+			class="nav-arrow"
+			type="button"
+			aria-label="Back"
+			title={back ? `Back to ${back.label}` : undefined}
+			disabled={!back}
+			onclick={() => back?.go()}
+		>
+			<ArrowLeft size={14} strokeWidth={1.75} />
+		</button>
+		<button
+			class="nav-arrow"
+			type="button"
+			aria-label="Forward"
+			title={forward ? `Forward to ${forward.label}` : undefined}
+			disabled={!forward}
+			onclick={() => forward?.go()}
+		>
+			<ArrowRight size={14} strokeWidth={1.75} />
+		</button>
+	</div>
 {/snippet}
 
 {#snippet syncHeader()}
@@ -693,8 +692,8 @@
 {/snippet}
 
 <div class="doc-hero">
-	<div class="hero-inner" bind:this={innerEl} bind:clientWidth={innerWidth}>
-		{#if back || forward}{@render backCard()}{/if}
+	<div class="hero-inner" class:tight={navEl && navTight} bind:this={innerEl}>
+		{#if back || forward}{@render navArrows()}{/if}
 		<div class="head-row" class:bar class:stacked class:hosted={!!metaHost} bind:this={headEl} bind:clientWidth={rowWidth}>
 			<div class="title-line" bind:clientWidth={lineWidth}>
 				<span class="title-left">
@@ -995,6 +994,10 @@
 		padding: 34px 24px 32px;
 	}
 
+	.hero-inner.tight {
+		padding-top: 46px;
+	}
+
 	.meta-sep {
 		flex-shrink: 0;
 		width: 1px;
@@ -1186,92 +1189,50 @@
 			color 120ms ease;
 	}
 
-	/* A small card naming the place the reader came from: arrow, then the place's own icon
-	   and name. It floats at the top of the scroller once scrolled past; the slot holds its
-	   space so the document doesn't jump when it lifts off. */
-	/* The slot is its own row above the title */
-	.back-slot {
-		position: absolute;
-		top: 2px;
-		left: 24px;
-		right: 24px;
-		height: 24px;
-	}
-
 	.nav {
-		display: inline-flex;
-		gap: 4px;
-		height: 24px;
-		max-width: 100%;
-	}
-
-	.nav.floating {
 		position: fixed;
 		z-index: 4;
+		display: inline-flex;
+		gap: 4px;
+		padding: 2px;
+		border-radius: 999px;
 	}
 
-	.chip {
-		display: inline-flex;
-		align-items: stretch;
-		min-width: 0;
-		max-width: 200px;
+	.nav.over {
+		background: var(--color-surface);
+		box-shadow: var(--menu-shadow);
+	}
+
+	.nav-arrow {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 22px;
+		height: 22px;
+		flex-shrink: 0;
 		padding: 0;
 		border: none;
-		border-radius: 6px;
-		background: var(--chip-bg);
-		overflow: hidden;
-		font-family: var(--font-ui);
-		font-size: 12px;
-		font-weight: 500;
-		color: var(--color-text-secondary);
+		border-radius: 5px;
+		background: transparent;
+		color: var(--color-ui-dulled);
 		cursor: pointer;
-		transition: background-color 120ms ease;
+		transition:
+			background-color 120ms ease,
+			color 120ms ease;
 	}
 
-	.chip:hover {
+	.nav.over .nav-arrow {
+		border-radius: 999px;
+	}
+
+	.nav-arrow:hover {
 		background: var(--chip-bg-hover);
 		color: var(--color-text-primary);
 	}
 
-	.nav.floating .chip {
-		background: linear-gradient(var(--chip-bg), var(--chip-bg)), var(--color-surface);
-		box-shadow: var(--menu-shadow);
-	}
-
-	.nav.floating .chip:hover {
-		background: linear-gradient(var(--chip-bg-hover), var(--chip-bg-hover)), var(--color-surface);
-	}
-
-	.arrow {
-		display: inline-flex;
-		align-items: center;
-		flex-shrink: 0;
-		padding: 0 7px;
-		background: var(--accent-a14);
-		color: var(--color-accent);
-	}
-
-	.place {
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-		min-width: 0;
-		padding: 0 8px 0 7px;
-	}
-
-	.place > :global(svg) {
-		flex-shrink: 0;
-	}
-
-	.place-emoji {
-		font-size: 10px;
-		line-height: 1;
-	}
-
-	.place-label {
-		overflow: hidden;
-		white-space: nowrap;
-		text-overflow: ellipsis;
+	.nav-arrow:disabled {
+		opacity: 0.35;
+		pointer-events: none;
 	}
 
 	.kebab:hover {

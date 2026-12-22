@@ -1524,15 +1524,11 @@
 
 	/* In flow the host spaces entries itself, so the hero drops its top room and sits a step
 	   tighter below. Dropped, not pulled up: the hero is positioned, so an overhang would sit
-	   on the host's header and take its clicks. A back card keeps the room for its row. */
+	   on the host's header and take its clicks. */
 	.doc-editor.flow :global(.hero-inner) {
 		margin-top: -6px;
 		padding-top: 0;
 		padding-bottom: 16px;
-	}
-
-	.doc-editor.flow :global(.hero-inner:has(> .back-slot)) {
-		padding-top: 34px;
 	}
 
 	/* -------------------------- aragonite's scroller -------------------------- */
