@@ -45,7 +45,8 @@
 		ChevronRight,
 		SquareArrowOutUpRight,
 		BetweenHorizontalStart,
-		BetweenVerticalEnd
+		BetweenVerticalEnd,
+		Palette
 	} from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
 	import { ctxMenu } from '#lib/overlays.svelte.js';
@@ -140,8 +141,14 @@
 		const spacer = chip?.nextElementSibling;
 		if (!bar || !chip || !spacer) return;
 		const box = bar.getBoundingClientRect();
-		const before = chip.previousElementSibling?.getBoundingClientRect().right ?? box.left;
-		const after = spacer.nextElementSibling?.getBoundingClientRect().left ?? box.right;
+		const inFlow = (el: Element | null, step: (el: Element) => Element | null) => {
+			while (el && ['fixed', 'absolute'].includes(getComputedStyle(el).position)) el = step(el);
+			return el;
+		};
+		const prev = inFlow(chip.previousElementSibling, (el) => el.previousElementSibling);
+		const next = inFlow(spacer.nextElementSibling, (el) => el.nextElementSibling);
+		const before = prev?.getBoundingClientRect().right ?? box.left;
+		const after = next?.getBoundingClientRect().left ?? box.right;
 		searchBalance = Math.max(0, Math.round(before - box.left - (box.right - after)));
 	}
 
@@ -220,6 +227,28 @@
 	function setGroup(id: string) {
 		if (groupTarget) groupTarget.config.group_by = id || null;
 		groupOpen = false;
+	}
+
+	const colorTarget = $derived(fieldTarget?.type === 'feed' ? fieldTarget : null);
+	let colorEl: HTMLButtonElement | null = $state(null);
+	let colorOpen = $state(false);
+	const colorById = $derived.by(() => {
+		const id = (colorTarget?.config.color_by ?? null) as string | null;
+		return id && view.fields.some((f) => f.id === id && f.type === 'select') ? id : null;
+	});
+	const colorLabel = $derived.by(() => {
+		const f = colorById ? view.fields.find((ff) => ff.id === colorById) : null;
+		return f ? fieldLabel(f) : 'None';
+	});
+	const colorItems = $derived.by((): MenuEntry[] => [
+		{ value: '', label: 'None', icon: X },
+		{ kind: 'divider' },
+		...fieldMenuEntries(view.fields.filter((f: ViewField) => f.type === 'select'))
+	]);
+
+	function setColor(id: string) {
+		if (colorTarget) colorTarget.config.color_by = id || null;
+		colorOpen = false;
 	}
 
 	// ── Filters popover: view filters and the active face's subfilters ─────────
@@ -861,6 +890,32 @@
 			>
 				{#snippet header()}
 					<span class="menu-title">{groupTarget.type === 'kanban' ? 'Columns' : 'Group by'}</span>
+				{/snippet}
+			</Menu>
+		{/if}
+
+		{#if colorTarget}
+			<button
+				class="collapse-toggle"
+				class:on={!!colorById}
+				type="button"
+				aria-label="Color by"
+				title={`Color by: ${colorLabel}`}
+				bind:this={colorEl}
+				onclick={() => (colorOpen = !colorOpen)}
+			>
+				<Palette size={16} strokeWidth={1.75} />
+			</button>
+			<Menu
+				bind:open={colorOpen}
+				anchor={colorEl}
+				items={colorItems}
+				selected={colorById ?? ''}
+				onSelect={setColor}
+				minWidth={170}
+			>
+				{#snippet header()}
+					<span class="menu-title">Color by</span>
 				{/snippet}
 			</Menu>
 		{/if}

@@ -13,6 +13,7 @@
 	let {
 		row,
 		hit,
+		tint = '',
 		editor,
 		settings,
 		active,
@@ -23,6 +24,7 @@
 	}: {
 		row: MemberRow;
 		hit?: SearchResult;
+		tint?: string;
 		editor: EditorState;
 		settings: SettingsState;
 		active: boolean;
@@ -36,7 +38,7 @@
 	let near = $state(untrack(() => !!warm));
 	let innerH = $state(0);
 	let expanded = $state(false);
-	const CLAMP = 840;
+	const CLAMP = 420;
 	const tall = $derived(innerH > CLAMP + 80);
 	let bodyEl: HTMLElement | null = $state(null);
 
@@ -118,6 +120,18 @@
 		return [...found];
 	});
 
+	let footEl: HTMLElement | null = $state(null);
+	let blank = $state(false);
+	$effect(() => {
+		void innerH;
+		void active;
+		const list = bodyEl?.querySelector('.doc-editor > .editor > .block-list');
+		blank =
+			!!list &&
+			!(list.textContent ?? '').replace(/\u200b/g, '').trim() &&
+			!list.querySelector('img, video, audio, canvas, table, hr, input, iframe, pre');
+	});
+
 	$effect(() => {
 		void innerH;
 		const list = bodyEl?.querySelector('.doc-editor > .editor > .block-list');
@@ -144,7 +158,9 @@
 </script>
 
 <article
-	class="feed-card"
+	class="feed-card {tint}"
+	class:tinted={!!tint}
+	class:active
 	bind:this={el}
 	onpointerdowncapture={(e) => {
 		if (active || !isNote || (e.target as HTMLElement).closest('.toggle, .actions')) return;
@@ -157,6 +173,7 @@
 			class="body"
 			bind:this={bodyEl}
 			class:clamped={tall && !expanded}
+			class:blank={blank && !active}
 			style:max-height={tall && !expanded ? `${CLAMP}px` : null}
 		>
 			<div bind:clientHeight={innerH}>
@@ -166,6 +183,7 @@
 					{settings}
 					flow
 					barHeader
+					metaHost={footEl}
 					titleMarks={active ? undefined : hit?.match_indices}
 					findBar={false}
 					{autofocus}
@@ -179,7 +197,9 @@
 				{expanded ? 'Collapse' : 'Expand'}
 			</button>
 		{/if}
-		<div class="actions">
+		<div class="foot">
+			<div class="foot-meta" bind:this={footEl}></div>
+			<div class="actions">
 			<button
 				type="button"
 				title="Open to the side"
@@ -204,6 +224,7 @@
 			>
 				<TextCursor size={14} strokeWidth={1.75} />
 			</button>
+			</div>
 		</div>
 	{:else if mounted && (tab || failed)}
 		<button class="plain" type="button" onclick={() => onOpen?.(row.id)}>
@@ -220,15 +241,75 @@
 		width: 100%;
 		max-width: var(--page-max-width, 1200px);
 		margin: 0 auto;
-		min-height: 96px;
-		border-radius: 12px;
-		background: var(--card-bg);
-		box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+		min-height: 72px;
+		border-radius: 8px;
+		background: transparent;
+		box-shadow: inset 0 0 0 1px var(--color-border);
+		transition: background 110ms ease;
 	}
 
-	:global(:root[data-theme-type='light']) .feed-card {
+	.feed-card:not(.tinted):hover,
+	.feed-card:not(.tinted):focus-within,
+	.feed-card.active:not(.tinted) {
+		background: var(--card-bg);
+	}
+
+	:global(:root[data-theme-type='light']) .feed-card:not(.tinted):hover,
+	:global(:root[data-theme-type='light']) .feed-card:not(.tinted):focus-within,
+	:global(:root[data-theme-type='light']) .feed-card.active:not(.tinted) {
 		background: rgba(0, 0, 0, 0.025);
-		box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.07);
+	}
+
+	.feed-card.tinted {
+		background: hsl(var(--tag-h, 0) var(--tag-s, 0%) var(--tag-bg-l, 90%) / var(--area-alpha, 0.4));
+		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+	}
+
+	.foot {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 38px;
+		padding: 0 10px 8px 24px;
+		opacity: 0;
+		transition: opacity 110ms ease;
+	}
+
+	.body :global(.head-row .top-actions),
+	.body :global(.head-row .kebab) {
+		opacity: 0;
+		transition: opacity 110ms ease;
+	}
+
+	.feed-card:hover .foot,
+	.feed-card:focus-within .foot,
+	.feed-card.active .foot,
+	.feed-card:has(:global(.foot-meta .open)) .foot,
+	.feed-card:hover .body :global(.head-row .top-actions),
+	.feed-card:focus-within .body :global(.head-row .top-actions),
+	.feed-card.active .body :global(.head-row .top-actions),
+	.feed-card:hover .body :global(.head-row .kebab),
+	.feed-card:focus-within .body :global(.head-row .kebab),
+	.feed-card.active .body :global(.head-row .kebab) {
+		opacity: 1;
+	}
+
+	.foot-meta {
+		display: flex;
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+	}
+
+	.foot-meta :global(.meta-row) {
+		flex-wrap: nowrap;
+		margin-top: 0;
+		overflow: hidden;
+	}
+
+	.foot-meta :global(.meta-row *) {
+		flex-shrink: 0;
+		flex-wrap: nowrap;
 	}
 
 	.body {
@@ -246,7 +327,11 @@
 	}
 
 	.body :global(.doc-editor.flow > .editor:not(:has(> .editor-tail)) > .block-list) {
-		padding-bottom: 36px;
+		padding-bottom: 6px;
+	}
+
+	.body.blank :global(.doc-editor.flow > .editor > .block-list) {
+		display: none;
 	}
 
 	.body :global(.block-host[data-feed-trail]) {
@@ -264,18 +349,10 @@
 	}
 
 	.actions {
-		position: absolute;
-		right: 10px;
-		bottom: 10px;
 		display: flex;
+		flex-shrink: 0;
 		gap: 2px;
-		opacity: 0;
-		transition: opacity 90ms ease;
-	}
-
-	.feed-card:hover .actions,
-	.feed-card:focus-within .actions {
-		opacity: 1;
+		margin-left: auto;
 	}
 
 	.actions button {

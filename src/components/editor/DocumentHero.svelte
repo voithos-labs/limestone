@@ -91,6 +91,7 @@
 		onError = reportError,
 		extra,
 		bar = false,
+		metaHost,
 		titleMarks = [],
 		showSync = false
 	}: {
@@ -117,6 +118,7 @@
 		/** extra items for the end of the meta row, like a pdf's edition chip */
 		extra?: Snippet;
 		bar?: boolean;
+		metaHost?: HTMLElement | null;
 		titleMarks?: number[];
 		showSync?: boolean;
 	} = $props();
@@ -443,8 +445,16 @@
 	let fitWidth = 0;
 	$effect(() => {
 		const meta = metaRow;
+		const host = metaHost;
+		if (!meta || !host) return;
+		host.append(meta);
+		return () => meta.remove();
+	});
+
+	$effect(() => {
+		const meta = metaRow;
 		const head = headEl;
-		if (!bar || !meta || !head) return;
+		if (!bar || metaHost || !meta || !head) return;
 		const check = () => {
 			if (stacked) {
 				if (head.clientWidth >= fitWidth) stacked = false;
@@ -685,7 +695,7 @@
 <div class="doc-hero">
 	<div class="hero-inner" bind:this={innerEl} bind:clientWidth={innerWidth}>
 		{#if back || forward}{@render backCard()}{/if}
-		<div class="head-row" class:bar class:stacked bind:this={headEl} bind:clientWidth={rowWidth}>
+		<div class="head-row" class:bar class:stacked class:hosted={!!metaHost} bind:this={headEl} bind:clientWidth={rowWidth}>
 			<div class="title-line" bind:clientWidth={lineWidth}>
 				<span class="title-left">
 					<span class="title-field">
@@ -1053,8 +1063,18 @@
 	}
 
 	.head-row.bar.stacked .title-left {
-		flex: 1 1 auto;
+		flex: 1 1 0;
 		max-width: none;
+	}
+
+	.head-row.bar.hosted .title-left {
+		flex: 1 1 0;
+		max-width: none;
+	}
+
+	.head-row.bar.stacked .top-actions,
+	.head-row.bar.stacked .kebab {
+		flex-shrink: 0;
 	}
 
 	.head-row.bar.stacked .meta-row {

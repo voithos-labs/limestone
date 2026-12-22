@@ -333,6 +333,19 @@ body {
 	--tag-s: 62%;
 }
 
+:root[data-theme-type='dark'] .tag-c11 {
+	--tag-bg-l: 31%;
+}
+
+:root[data-theme-type='dark'] .tag-c12,
+:root[data-theme-type='dark'] .tag-c13 {
+	--tag-bg-l: 37%;
+}
+
+:root[data-theme-type='dark'] .tag-c14 {
+	--tag-bg-l: 32%;
+}
+
 /* list-row drag image (startMove); no shadow, the snapshot would clip it */
 .drag-pill {
 	position: fixed;

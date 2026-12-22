@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { nameGuard } from '#lib/util/paths.js';
 	import type View from '#lib/models/View.svelte.js';
 	import type { FilterNode, MemberRow, ViewFace } from '#lib/models/View.svelte.js';
 	import type EditorState from '#lib/models/EditorState.svelte.js';
@@ -6,6 +7,8 @@
 	import { onSourceReconciled } from '#lib/models/Source.js';
 	import { FaceRows } from '#lib/views/FaceRows.svelte.js';
 	import FeedCard from '../FeedCard.svelte';
+	import { isStatusField } from '#lib/models/View.svelte.js';
+	import { statefulValue, statusOf, statusColor, tagClass } from '#lib/views/fieldValue.js';
 	import Doc, { type AnyDoc } from '#lib/models/Doc.js';
 	import { onMount } from 'svelte';
 
@@ -24,6 +27,21 @@
 		onOpenRow?: (rowId: string, newTab?: boolean | 'side') => void;
 		scope?: FilterNode | null;
 	} = $props();
+
+	const colorField = $derived.by(() => {
+		const id = (face.config.color_by ?? null) as string | null;
+		const f = id ? (view.fields.find((f) => f.id === id) ?? null) : null;
+		return f?.type === 'select' ? f : null;
+	});
+
+	function tintOf(row: MemberRow): string {
+		const f = colorField;
+		if (!f) return '';
+		const value = isStatusField(f) ? statusOf(row, f) : statefulValue(row, f);
+		if (!value) return '';
+		const tint = isStatusField(f) ? `tag-c${statusColor(f, value)}` : tagClass(f, value);
+		return tint === 'tag-c0' ? '' : tint;
+	}
 
 	const FIRST = 20;
 	const STEP = 10;
@@ -111,6 +129,8 @@
 	const makesTodo = $derived(rows.createCtx.tagGroupIds.includes('tag:todo'));
 	let saving = $state(false);
 	let draft = $state('');
+	let draftTitle = $state('');
+	const drafting = $derived(!!draft.trim() || !!draftTitle.trim());
 	let draftEl: HTMLTextAreaElement | null = $state(null);
 	let fresh: string | null = $state(null);
 
@@ -128,18 +148,20 @@
 
 	function discardDraft() {
 		draft = '';
-		draftEl?.blur();
+		draftTitle = '';
+		(document.activeElement as HTMLElement | null)?.blur();
 		requestAnimationFrame(fitDraft);
 	}
 
 	async function saveDraft() {
 		const text = draft.trim();
-		if (saving || !text) return;
+		if (saving || !drafting) return;
 		saving = true;
 		try {
-			const id = await rows.create(stampTitle(), {}, [], text);
+			const id = await rows.create(draftTitle.trim() || stampTitle(), {}, [], text);
 			if (!id) return;
 			draft = '';
+			draftTitle = '';
 			requestAnimationFrame(fitDraft);
 			if (!rows.rows.some((r) => r.id === id)) return;
 			fresh = id;
@@ -157,6 +179,16 @@
 		} else if (e.key === 'Escape') draftEl?.blur();
 	}
 
+	function onTitleKey(e: KeyboardEvent) {
+		if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+			e.preventDefault();
+			void saveDraft();
+		} else if (e.key === 'Enter' || e.key === 'ArrowDown') {
+			e.preventDefault();
+			draftEl?.focus();
+		} else if (e.key === 'Escape') (e.currentTarget as HTMLElement).blur();
+	}
+
 	function onKey(e: KeyboardEvent) {
 		if (e.key === 'Escape' && activeId) activeId = null;
 	}
@@ -167,8 +199,18 @@
 {/if}
 
 <div class="feed-face" onkeydown={onKey} role="presentation">
-	{#if !rows.query || draft.trim()}
+	{#if !rows.query || drafting}
 		<div class="composer">
+			<input
+				class="draft-title"
+				type="text"
+				placeholder="Title"
+				spellcheck="false"
+				bind:value={draftTitle}
+				readonly={saving}
+				use:nameGuard
+				onkeydown={onTitleKey}
+			/>
 			<textarea
 				bind:this={draftEl}
 				bind:value={draft}
@@ -176,7 +218,7 @@
 				readonly={saving}
 				oninput={fitDraft}
 				onkeydown={onDraftKey}></textarea>
-			<div class="draft-foot" class:on={!!draft.trim()} inert={!draft.trim()}>
+			<div class="draft-foot" class:on={drafting} inert={!drafting}>
 				<span class="hint">Ctrl+Enter to save</span>
 				<button class="quiet" type="button" onclick={discardDraft}>Discard</button>
 				<button class="save" type="button" disabled={saving} onclick={saveDraft}>Save</button>
@@ -188,6 +230,7 @@
 		<FeedCard
 			{row}
 			hit={rows.searchHits[row.id]}
+			tint={tintOf(row)}
 			warm={warmFor(row.id, i)}
 			{editor}
 			{settings}
@@ -224,24 +267,30 @@
 		width: 100%;
 		max-width: var(--page-max-width, 1200px);
 		margin: 0 auto;
-		border-radius: 12px;
-		background: var(--card-bg);
-		box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+		border-radius: 8px;
+		background: transparent;
+		box-shadow: inset 0 0 0 1px var(--color-border);
+		transition: background 110ms ease;
 	}
 
-	:global(:root[data-theme-type='light']) .composer {
+	.composer:hover,
+	.composer:focus-within {
+		background: var(--card-bg);
+	}
+
+	:global(:root[data-theme-type='light']) .composer:hover,
+	:global(:root[data-theme-type='light']) .composer:focus-within {
 		background: rgba(0, 0, 0, 0.025);
-		box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.07);
 	}
 
 	.composer textarea {
 		display: block;
 		box-sizing: border-box;
 		width: 100%;
-		min-height: 110px;
-		padding: 21px 24px 52px;
+		min-height: 96px;
+		padding: 6px 24px 52px;
 		border: none;
-		border-radius: 12px;
+		border-radius: 8px;
 		outline: none;
 		background: transparent;
 		resize: none;
@@ -254,6 +303,27 @@
 
 	.composer textarea::placeholder {
 		color: var(--color-ui-muted);
+	}
+
+	.draft-title::placeholder {
+		font-style: italic;
+		color: var(--color-ui-muted);
+	}
+
+	.draft-title {
+		display: block;
+		box-sizing: border-box;
+		width: 100%;
+		position: relative;
+		padding: 19px 24px 0;
+		border: none;
+		outline: none;
+		background: transparent;
+		font-family: var(--font-ui);
+		font-size: 18px;
+		font-weight: 400;
+		line-height: 1.4;
+		color: var(--color-text-primary);
 	}
 
 	.draft-foot {

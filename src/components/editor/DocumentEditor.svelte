@@ -100,6 +100,7 @@
 		showOpenFolder = true,
 		autofocus = false,
 		barHeader = false,
+		metaHost,
 		titleMarks,
 		findBar = true,
 		onDeleted,
@@ -119,6 +120,7 @@
 		showOpenFolder?: boolean;
 		autofocus?: boolean | 'title';
 		barHeader?: boolean;
+		metaHost?: HTMLElement | null;
 		titleMarks?: number[];
 		findBar?: boolean;
 		onDeleted?: () => void;
@@ -1275,6 +1277,7 @@
 			bind:propsOpen
 			bind:historyOpen
 			bar={barHeader}
+			{metaHost}
 			{titleMarks}
 			{back}
 			{forward}
@@ -1326,6 +1329,7 @@
 			bind:propsOpen
 			bind:historyOpen
 			bar={barHeader}
+			{metaHost}
 			{titleMarks}
 			{back}
 			{forward}
