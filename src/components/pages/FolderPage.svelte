@@ -587,141 +587,143 @@
 					</label>
 				</header>
 
-				{#if projectChildren.length > 0}
-					<div class="section-label">
-						{@render fold('projects', 'Projects')}
-					</div>
-					{#if !folded.projects}
-						<div class="strip">
-							<FolderChips
-								folders={projectChildren}
-								{projects}
-								cards
-								whereOf={(f) => (query ? relDir(f) : '')}
-								onOpen={openInNewTab}
-								onChanged={loadFolders}
-								bind:selected={selectedFolder}
-								owner={view.id}
-							/>
+				<div class="column">
+					{#if projectChildren.length > 0}
+						<div class="section-label">
+							{@render fold('projects', 'Projects')}
 						</div>
-					{/if}
-				{/if}
-
-				{#if plainChildren.length > 0 && !hideFolders}
-					<div class="section-label">
-						{@render fold('folders', 'Folders')}
-						{#if !folded.folders && (foldersHidden > 0 || foldersShowAll)}
-							<button
-								class="more-btn"
-								type="button"
-								onclick={() => (foldersShowAll = !foldersShowAll)}
-							>
-								{#if foldersShowAll}
-									<ChevronUp size={13} strokeWidth={1.75} />
-								{:else}
-									<ChevronDown size={13} strokeWidth={1.75} />
-								{/if}
-								<span>{foldersShowAll ? 'fewer' : `${foldersHidden} more`}</span>
-							</button>
+						{#if !folded.projects}
+							<div class="strip">
+								<FolderChips
+									folders={projectChildren}
+									{projects}
+									cards
+									whereOf={(f) => (query ? relDir(f) : '')}
+									onOpen={openInNewTab}
+									onChanged={loadFolders}
+									bind:selected={selectedFolder}
+									owner={view.id}
+								/>
+							</div>
 						{/if}
-					</div>
-					{#if !folded.folders}
-						<div class="strip">
-							<FolderChips
-								folders={plainChildren}
-								rows={query ? 99 : 3}
-								whereOf={(f) => (query ? relDir(f) : '')}
-								onOpen={openFolder}
-								onOpenNewTab={openInNewTab}
-								onMakeProject={(f) => openProjectSetup(editor, { id: f.id, name: f.slug }, tab)}
-								onChanged={loadFolders}
-								bind:selected={selectedFolder}
-								bind:showAll={foldersShowAll}
-								onHidden={(n) => (foldersHidden = n)}
-								owner={view.id}
-							/>
+					{/if}
+
+					{#if plainChildren.length > 0 && !hideFolders}
+						<div class="section-label">
+							{@render fold('folders', 'Folders')}
+							{#if !folded.folders && (foldersHidden > 0 || foldersShowAll)}
+								<button
+									class="more-btn"
+									type="button"
+									onclick={() => (foldersShowAll = !foldersShowAll)}
+								>
+									{#if foldersShowAll}
+										<ChevronUp size={13} strokeWidth={1.75} />
+									{:else}
+										<ChevronDown size={13} strokeWidth={1.75} />
+									{/if}
+									<span>{foldersShowAll ? 'fewer' : `${foldersHidden} more`}</span>
+								</button>
+							{/if}
 						</div>
-					{/if}
-				{/if}
-
-				<div class="section-label files">
-					{@render fold('files', 'Files')}
-					<span class="controls">
-						<button
-							class="chip-btn"
-							type="button"
-							bind:this={sortEl}
-							onclick={() => (sortOpen = !sortOpen)}
-						>
-							<ArrowDownUp size={13} strokeWidth={1.75} />
-							<span>{sortLabel}</span>
-							<ChevronDown size={12} strokeWidth={2} />
-						</button>
-						{#if !hideFolders}
-							<button
-								class="lay"
-								class:on={deep}
-								type="button"
-								title={deep ? 'Including subfolders' : 'This folder only'}
-								aria-pressed={deep}
-								onclick={() => (view.state.deep = !deep)}
-							>
-								<FolderTree size={14} strokeWidth={1.75} />
-							</button>
+						{#if !folded.folders}
+							<div class="strip">
+								<FolderChips
+									folders={plainChildren}
+									rows={query ? 99 : 3}
+									whereOf={(f) => (query ? relDir(f) : '')}
+									onOpen={openFolder}
+									onOpenNewTab={openInNewTab}
+									onMakeProject={(f) => openProjectSetup(editor, { id: f.id, name: f.slug }, tab)}
+									onChanged={loadFolders}
+									bind:selected={selectedFolder}
+									bind:showAll={foldersShowAll}
+									onHidden={(n) => (foldersHidden = n)}
+									owner={view.id}
+								/>
+							</div>
 						{/if}
-						<span class="layout" role="group" aria-label="Layout">
+					{/if}
+
+					<div class="section-label files">
+						{@render fold('files', 'Files')}
+						<span class="controls">
 							<button
-								class="lay"
-								class:on={layout === 'list'}
+								class="chip-btn"
 								type="button"
-								title="List"
-								aria-pressed={layout === 'list'}
-								onclick={() => setLayout('list')}
+								bind:this={sortEl}
+								onclick={() => (sortOpen = !sortOpen)}
 							>
-								<List size={14} strokeWidth={1.75} />
+								<ArrowDownUp size={13} strokeWidth={1.75} />
+								<span>{sortLabel}</span>
+								<ChevronDown size={12} strokeWidth={2} />
 							</button>
-							<button
-								class="lay"
-								class:on={layout === 'masonry'}
-								type="button"
-								title="Masonry"
-								aria-pressed={layout === 'masonry'}
-								onclick={() => setLayout('masonry')}
-							>
-								<LayoutDashboard size={14} strokeWidth={1.75} />
-							</button>
+							{#if !hideFolders}
+								<button
+									class="lay"
+									class:on={deep}
+									type="button"
+									title={deep ? 'Including subfolders' : 'This folder only'}
+									aria-pressed={deep}
+									onclick={() => (view.state.deep = !deep)}
+								>
+									<FolderTree size={14} strokeWidth={1.75} />
+								</button>
+							{/if}
+							<span class="layout" role="group" aria-label="Layout">
+								<button
+									class="lay"
+									class:on={layout === 'list'}
+									type="button"
+									title="List"
+									aria-pressed={layout === 'list'}
+									onclick={() => setLayout('list')}
+								>
+									<List size={14} strokeWidth={1.75} />
+								</button>
+								<button
+									class="lay"
+									class:on={layout === 'masonry'}
+									type="button"
+									title="Masonry"
+									aria-pressed={layout === 'masonry'}
+									onclick={() => setLayout('masonry')}
+								>
+									<LayoutDashboard size={14} strokeWidth={1.75} />
+								</button>
+							</span>
 						</span>
-					</span>
-				</div>
-				{#if face && !folded.files}
-					{#if layout === 'masonry'}
-						<MasonryFace
-							{view}
-							{face}
-							{onOpenRow}
-							{scope}
-							moveable
-							editable={false}
-							onTotal={(n) => (fileTotal = n)}
-						/>
-					{:else}
-						<ListFace
-							{view}
-							{face}
-							{onOpenRow}
-							{scope}
-							moveable
-							editable={false}
-							onTotal={(n) => (fileTotal = n)}
-						/>
-					{/if}
-				{/if}
-				{#if bare}
-					<div class="nothing">
-						<pre class="frog">{frog}</pre>
-						<p class="bare-text">pretty empty...</p>
 					</div>
-				{/if}
+					{#if face && !folded.files}
+						{#if layout === 'masonry'}
+							<MasonryFace
+								{view}
+								{face}
+								{onOpenRow}
+								{scope}
+								moveable
+								editable={false}
+								onTotal={(n) => (fileTotal = n)}
+							/>
+						{:else}
+							<ListFace
+								{view}
+								{face}
+								{onOpenRow}
+								{scope}
+								moveable
+								editable={false}
+								onTotal={(n) => (fileTotal = n)}
+							/>
+						{/if}
+					{/if}
+					{#if bare}
+						<div class="nothing">
+							<pre class="frog">{frog}</pre>
+							<p class="bare-text">pretty empty...</p>
+						</div>
+					{/if}
+				</div>
 			</div>
 		</div>
 
@@ -987,6 +989,18 @@
 		flex-direction: column;
 		box-sizing: border-box;
 		min-height: 100%;
+	}
+
+	.column {
+		width: 100%;
+		max-width: var(--view-max-width, 1000px);
+		margin-inline: auto;
+	}
+
+	.inner.bare .column {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
 	}
 
 	.strip {
