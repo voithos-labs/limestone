@@ -4,7 +4,7 @@
 	import View, { onAppViewChange, onViewFileChange } from '#lib/models/View.svelte.js';
 	import { ctxMenu, mark, reportError, type CtxEntry } from '#lib/overlays.svelte.js';
 	import { getViewIcon } from '#lib/views/filterDisplay.js';
-	import { openProjectSetup } from '#lib/views/project.svelte.js';
+	import { groupProjects, nextPin } from '#lib/views/project.svelte.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import { cloudAccount, displayName } from '#lib/services/cloud.js';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -27,15 +27,20 @@
 	const shown = $derived(editor.shownPlace);
 
 	let projects: View[] = $state([]);
-	const pinned = $derived(projects.filter((v) => v.pinned));
-	const others = $derived(projects.filter((v) => !v.pinned));
+	const groups = $derived(groupProjects(projects, shown));
+	const pinned = $derived(groups.pinned);
+	const others = $derived(groups.recent);
 	let account = $state<{ url: string; email: string; id: string } | null>(null);
 	let name = $state('');
 
+	let ordering = false;
+
 	function loadProjects() {
+		if (ordering) return;
 		View.listSaved()
 			.then((saved) => {
-				projects = saved.filter((v) => !v.builtin).sort((a, b) => a.slug.localeCompare(b.slug));
+				if (ordering) return;
+				projects = saved.filter((v) => !v.builtin);
 			})
 			.catch((e) => console.error('rail projects failed', e));
 	}
@@ -52,10 +57,96 @@
 
 	async function togglePin(v: View) {
 		try {
-			await View.setPinned(v.id, !v.pinned);
+			await View.patch(v.id, { pinned: v.pinned ? 0 : nextPin(projects) });
 			loadProjects();
 		} catch (e) {
 			reportError(e, `${mark('project', v.slug)} couldn't be ${v.pinned ? 'unpinned' : 'pinned'}.`);
+		}
+	}
+
+	const DRAG_PX = 4;
+	const SLOT = 36;
+	let dragId: string | null = $state(null);
+	let dragFrom = $state(0);
+	let dragTo = $state(0);
+	let dragY = $state(0);
+	let justDragged = false;
+	let stopDrag: (() => void) | null = null;
+
+	function armDrag(e: PointerEvent, v: View) {
+		if (e.button !== 0 || pinned.length < 2 || ordering) return;
+		const y = e.clientY;
+		const from = pinned.indexOf(v);
+		const last = pinned.length - 1;
+		const move = (ev: PointerEvent) => {
+			const dy = ev.clientY - y;
+			if (!dragId) {
+				if (Math.abs(dy) < DRAG_PX) return;
+				dragId = v.id;
+				dragFrom = from;
+			}
+			dragY = Math.max(-from * SLOT, Math.min((last - from) * SLOT, dy));
+			dragTo = from + Math.round(dragY / SLOT);
+		};
+		const up = () => {
+			const moved = dragId;
+			const to = dragTo;
+			stop();
+			if (!moved) return;
+			justDragged = true;
+			setTimeout(() => (justDragged = false), 0);
+			if (to !== from) void movePin(moved, to);
+		};
+		const key = (ev: KeyboardEvent) => {
+			if (ev.key !== 'Escape' || !dragId) return;
+			ev.preventDefault();
+			ev.stopPropagation();
+			stop();
+		};
+		const stop = () => {
+			dragId = null;
+			dragY = 0;
+			stopDrag = null;
+			window.removeEventListener('pointermove', move);
+			window.removeEventListener('pointerup', up);
+			window.removeEventListener('pointercancel', stop);
+			window.removeEventListener('blur', stop);
+			window.removeEventListener('keydown', key, true);
+		};
+		stopDrag?.();
+		stopDrag = stop;
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', up);
+		window.addEventListener('pointercancel', stop);
+		window.addEventListener('blur', stop);
+		window.addEventListener('keydown', key, true);
+	}
+
+	$effect(() => () => stopDrag?.());
+
+	function shift(v: View, i: number): string | undefined {
+		if (!dragId) return undefined;
+		if (v.id === dragId) return `translateY(${dragY}px)`;
+		if (i > dragFrom && i <= dragTo) return `translateY(${-SLOT}px)`;
+		if (i < dragFrom && i >= dragTo) return `translateY(${SLOT}px)`;
+		return undefined;
+	}
+
+	async function movePin(id: string, to: number) {
+		const order = pinned.filter((v) => v.id !== id);
+		const moved = pinned.find((v) => v.id === id);
+		if (!moved) return;
+		order.splice(to, 0, moved);
+		const changed = order.map((v, i) => ({ v, at: i + 1 })).filter(({ v, at }) => v.pinned !== at);
+		ordering = true;
+		for (const { v, at } of changed) v.pinned = at;
+		try {
+			for (const { v, at } of changed) await View.patch(v.id, { pinned: at });
+		} catch (e) {
+			reportError(e, "The new order of your pinned projects couldn't be saved.");
+		} finally {
+			ordering = false;
+			loadProjects();
 		}
 	}
 
@@ -96,15 +187,21 @@
 	}
 </script>
 
-{#snippet project(v: View)}
+{#snippet project(v: View, i = -1)}
 	{@const Icon = getViewIcon(v)}
 	<button
 		class="item"
 		class:active={shown === v.id}
+		class:sliding={i >= 0 && dragId !== null}
+		class:dragged={dragId === v.id}
+		style:transform={i >= 0 ? shift(v, i) : undefined}
 		title={v.slug}
 		tabindex="-1"
+		onpointerdown={i >= 0 ? (e) => armDrag(e, v) : undefined}
 		use:ctxMenu={() => projectMenu(v)}
-		onclick={() => show(TabState.forView(v))}
+		onclick={() => {
+			if (!justDragged) show(TabState.forView(v));
+		}}
 	>
 		{#if v.emoji}<span class="emoji">{v.emoji}</span>{:else}<Icon size={16} />{/if}
 	</button>
@@ -136,8 +233,8 @@
 			<Users size={16} />
 		</button>
 		<div class="rule"></div>
-		{#each pinned as v (v.id)}
-			{@render project(v)}
+		{#each pinned as v, i (v.id)}
+			{@render project(v, i)}
 		{/each}
 		{#if pinned.length && others.length}<div class="rule"></div>{/if}
 		{#each others as v (v.id)}
@@ -145,9 +242,10 @@
 		{/each}
 		<button
 			class="item add"
-			title="New project"
+			class:active={shown === 'projects'}
+			title="All projects"
 			tabindex="-1"
-			onclick={() => openProjectSetup(editor)}
+			onclick={() => show(TabState.forProjects())}
 		>
 			<Plus size={16} />
 		</button>
@@ -261,6 +359,19 @@
 	.item:hover {
 		background: var(--chip-bg);
 		color: var(--color-ui-dulled);
+	}
+
+	.item.sliding:not(.dragged) {
+		transition: transform 140ms ease;
+	}
+
+	.item.dragged {
+		z-index: 1;
+		cursor: grabbing;
+	}
+
+	.item.dragged:not(.active) {
+		background: var(--chip-bg-hover);
 	}
 
 	.item.active {

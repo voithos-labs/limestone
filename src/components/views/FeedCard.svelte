@@ -35,6 +35,7 @@
 		ArrowUpRight,
 		Check,
 		CircleCheckBig,
+		Cloud,
 		GripVertical,
 		PanelRight,
 		SquareArrowOutUpRight,
@@ -273,7 +274,11 @@
 				<span class="rest-where">
 					{#if place}
 						<span>
-							{#if place.emoji}<span class="rest-emoji">{place.emoji}</span>{/if}{place.label}
+							{#if place.emoji}<span class="rest-emoji">
+									{place.emoji}
+								</span>{/if}{place.label}{#if place.synced}
+								<span class="cloud" title={`Synced in ${place.synced}`}><Cloud size={12} /></span>
+							{/if}
 						</span>
 					{/if}
 					{#each tags as t (t)}
@@ -403,6 +408,14 @@
 	.rest-emoji {
 		margin-right: 5px;
 		font-size: 11px;
+	}
+
+	.cloud {
+		margin-left: 5px;
+	}
+
+	.cloud :global(svg) {
+		vertical-align: -2px;
 	}
 
 	.rest-todo :global(svg) {

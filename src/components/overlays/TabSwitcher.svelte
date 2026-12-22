@@ -7,6 +7,7 @@
 		CircleUser,
 		FolderInput,
 		LayoutGridCircles,
+		LayoutPanelTop,
 		Plus,
 		Scale,
 		Settings,
@@ -24,6 +25,7 @@
 		pdf: PdfIcon,
 		home: LayoutGridCircles,
 		shared: Users,
+		projects: LayoutPanelTop,
 		new: Plus,
 		licenses: Scale
 	};

@@ -5,7 +5,7 @@
 </script>
 
 <script lang="ts">
-	import { Check, PanelRight } from '@lucide/svelte';
+	import { Check, Cloud, PanelRight } from '@lucide/svelte';
 	import { openHow } from '#lib/views/FaceRows.svelte.js';
 	import { startMove, endMove } from '#lib/views/move.svelte.js';
 	import type { MemberRow, ViewField } from '#lib/models/View.svelte.js';
@@ -57,7 +57,7 @@
 		moveable?: boolean;
 		quiet?: boolean;
 		tagged?: boolean;
-		place?: { label: string; emoji?: string } | null;
+		place?: { label: string; emoji?: string; synced?: string } | null;
 		date?: string | number;
 		onFocus?: () => void;
 	} = $props();
@@ -305,7 +305,11 @@
 			<span class="quiet-where">
 				{#if place}
 					<span>
-						{#if place.emoji}<span class="quiet-emoji">{place.emoji}</span>{/if}{place.label}
+						{#if place.emoji}<span class="quiet-emoji">
+								{place.emoji}
+							</span>{/if}{place.label}{#if place.synced}
+							<span class="cloud" title={`Synced in ${place.synced}`}><Cloud size={12} /></span>
+						{/if}
 					</span>
 				{/if}
 				{#each quietTags as t (t.id)}<span># {t.slug}</span>{/each}
@@ -471,6 +475,14 @@
 	.quiet-emoji {
 		margin-right: 5px;
 		font-size: 11px;
+	}
+
+	.cloud {
+		margin-left: 5px;
+	}
+
+	.cloud :global(svg) {
+		vertical-align: -2px;
 	}
 
 	.quiet-pdf {

@@ -83,6 +83,7 @@
 	}
 
 	let activeId: string | null = $state(null);
+	let faceEl: HTMLElement | null = $state(null);
 
 	const WARM = 6;
 	const warm = new Map<string, Promise<AnyDoc>>();
@@ -211,6 +212,28 @@
 		if (e.key === 'Escape' && activeId) activeId = null;
 	}
 
+	const FLOATING =
+		'[popover], dialog, [role="dialog"], [role="menu"], .menu, .pop, .find-bar-anchor';
+
+	function onPressAway(e: PointerEvent) {
+		const id = activeId;
+		const target = e.target as Element;
+		if (!id || target.closest(FLOATING)) return;
+		const card = faceEl?.querySelector('.feed-card.active');
+		if (!card || card.contains(target)) return;
+		const release = () => {
+			window.removeEventListener('pointerup', release);
+			window.removeEventListener('pointercancel', release);
+			setTimeout(() => {
+				if (activeId !== id) return;
+				activeId = null;
+				if (card.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+			}, 0);
+		};
+		window.addEventListener('pointerup', release);
+		window.addEventListener('pointercancel', release);
+	}
+
 	export function reload() {
 		void rows.load(true);
 	}
@@ -220,7 +243,9 @@
 	<p class="error">{rows.error}</p>
 {/if}
 
-<div class="feed-face" onkeydown={onKey} role="presentation">
+<svelte:window onpointerdowncapture={onPressAway} />
+
+<div class="feed-face" bind:this={faceEl} onkeydown={onKey} role="presentation">
 	{#if composer && (!rows.query || drafting)}
 		<div class="composer">
 			<input

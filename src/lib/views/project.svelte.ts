@@ -9,7 +9,6 @@ import {
 	Bookmark,
 	CircleMinus,
 	Copy,
-	Crop,
 	ExternalLink,
 	Eye,
 	EyeOff,
@@ -18,8 +17,7 @@ import {
 	Pencil,
 	Settings,
 	Trash2,
-	Users,
-	X
+	Users
 } from '@lucide/svelte';
 import type { SearchResult } from '#lib/services/search.js';
 
@@ -125,13 +123,33 @@ export function applyProjectTemplate(view: View, id: string) {
 	view.state.active_face_id = view.faces[0].id;
 }
 
+const RECENT_PROJECTS = 5;
+
+export function groupProjects(projects: View[], shown?: string | null) {
+	const byName = (a: View, b: View) => a.slug.localeCompare(b.slug);
+	const used = (v: View) => (v.id === shown ? Infinity : v.accessedAt.getTime());
+	const rest = projects
+		.filter((v) => !v.pinned)
+		.sort((a, b) => (used(a) === used(b) ? byName(a, b) : used(b) - used(a)));
+	return {
+		pinned: projects.filter((v) => v.pinned).sort((a, b) => a.pinned - b.pinned || byName(a, b)),
+		recent: rest.slice(0, RECENT_PROJECTS).sort(byName),
+		earlier: rest.slice(RECENT_PROJECTS)
+	};
+}
+
+export function nextPin(projects: View[]): number {
+	return Math.max(0, ...projects.map((v) => v.pinned)) + 1;
+}
+
 export type SetupUnit = { id: string; name: string };
 
 // The preamble is a tab: "new project" opens a fresh one, "turn into project" navigates the
 // unit's own tab there, so setting a place up happens where that place was and cancelling
 // is a step back
 export function openProjectSetup(editor: EditorState, unit?: SetupUnit, inTab?: TabState) {
-	const state = unit ? { unit: unit.id, unit_name: unit.name } : {};
+	if (!unit) return editor.openProjects();
+	const state = { unit: unit.id, unit_name: unit.name };
 	if (inTab) {
 		editor.showSetupInTab(inTab, state);
 		return;
@@ -206,12 +224,7 @@ export function projectMenuItems(view: View, confirmingDelete: boolean): MenuEnt
 		? [{ value: 'add-cover', label: 'Add cover', icon: ImageUp }]
 		: view.coverHidden
 			? [{ value: 'show-cover', label: 'Show cover', icon: Eye }]
-			: [
-					{ value: 'crop-cover', label: 'Adjust cover', icon: Crop },
-					{ value: 'add-cover', label: 'Replace cover', icon: ImageUp },
-					{ value: 'hide-cover', label: 'Hide cover', icon: EyeOff },
-					{ value: 'remove-cover', label: 'Remove cover', icon: X }
-				];
+			: [{ value: 'hide-cover', label: 'Hide cover', icon: EyeOff }];
 	if (unitKind) {
 		// making things is the fab's job; in a project this menu holds the place underneath
 		// and the project on top of it, so the place gets named

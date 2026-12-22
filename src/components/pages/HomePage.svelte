@@ -41,6 +41,7 @@
 	import MasonryFace from '../views/faces/MasonryFace.svelte';
 	import Menu from '../ui/Menu.svelte';
 	import Cover from '../ui/Cover.svelte';
+	import CoverTools from '../ui/CoverTools.svelte';
 	import ClockHero from '../ui/ClockHero.svelte';
 	import CoverSourceDialog from '../dialogs/CoverSourceDialog.svelte';
 
@@ -225,32 +226,24 @@
 		<div
 			class="tools"
 			class:covered={!!coverUrl}
-			class:shown={nearTop}
 			class:away={adjusting}
 			style:--tool-ink={toolInk || null}
 		>
 			{#if coverUrl}
-				{#snippet tool(label: string, Icon: typeof Crop, run: () => void)}
-					<button
-						class="tool"
-						type="button"
-						title={label}
-						aria-label={label}
-						onmousedown={(e) => e.preventDefault()}
-						onclick={run}
-					>
-						<Icon size={16} strokeWidth={1.75} />
-					</button>
-				{/snippet}
-				{@render tool('Adjust cover', Crop, () => (adjusting = true))}
-				{@render tool('Replace cover', ImageUp, () => (coverOpen = true))}
-				{@render tool(
-					coverFull ? 'Cover the top only' : 'Cover the full page',
-					coverFull ? Minimize2 : Maximize2,
-					() => setHome('cover_full', !coverFull)
-				)}
-				{@render tool('Remove cover', X, () => setHome('cover', ''))}
-				<span class="split"></span>
+				<CoverTools
+					shown={nearTop}
+					split
+					tools={[
+						{ label: 'Adjust cover', icon: Crop, run: () => (adjusting = true) },
+						{ label: 'Replace cover', icon: ImageUp, run: () => (coverOpen = true) },
+						{
+							label: coverFull ? 'Cover the top only' : 'Cover the full page',
+							icon: coverFull ? Minimize2 : Maximize2,
+							run: () => setHome('cover_full', !coverFull)
+						},
+						{ label: 'Remove cover', icon: X, run: () => setHome('cover', '') }
+					]}
+				/>
 			{/if}
 			<button
 				class="config"
@@ -416,8 +409,7 @@
 		visibility: hidden;
 	}
 
-	.config,
-	.tool {
+	.config {
 		display: grid;
 		place-items: center;
 		width: 32px;
@@ -435,42 +427,15 @@
 		color: var(--color-text-primary);
 	}
 
-	.covered .config,
-	.tool {
+	.covered .config {
 		background: transparent;
 		color: var(--tool-ink, var(--color-text-primary));
 		opacity: 0.75;
 		transition: opacity 120ms ease;
 	}
 
-	.tool {
-		opacity: 0;
-		pointer-events: none;
-	}
-
-	.split {
-		align-self: center;
-		width: 1px;
-		height: 16px;
-		margin: 0 5px;
-		background: var(--tool-ink, var(--color-text-primary));
-		opacity: 0;
-		transition: opacity 120ms ease;
-	}
-
-	.shown .split,
-	.tools:focus-within .split {
-		opacity: 0.35;
-	}
-
-	.shown .tool,
-	.tools:focus-within .tool {
-		opacity: 0.75;
-		pointer-events: auto;
-	}
-
-	.tools.covered button:hover,
-	.tools.covered button:focus-visible {
+	.covered .config:hover,
+	.covered .config:focus-visible {
 		opacity: 1;
 	}
 

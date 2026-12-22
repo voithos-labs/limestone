@@ -53,7 +53,6 @@
 	import { ctxMenu } from '#lib/overlays.svelte.js';
 	import { canMoveInto, isMove, moveInto, movingNow, readMove } from '#lib/views/move.svelte.js';
 	import { nameGuard, type NameKind } from '#lib/util/paths.js';
-	import JournalDays from './JournalDays.svelte';
 	import NoteBar from './NoteBar.svelte';
 	import QuickFilterBar from './QuickFilterBar.svelte';
 	import type { FilterNode } from '#lib/models/View.svelte.js';
@@ -185,6 +184,7 @@
 	const picking = $derived(activeFace?.type === 'doc' ? docPicker : undefined);
 
 	let searchChipEl: HTMLElement | null = $state(null);
+	const barHidden = $derived(activeFace?.type === 'journal' && !view.state.search);
 
 	$effect(() => {
 		if (picking) picking.anchor = searchChipEl;
@@ -1002,9 +1002,7 @@
 					options={faceOptions}
 				>
 					{#snippet middle()}
-						{#if activeFace?.type === 'journal'}
-							<JournalDays face={activeFace} collapsed={barW > 0 && barW < 1100} />
-						{:else if quickField && activeFace?.type !== 'doc'}
+						{#if quickField && activeFace?.type !== 'journal' && activeFace?.type !== 'doc'}
 							<QuickFilterBar bind:this={quickBar} {view} face={activeFace} field={quickField} />
 						{/if}
 					{/snippet}
@@ -1017,7 +1015,9 @@
 		{#if (!view.temporary || view.unit) && !view.builtin}{@render moreButton()}{/if}
 	</div>
 </div>
-{#if docTitle === undefined}
+{#if docTitle === undefined && barHidden}
+	{@render filtersPanel()}
+{:else if docTitle === undefined}
 	<div class="one-note" class:covered class:board={activeFace?.type === 'kanban'}>
 		{#if canNote}
 			<NoteBar
@@ -1039,6 +1039,13 @@
 			<div class="one-search" class:covered={covered || lifted}>
 				{@render searchChip()}
 			</div>
+		{/if}
+		{#if activeFace && activeFace.type !== 'dashboard' && barW >= 900}
+			{@const FaceIcon = getFaceIcon(activeFace)}
+			<span class="layout-label" class:solid={covered || lifted}>
+				<FaceIcon size={16} strokeWidth={1.55} />
+				<span>{activeFace.label}</span>
+			</span>
 		{/if}
 	</div>
 	{@render filtersPanel()}
@@ -1081,6 +1088,7 @@
 	}
 
 	.one.covered:not(.docked) {
+		top: -2px;
 		background: transparent;
 		border-color: transparent;
 	}
@@ -1093,9 +1101,16 @@
 	}
 
 	.side.end {
-		--bar-ink: var(--bar-end-ink);
 		justify-content: flex-end;
 		padding: 0 14px 0 0;
+	}
+
+	.covered > .side {
+		padding-left: 22px;
+	}
+
+	.covered > .side.end {
+		padding: 0 12px 0 0;
 	}
 
 	.one-row {
@@ -1153,7 +1168,8 @@
 	}
 
 	.one-note.covered {
-		margin-top: 43px;
+		top: 176px;
+		margin-top: 123px;
 	}
 
 	@container (min-width: 861px) {
@@ -1179,6 +1195,10 @@
 	}
 
 	@container (min-width: 900px) {
+		.one-note {
+			margin-left: calc((100% - var(--page-width)) / 2);
+		}
+
 		.one-row {
 			width: var(--page-width);
 			padding: 0 0 0 5px;
@@ -1187,6 +1207,45 @@
 		.funnel {
 			margin-right: -6px;
 		}
+	}
+
+	.layout-label {
+		--box-bg: var(--chip-bg);
+		position: absolute;
+		top: 0;
+		left: var(--page-width);
+		translate: -100% 0;
+		max-width: calc(var(--page-width) - var(--feed-width) - 16px);
+		display: flex;
+		align-items: center;
+		gap: 9px;
+		box-sizing: border-box;
+		height: 44px;
+		font-family: var(--font-ui);
+		padding: 0 20px 0 17px;
+		border-radius: 999px;
+		background: var(--box-bg);
+		font-size: 15px;
+		color: var(--color-ui-muted);
+	}
+
+	.layout-label span {
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+
+	.layout-label :global(svg) {
+		flex-shrink: 0;
+	}
+
+	:global(:root[data-theme-type='light']) .layout-label {
+		--box-bg: var(--chip-bg-hover);
+	}
+
+	.layout-label.solid {
+		background: linear-gradient(var(--box-bg), var(--box-bg)) var(--color-surface);
+		box-shadow: var(--menu-shadow);
 	}
 
 	.one-note :global(.search-input) {
@@ -1240,14 +1299,14 @@
 
 	.one.covered:not(.docked) .one-faces > :global(:not(.pop, .menu, .middle)),
 	.one.covered:not(.docked) .one-faces > :global(.middle > :not(.pop, .menu)) {
-		--color-text-primary: var(--bar-mid-ink);
-		--color-text-secondary: var(--bar-mid-ink);
-		--color-ui-muted: var(--bar-mid-ink);
-		--color-accent: var(--bar-mid-ink);
-		--color-border: color-mix(in srgb, var(--bar-mid-ink) 35%, transparent);
-		--chip-bg: color-mix(in srgb, var(--bar-mid-ink) 12%, transparent);
-		--chip-bg-hover: color-mix(in srgb, var(--bar-mid-ink) 20%, transparent);
-		--accent-a14: color-mix(in srgb, var(--bar-mid-ink) 20%, transparent);
+		--color-text-primary: var(--bar-ink);
+		--color-text-secondary: var(--bar-ink);
+		--color-ui-muted: var(--bar-ink);
+		--color-accent: var(--bar-ink);
+		--color-border: color-mix(in srgb, var(--bar-ink) 35%, transparent);
+		--chip-bg: color-mix(in srgb, var(--bar-ink) 12%, transparent);
+		--chip-bg-hover: color-mix(in srgb, var(--bar-ink) 20%, transparent);
+		--accent-a14: color-mix(in srgb, var(--bar-ink) 20%, transparent);
 	}
 
 	@container (max-width: 899px) {

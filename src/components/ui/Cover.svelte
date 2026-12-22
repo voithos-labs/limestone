@@ -236,7 +236,7 @@
 		display: flex;
 		align-items: var(--cover-controls-align, flex-start);
 		justify-content: flex-end;
-		padding: 11px 14px;
+		padding: 11px 14px var(--cover-controls-bottom, 11px);
 		cursor: grab;
 		touch-action: none;
 		user-select: none;

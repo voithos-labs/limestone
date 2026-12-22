@@ -607,6 +607,7 @@
 		position: sticky;
 		top: 69px;
 		margin-top: -76px;
+		margin-bottom: -72px;
 		display: flex;
 		flex-direction: column;
 		gap: 24px;
@@ -618,6 +619,8 @@
 	}
 
 	:global(.view-body:has(.one-cover)) .side {
+		top: 212px;
+		max-height: calc(100vh - 279px);
 		margin-top: -40px;
 	}
 
@@ -749,6 +752,7 @@
 		.side {
 			position: static;
 			margin-top: 0 !important;
+			margin-bottom: 0;
 			order: -1;
 			gap: 16px;
 			max-height: none;

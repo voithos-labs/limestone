@@ -32,6 +32,7 @@
 	import { ctxMenu, isMenuItem, type CtxEntry, type MenuEntry } from '#lib/overlays.svelte.js';
 	import { getFaceIcon, getFieldIcon, fieldMenuEntries } from '#lib/views/filterDisplay.js';
 	import { fieldLabel } from '#lib/views/fieldValue.js';
+	import { history } from '#lib/views/FaceRows.svelte.js';
 	import Menu from '../ui/Menu.svelte';
 	import {
 		dashboardNotes,
@@ -210,10 +211,25 @@
 	}
 
 	function deleteFace(id: string) {
-		const fallback = view.faces.find((f) => f.id !== id);
-		view.removeFace(id);
-		if (fallback && view.state.active_face_id === id) view.state.active_face_id = fallback.id;
 		confirmFor = null;
+		const at = view.faces.findIndex((f) => f.id === id);
+		const gone = view.faces[at];
+		const fallback = view.faces.find((f) => f.id !== id);
+		if (!gone || !fallback) return;
+		const wasActive = view.state.active_face_id === id;
+		const remove = () => {
+			view.removeFace(id);
+			if (view.state.active_face_id === id) view.state.active_face_id = fallback.id;
+		};
+		remove();
+		history.push(view.id, {
+			label: `Deleted ${gone.label}`,
+			back: async () => {
+				view.faces = view.faces.toSpliced(at, 0, gone);
+				if (wasActive) view.state.active_face_id = id;
+			},
+			forward: async () => remove()
+		});
 	}
 
 	const DRAG_PX = 4;
@@ -367,7 +383,7 @@
 						label: 'Delete',
 						icon: Trash2,
 						danger: true,
-						children: [{ label: `Delete ${f.label}`, danger: true, action: () => deleteFace(f.id) }]
+						action: () => deleteFace(f.id)
 					}
 				]
 			: [])

@@ -46,7 +46,8 @@ import {
 	getDefaultSourceId,
 	listSources,
 	pickCreationSource,
-	type Source
+	type Source,
+	sourceName
 } from '#lib/models/Source.js';
 import Folder, {
 	folderId,
@@ -61,6 +62,7 @@ import { tagId } from '#lib/models/Tag.js';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { SvelteSet } from 'svelte/reactivity';
 import { resolveRelativeDate, wallClockToMs } from '#lib/views/dateFormat.js';
+import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 import { readTextFile } from '@tauri-apps/plugin-fs';
 import { cubicOut } from 'svelte/easing';
 import type { TransitionConfig } from 'svelte/transition';
@@ -1173,14 +1175,16 @@ class History {
 	}
 }
 
-export type Place = { label: string; emoji?: string };
+export type Place = { label: string; emoji?: string; synced?: string };
 
 export class RowPlaces {
 	private projects: Map<string, Place> = $state(new Map());
 	private readonly view: () => View;
+	private readonly rows: FaceRows;
 
 	constructor(view: () => View, rows: FaceRows) {
 		this.view = view;
+		this.rows = rows;
 		$effect(() => {
 			void rows.rows;
 			listSavedViewJSON()
@@ -1203,9 +1207,21 @@ export class RowPlaces {
 		const depth = path ? path.split('/').length : 0;
 		for (let i = segs.length; i > depth; i--) {
 			const project = this.projects.get(folderId(row.source_id, segs.slice(0, i).join('/')));
-			if (project) return project;
+			if (project) return this.distinct(project, row);
 		}
-		return segs.length > depth ? { label: segs[segs.length - 1] } : null;
+		return segs.length > depth ? this.distinct({ label: segs[segs.length - 1] }, row) : null;
+	}
+
+	private distinct(place: Place, row: MemberRow): Place {
+		const name = () => {
+			const source = this.rows.sources.find((s) => s.id === row.source_id);
+			return source ? sourceName(source) : '';
+		};
+		const unit = this.view().unit;
+		const inside = unit?.startsWith('folder:') && folderIdSource(unit) === row.source_id;
+		if (!inside && cloudStatus.synced.has(row.source_id)) return { ...place, synced: name() };
+		const twin = [...this.projects.values()].some((p) => p !== place && p.label === place.label);
+		return twin && name() ? { ...place, label: `${name()} / ${place.label}` } : place;
 	}
 }
 

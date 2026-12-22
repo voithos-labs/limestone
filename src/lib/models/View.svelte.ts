@@ -1015,7 +1015,7 @@ interface ViewJSON {
 	emoji?: string;
 	cover?: string;
 	cover_hidden?: boolean;
-	pinned?: boolean;
+	pinned?: number;
 	accessed_at?: Date;
 }
 
@@ -1303,7 +1303,7 @@ class View {
 	emoji: string = $state(''); // user-set per-view emoji
 	cover: string = $state('');
 	coverHidden: boolean = $state(false);
-	pinned: boolean = $state(false);
+	pinned: number = $state(0);
 	accessedAt: Date = $state(new Date());
 	private pristine = '';
 	private base = '';
@@ -1334,7 +1334,7 @@ class View {
 		this.emoji = this.builtin ? '' : (json.emoji ?? '');
 		this.cover = this.builtin ? '' : (json.cover ?? '');
 		this.coverHidden = json.cover_hidden ?? false;
-		this.pinned = json.pinned ?? false;
+		this.pinned = Number(json.pinned ?? 0);
 		// the store hands dates back as strings; the model always holds Dates
 		this.accessedAt = new Date(json.accessed_at ?? json.updated_at);
 		// a stateful field with no home has nowhere to read or write; drop it and its uses
@@ -1670,11 +1670,14 @@ class View {
 		await deleteSavedView(this.id);
 	}
 
-	static async setPinned(id: string, pinned: boolean): Promise<void> {
+	static async patch(
+		id: string,
+		change: Partial<Pick<View, 'pinned' | 'cover' | 'coverHidden'>>
+	): Promise<void> {
 		const json = (await getViews()).get(id);
 		if (!json) return;
 		const view = new View(json);
-		view.pinned = pinned;
+		Object.assign(view, change);
 		await view.save();
 	}
 

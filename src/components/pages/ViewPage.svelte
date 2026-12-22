@@ -48,13 +48,14 @@
 	import { buildCover, parseCover } from '#lib/models/View.svelte.js';
 	import { getSource } from '#lib/models/Source.js';
 	import Cover from '../ui/Cover.svelte';
+	import CoverTools from '../ui/CoverTools.svelte';
 	import Menu from '../ui/Menu.svelte';
 	import CoverSourceDialog from '../dialogs/CoverSourceDialog.svelte';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import { projectMenuItems } from '#lib/views/project.svelte.js';
 	import DocumentEditor from '../editor/DocumentEditor.svelte';
 	import FeedFace from '../views/faces/FeedFace.svelte';
-	import { FilePlus, FolderPlus, Settings, SquareCheck } from '@lucide/svelte';
+	import { Crop, FilePlus, FolderPlus, ImageUp, Settings, SquareCheck, X } from '@lucide/svelte';
 	import { readInk } from '#lib/util/coverInk.js';
 	import { appDataDir } from '@tauri-apps/api/path';
 	import { fabContextMenu } from '../views/NewFab.svelte';
@@ -578,9 +579,26 @@
 	}
 
 	function removeCover() {
+		const gone = view.cover;
 		view.cover = '';
 		view.coverHidden = false;
 		adjusting = false;
+		history.push(view.id, {
+			label: 'Removed the cover',
+			back: async () => {
+				view.cover = gone;
+			},
+			forward: async () => {
+				view.cover = '';
+			}
+		});
+	}
+
+	const COVER_BOTTOM = 200;
+
+	function onPointerMove(e: PointerEvent) {
+		if (!covered || !bodyEl) return;
+		nearTop = e.clientY - bodyEl.getBoundingClientRect().top < COVER_BOTTOM;
 	}
 
 	let moreOpen = $state(false);
@@ -674,11 +692,10 @@
 	let scrolled = $state(false);
 	let lifted = $state(false);
 	let faceView: { reload(): unknown } | null = $state(null);
-	let bodyWidth = $state(0);
 	let probe: HTMLImageElement | null = $state.raw(null);
 	let ink = $state('');
-	let endInk = $state('');
-	let midInk = $state('');
+	let toolInk = $state('');
+	let nearTop = $state(false);
 	let dim = $state(0);
 
 	$effect(() => {
@@ -703,27 +720,23 @@
 	});
 
 	$effect(() => {
-		void [bodyWidth, view.slug, scrolled, activeFace?.id];
 		const { x, y, z } = coverGeo;
 		const img = probe;
-		if (untrack(() => scrolled)) return;
-		const box = bodyEl?.querySelector('.one-cover')?.getBoundingClientRect();
-		if (!img || !box) {
+		if (!img || !bodyEl) {
 			ink = '';
-			endInk = '';
-			midInk = '';
+			toolInk = '';
 			dim = 0;
 			return;
 		}
-		const surface = getComputedStyle(bodyEl!).getPropertyValue('--color-surface');
-		const read = (part: string) => {
-			const b = bodyEl!.querySelector(part)?.getBoundingClientRect();
-			return b?.width ? readInk(img, box, b, x, y, z, 4.5, surface) : null;
-		};
-		const parts = ['.one .title-inline', '.one .one-faces', '.one .side.end .more-btn'].map(read);
-		dim = Math.max(0, ...parts.map((p) => p?.dim ?? 0));
-		const pale = parts.find((p) => p?.dim)?.ink;
-		[ink, midInk, endInk] = parts.map((p) => pale ?? p?.ink ?? '');
+		const surface = getComputedStyle(bodyEl).getPropertyValue('--color-surface');
+		const reads = [1000, 600, 1600, 2400].map((w) =>
+			readInk(img, new DOMRect(0, 0, w, 198), new DOMRect(0, 0, w, 55), x, y, z, 4.5, surface)
+		);
+		({ ink, dim } = reads.reduce((a, b) => (b.dim > a.dim ? b : a)));
+		const corner = new DOMRect(880, 138, 120, 60);
+		toolInk = dim
+			? ink
+			: readInk(img, new DOMRect(0, 0, 1000, 198), corner, x, y, z, 3, surface).best;
 	});
 
 	async function newDoc(todo: boolean) {
@@ -845,9 +858,7 @@
 		if (value === 'share') shareOpen = true;
 		if (value === 'add-cover') pickCover();
 		if (value === 'show-cover') view.coverHidden = false;
-		if (value === 'crop-cover') adjusting = true;
 		if (value === 'hide-cover') view.coverHidden = true;
-		if (value === 'remove-cover') removeCover();
 		if (value === 'duplicate') duplicateView();
 		if (value === 'confirm-delete') unitKind ? deleteUnit() : deleteView();
 		if (value === 'remove-source' && view.unit)
@@ -913,20 +924,21 @@
 		<div
 			class="view-body"
 			class:flow={bodyFlow}
-			bind:clientWidth={bodyWidth}
-			style:--bar-ink={ink || null}
-			style:--bar-end-ink={endInk || null}
-			style:--bar-mid-ink={midInk || 'var(--color-text-secondary)'}
+			style:--bar-ink={ink || 'var(--color-text-primary)'}
+			class:covered
+			class:adjusting={covered && adjusting}
 			class:restoring={restoringScroll}
 			bind:this={bodyEl}
 			onscroll={bodyScroll}
 			role="presentation"
+			onpointermove={onPointerMove}
+			onpointerleave={() => (nearTop = false)}
 			oncontextmenu={(e) =>
 				fabShown && fabContextMenu(e, fabItems, onFabSelect, '.view-chrome, .view-doc')}
 		>
 			<div class="view-chrome">
 				{#if covered}
-					<div class="one-cover" class:adjusting style:--dim={dim}>
+					<div class="one-cover" style:--dim={dim} style:--tool-ink={toolInk || null}>
 						<Cover
 							url={coverUrl}
 							x={coverGeo.x}
@@ -935,6 +947,18 @@
 							bind:adjusting
 							onSave={(x, y, z) => (view.cover = buildCover(coverGeo.ref, x, y, z))}
 						/>
+						{#if !adjusting && moreItems.some((m) => 'value' in m && m.value === 'hide-cover')}
+							<div class="cover-corner">
+								<CoverTools
+									shown={nearTop}
+									tools={[
+										{ label: 'Adjust cover', icon: Crop, run: () => (adjusting = true) },
+										{ label: 'Replace cover', icon: ImageUp, run: pickCover },
+										{ label: 'Remove cover', icon: X, run: removeCover }
+									]}
+								/>
+							</div>
+						{/if}
 					</div>
 				{/if}
 				<ViewHeader
@@ -946,7 +970,7 @@
 					docTitle={openDocId ? docTitle : undefined}
 					onCloseDoc={() => (openDocId = null)}
 					{covered}
-					docked={scrolled}
+					docked={scrolled && !covered}
 					{lifted}
 					{canNote}
 					noteScope={quickScope}
@@ -987,6 +1011,8 @@
 							flow={true}
 							{onOpenRow}
 							{createSignal}
+							{covered}
+							{lifted}
 							{docPicker}
 							{tab}
 							{editor}
@@ -1071,11 +1097,16 @@
 
 		<!-- Where a document on this page draws its find bar. Outside the scroller, so it stays at
              the page's top right while the document scrolls under it. -->
-		<div class="find-bar-anchor" bind:this={findBarAnchor}></div>
+		<div
+			class="find-bar-anchor"
+			class:under-days={activeFace?.type === 'journal' && !openDocId}
+			class:on-cover={covered}
+			bind:this={findBarAnchor}
+		></div>
 		<!-- Where a document on this page docks its mode bars (history), in the page's own frame. -->
 		<div bind:this={dockTarget}></div>
 
-		<ScrollThumb scroller={bodyEl} top={63} />
+		<ScrollThumb scroller={bodyEl} top={covered ? COVER_BOTTOM + 8 : 63} />
 	{/if}
 </div>
 
@@ -1096,9 +1127,11 @@
 <CoverSourceDialog
 	bind:open={coverDialogOpen}
 	sourceId={coverSourceId}
+	maxEdge={3840}
 	stem={`${view.slug} cover`}
 	onPicked={(ref) => {
 		view.cover = ref;
+		view.coverHidden = false;
 	}}
 />
 
@@ -1145,6 +1178,11 @@
 		border-radius: 0 0 6px 6px;
 	}
 
+	.view-body.covered {
+		margin: 2px;
+		border-radius: 6px;
+	}
+
 	.view-body:not(.flow) {
 		overflow: hidden;
 	}
@@ -1152,12 +1190,6 @@
 	/* a face that wants more than the column (the board) measures the pane through this */
 	.view-body {
 		container-type: inline-size;
-	}
-
-	@supports (width: 1cqw) {
-		.view-inner.board {
-			--view-max-width: 100cqw;
-		}
 	}
 
 	.view-body.restoring > :global(:not(.view-chrome)) {
@@ -1196,6 +1228,15 @@
 		height: 0;
 	}
 
+	.find-bar-anchor.under-days {
+		top: 123px;
+		z-index: 10;
+	}
+
+	.find-bar-anchor.on-cover {
+		top: 232px;
+	}
+
 	.find-bar-anchor :global(.search-bar:not(.invalid):focus-within) {
 		border-color: var(--color-border);
 		box-shadow: var(--menu-shadow);
@@ -1206,9 +1247,15 @@
 	}
 
 	.one-cover {
-		position: absolute;
-		inset: 2px 2px auto;
-		height: 118px;
+		--corner: 28px;
+		--cover-controls-align: flex-end;
+		--cover-controls-bottom: var(--corner);
+		position: sticky;
+		top: 0;
+		z-index: 9;
+		flex-shrink: 0;
+		height: 198px;
+		margin-bottom: -200px;
 		border-radius: 6px;
 		overflow: hidden;
 	}
@@ -1221,8 +1268,30 @@
 		pointer-events: none;
 	}
 
-	.one-cover.adjusting {
-		z-index: 12;
+	@supports (width: 1cqw) {
+		.view-inner.board {
+			--view-max-width: 100cqw;
+		}
+
+		.one-cover {
+			--corner: clamp(8px, (126px - (100cqw - var(--page-width)) / 2) * 1000, 28px);
+		}
+	}
+
+	.cover-corner {
+		position: absolute;
+		right: 12px;
+		bottom: var(--corner);
+		z-index: 1;
+	}
+
+	.view-body :global(:is(.one, .one-note, .day-dock)) {
+		transition: opacity 140ms ease;
+	}
+
+	.adjusting :global(:is(.one, .one-note, .day-dock)) {
+		opacity: 0.35;
+		pointer-events: none;
 	}
 
 	.view-doc {
@@ -1235,10 +1304,6 @@
 
 	.view-inner > :global(.list-face) {
 		padding-top: 6px;
-	}
-
-	.view-inner > :global(.feed-face) {
-		--feed-width: 680px;
 	}
 
 	.view-inner > :global(:is(.list-face, .masonry-face, .grid)) {
