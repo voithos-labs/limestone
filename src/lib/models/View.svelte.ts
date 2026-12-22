@@ -255,7 +255,7 @@ export function isAssignedUnit(unitId: string): boolean {
 
 export const ANNOTATION = 'tag:annotation';
 
-const TODO = 'tag:todo';
+export const TODO = 'tag:todo';
 export const TODO_DONE = `${TODO}/done`;
 export const TODO_STATUS = `${TODO}/status`;
 

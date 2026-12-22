@@ -702,6 +702,7 @@
 								{onOpenRow}
 								{scope}
 								moveable
+								quiet
 								editable={false}
 								onTotal={(n) => (fileTotal = n)}
 							/>

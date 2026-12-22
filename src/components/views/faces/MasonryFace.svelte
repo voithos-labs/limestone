@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type View from '#lib/models/View.svelte.js';
-	import type { FilterNode, ViewFace } from '#lib/models/View.svelte.js';
+	import type { FilterNode, MemberRow, ViewFace } from '#lib/models/View.svelte.js';
+	import { listSavedViewJSON, TODO_DONE } from '#lib/models/View.svelte.js';
+	import { folderId, folderIdPath, folderIdSource } from '#lib/models/Folder.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
 	import { FaceRows } from '#lib/views/FaceRows.svelte.js';
 	import { PreviewCache, type Preview } from '#lib/views/FaceRows.svelte.js';
@@ -16,6 +18,8 @@
 		scope = null,
 		editable = true,
 		moveable = false,
+		quiet = false,
+		limit,
 		onTotal
 	}: {
 		view: View;
@@ -25,13 +29,16 @@
 		scope?: FilterNode | null;
 		editable?: boolean;
 		moveable?: boolean;
+		quiet?: boolean;
+		limit?: number;
 		onTotal?: (n: number) => void;
 	} = $props();
 
 	const rows = new FaceRows(
 		() => view,
 		() => face,
-		() => scope
+		() => scope,
+		() => limit
 	);
 	let editors: RowEditors = $state()!;
 
@@ -39,7 +46,46 @@
 		if (!rows.loading) onTotal?.(rows.total);
 	});
 
-	const checkField = $derived(rows.checkField);
+	export function reload(): Promise<void> {
+		return rows.load(true);
+	}
+
+	const checkField = $derived(
+		quiet ? (view.fields.find((f) => f.id === TODO_DONE) ?? null) : rows.checkField
+	);
+
+	let projects: Map<string, { label: string; emoji?: string }> = $state(new Map());
+	$effect(() => {
+		if (!quiet) return;
+		void rows.rows;
+		listSavedViewJSON()
+			.then((all) => {
+				projects = new Map(
+					all
+						.filter((v) => v.unit?.startsWith('folder:'))
+						.map((v) => [v.unit as string, { label: v.slug, emoji: v.emoji || undefined }])
+				);
+			})
+			.catch(() => {});
+	});
+
+	function placeOf(row: MemberRow): { label: string; emoji?: string } | null {
+		const segs = row.rel_path.split('/').slice(0, -1);
+		const unit = view.unit?.startsWith('folder:') ? view.unit : null;
+		const path = unit && folderIdSource(unit) === row.source_id ? folderIdPath(unit) : '';
+		const depth = path ? path.split('/').length : 0;
+		for (let i = segs.length; i > depth; i--) {
+			const project = projects.get(folderId(row.source_id, segs.slice(0, i).join('/')));
+			if (project) return project;
+		}
+		return segs.length > depth ? { label: segs[segs.length - 1] } : null;
+	}
+
+	const dateKey = $derived.by(() => {
+		const id = face.sort[0]?.field_id;
+		const type = view.fields.find((f) => f.id === id)?.type;
+		return type === 'created_at' ? 'created_at' : 'updated_at';
+	});
 	const lanes = $derived(rows.lanes);
 
 	const previewCache = new PreviewCache();
@@ -96,7 +142,7 @@
 
 	// ── Layout ─────────────────────────────────────────────────────────────────
 	const GAP = 12;
-	const COL_MIN = 220;
+	const COL_MIN = $derived(quiet ? 260 : 220);
 	let gridW = $state(0);
 	let heights: Record<string, number> = $state({});
 	let settledW = $state(0);
@@ -200,6 +246,9 @@
 						meta={lanes.meta}
 						editMode={editable}
 						{moveable}
+						{quiet}
+						place={quiet ? placeOf(row) : null}
+						date={row[dateKey]}
 						preview={face.config.no_preview ? undefined : previews[row.id]}
 						body="flow"
 						onOpen={onOpenRow}

@@ -82,7 +82,7 @@
 			{:else if tab.content.type === 'pdf'}
 				<PdfViewer {tab} {editor} />
 			{:else if tab.content.type === 'home'}
-				<HomePage {editor} {onAddSource} />
+				<HomePage {editor} settings={session.settings} {onAddSource} />
 			{:else if tab.content.type === 'shared'}
 				<SharedPage {editor} />
 			{:else if tab.content.type === 'new'}

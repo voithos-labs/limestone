@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { nameGuard } from '#lib/util/paths.js';
+	import { stampTitle } from '#lib/views/dateFormat.js';
 	import type View from '#lib/models/View.svelte.js';
 	import type { FilterNode, MemberRow, ViewFace } from '#lib/models/View.svelte.js';
 	import type EditorState from '#lib/models/EditorState.svelte.js';
@@ -144,12 +145,6 @@
 	const drafting = $derived(!!draft.trim() || !!draftTitle.trim());
 	let draftEl: HTMLTextAreaElement | null = $state(null);
 	let fresh: string | null = $state(null);
-
-	function stampTitle(): string {
-		const d = new Date();
-		const two = (n: number) => String(n).padStart(2, '0');
-		return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}`;
-	}
 
 	function fitDraft() {
 		if (!draftEl) return;

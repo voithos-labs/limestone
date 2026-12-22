@@ -29,6 +29,15 @@ export function formatDateCompact(input: string | number | Date | null | undefin
 	return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+export function stampTitle(d = new Date()): string {
+	const two = (n: number) => String(n).padStart(2, '0');
+	return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}`;
+}
+
+export function isStampTitle(title: string): boolean {
+	return /^\d{4}-\d{2}-\d{2} \d{2}\.\d{2}( \d+)?$/.test(title);
+}
+
 export function formatDateFriendly(input: string | number | Date | null | undefined): string {
 	if (input === null || input === undefined || input === '') return '';
 	const d = parseDate(input);

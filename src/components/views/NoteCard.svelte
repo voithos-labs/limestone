@@ -21,6 +21,8 @@
 	import type RowEditors from './editors/RowEditors.svelte';
 	import { nameGuard } from '#lib/util/paths.js';
 	import { selectionIn, restoreSelection } from '#lib/util/dom.js';
+	import { isBuiltinUnit } from '#lib/models/View.svelte.js';
+	import { formatDateCompact, isStampTitle } from '#lib/views/dateFormat.js';
 
 	// A note as a card: the list row folded onto three lines. Same lanes, same chips, same two
 	// modes, so a grid and a board read like the list they sit next to
@@ -36,6 +38,9 @@
 		body = 'fixed',
 		onOpen,
 		moveable = false,
+		quiet = false,
+		place = null,
+		date,
 		onFocus
 	}: {
 		row: MemberRow;
@@ -49,6 +54,9 @@
 		body?: 'fixed' | 'flow' | 'brief' | 'none'; // grid: a fixed window; masonry: as tall as it is; board: a couple of lines, only when there are some
 		onOpen?: (rowId: string, newTab?: boolean | 'side') => void;
 		moveable?: boolean;
+		quiet?: boolean;
+		place?: { label: string; emoji?: string } | null;
+		date?: string | number;
 		onFocus?: () => void;
 	} = $props();
 
@@ -107,12 +115,28 @@
 		restoreSelection(node, renameRange);
 	}
 
+	const quietTags = $derived(
+		quiet
+			? (rows.rowTags[row.id] ?? []).filter((t) => !(checkField?.unit === t.id || isBuiltinUnit(t.id)))
+			: []
+	);
+	const untitled = $derived(
+		quiet &&
+			!renaming &&
+			!(checkField && member) &&
+			!hit?.match_indices?.length &&
+			isStampTitle(row.title) &&
+			!!(preview?.text || preview?.image)
+	);
+
 	const imgOk = $derived(!!preview?.image && !failedImages.has(preview.image));
 </script>
 
 <div
 	class="card"
 	class:done
+	class:quiet
+	class:untitled
 	class:editable={editMode}
 	role="listitem"
 	data-id={row.id}
@@ -165,7 +189,7 @@
 			>
 				<span class="box"><Check size={11} strokeWidth={3} /></span>
 			</button>
-		{:else if checkField}
+		{:else if checkField && !quiet}
 			<span
 				class="check inert"
 				title={member ? "This folder doesn't store metadata in its files" : 'Not a todo'}
@@ -190,7 +214,11 @@
 			</span>
 		{:else}
 			<span class="name" class:editable={editMode} role="presentation" onclick={startRename}>
-				{@html highlightTitle(row.title || 'untitled', hit?.match_indices ?? [])}
+				{#if !untitled}
+					<span class="name-text"
+						>{@html highlightTitle(row.title || 'untitled', hit?.match_indices ?? [])}</span
+					>
+				{/if}
 			</span>
 		{/if}
 		<button
@@ -218,6 +246,9 @@
 					draggable="false"
 					onerror={() => preview?.image && failedImages.add(preview.image)}
 				/>
+				{#if untitled && preview.text}
+					<p class="text">{preview.text}</p>
+				{/if}
 			{:else if snippet}
 				<p class="text">{@html snippet}</p>
 			{:else if preview?.text}
@@ -228,7 +259,7 @@
 		</div>
 	{/if}
 
-	{#if editMode && fields.length}
+	{#if editMode && !quiet && fields.length}
 		<div class="empties">
 			<RowChips
 				{row}
@@ -243,7 +274,20 @@
 		</div>
 	{/if}
 
-	{#if fields.length || row.document_type === 'pdf'}
+	{#if quiet}
+		<div class="quiet-foot">
+			{#if row.document_type === 'pdf'}
+				<span class="quiet-pdf" title="PDF"><PdfIcon size={14} /></span>
+			{/if}
+			<span class="quiet-where">
+				{#if place}
+					<span>{#if place.emoji}<span class="quiet-emoji">{place.emoji}</span>{/if}{place.label}</span>
+				{/if}
+				{#each quietTags as t (t.id)}<span># {t.slug}</span>{/each}
+			</span>
+			<span class="quiet-date">{formatDateCompact(date ?? row.updated_at)}</span>
+		</div>
+	{:else if fields.length || row.document_type === 'pdf'}
 		<div class="foot-row">
 			<div class="foot">
 				<RowChips
@@ -288,6 +332,110 @@
 	.card:focus-visible {
 		outline: none;
 		background: var(--chip-bg-hover);
+	}
+
+	.card.quiet {
+		gap: 6px;
+		padding: 15px 16px 13px;
+		border-radius: 8px;
+		background: transparent;
+		box-shadow: inset 0 0 0 1px var(--color-border);
+	}
+
+	.card.quiet:hover,
+	.card.quiet:focus-within,
+	.card.quiet:focus-visible {
+		background: var(--chip-bg);
+	}
+
+	.quiet .head {
+		min-height: 0;
+	}
+
+	.quiet.untitled .head {
+		display: contents;
+	}
+
+	.quiet.untitled .name {
+		display: none;
+	}
+
+	.quiet .name {
+		font-size: 15px;
+		font-weight: 400;
+		color: var(--color-text-secondary);
+	}
+
+	.quiet .name-text {
+		display: block;
+	}
+
+	.quiet:not(.done) .name-text::first-letter {
+		text-decoration: underline;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 3px;
+	}
+
+	.quiet .text {
+		font-size: 13px;
+		line-height: 1.55;
+		color: var(--color-text-secondary);
+		white-space: pre-line;
+	}
+
+	.quiet .image + .text {
+		margin-top: 10px;
+	}
+
+	.quiet .body.flow .text {
+		-webkit-line-clamp: 8;
+		line-clamp: 8;
+	}
+
+	.quiet .card-btn {
+		position: absolute;
+		top: 10px;
+		right: 10px;
+		width: 24px;
+		height: 24px;
+		margin: 0;
+		background: var(--color-surface);
+	}
+
+	.quiet-foot {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin-top: 5px;
+		font-size: 12px;
+		line-height: 16px;
+		color: var(--color-ui-muted);
+	}
+
+	.quiet-where {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+
+	.quiet-where > span + span {
+		margin-left: 8px;
+	}
+
+	.quiet-emoji {
+		margin-right: 5px;
+		font-size: 11px;
+	}
+
+	.quiet-pdf {
+		display: flex;
+		flex-shrink: 0;
+	}
+
+	.quiet-date {
+		flex-shrink: 0;
 	}
 
 	.head {
