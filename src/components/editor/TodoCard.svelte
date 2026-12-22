@@ -14,9 +14,17 @@
 	import type Doc from '#lib/models/Doc.js';
 	import { rawStatefulValue, withStatefulValue } from '#lib/views/fieldValue.js';
 	import { formatDateCompact } from '#lib/views/dateFormat.js';
-	import { dueState, statusIsDone, statusOf, statusOptions } from '#lib/views/fieldValue.js';
+	import {
+		dueState,
+		statusColor,
+		statusIsDone,
+		statusKind,
+		statusOf,
+		statusOptions
+	} from '#lib/views/fieldValue.js';
 	import { isoDay, addDays, startOfDay } from '#lib/views/journalDays.svelte.js';
-	import { toasts, mark, ctxMenu, type CtxEntry } from '#lib/overlays.svelte.js';
+	import { toasts, mark, contextMenu, ctxMenu, type CtxEntry } from '#lib/overlays.svelte.js';
+	import StatusIcon from '../views/StatusIcon.svelte';
 	import CellEditor from '../views/editors/CellEditor.svelte';
 	import { tagIcon } from '#lib/views/filterDisplay.js';
 
@@ -24,9 +32,19 @@
 	// its dates, and the way out. The registry defines the fields; this only draws them
 	let {
 		handle,
+		draft,
 		version = 0,
+		editOpen = $bindable(false),
+		onDraft,
 		onRemove
-	}: { handle: Doc; version?: number; onRemove: () => void } = $props();
+	}: {
+		handle?: Doc;
+		draft?: string;
+		version?: number;
+		editOpen?: boolean;
+		onDraft?: (properties: string) => void;
+		onRemove: () => void;
+	} = $props();
 
 	const TODO = 'tag:todo';
 	let view = $state<View | null>(null);
@@ -46,12 +64,15 @@
 	}
 
 	$effect(() => {
-		void handle.id;
+		const id = handle?.id;
+		const properties = draft;
 		void version;
 		let live = true;
 		View.forUnit(TODO, 'todo')
 			.then(async (v) => {
-				const [r] = await v.getMembers({ ids_in: [handle.id] });
+				const [r] = id
+					? await v.getMembers({ ids_in: [id] })
+					: [{ id: '', source_id: '', rel_path: '', properties } as MemberRow];
 				if (!live) return;
 				view = v;
 				row = (r as MemberRow) ?? null;
@@ -66,12 +87,17 @@
 		if (!view || !row) return;
 		const before = row;
 		row = { ...before, properties: withStatefulValue(before.properties, field, value) };
+		if (!handle) {
+			onDraft?.(row.properties);
+			return;
+		}
+		const title = handle.title;
 		try {
 			const result = await view.writeFieldValue(handle.source.id, field, value, [before.id]);
 			if (result.failed > 0) toasts.push(describeBulkFailure(result));
 		} catch (e) {
 			row = before;
-			reportError(e, `${mark('note', handle.title)} couldn't be saved.`, () => write(field, value));
+			reportError(e, `${mark('note', title)} couldn't be saved.`, () => write(field, value));
 		}
 	}
 
@@ -84,6 +110,17 @@
 		if (doneField && want !== done) await write(doneField, want);
 	}
 
+	function statusItems(): CtxEntry[] {
+		if (!statusField || !row) return [];
+		const current = statusOf(row, statusField);
+		return statusOptions(statusField).map((o) => ({
+			label: o.value,
+			pill: o.color,
+			checked: o.value === current,
+			action: () => setStatus(o.value)
+		}));
+	}
+
 	function menu(): CtxEntry[] {
 		const items: CtxEntry[] = [];
 		const today = startOfDay(new Date());
@@ -93,19 +130,8 @@
 				icon: Check,
 				action: () => write(doneField, !done)
 			});
-		if (statusField && row) {
-			const current = statusOf(row, statusField);
-			items.push({
-				label: 'Set status',
-				icon: CircleDashed,
-				children: statusOptions(statusField).map((o) => ({
-					label: o.value,
-					pill: o.color,
-					checked: o.value === current,
-					action: () => setStatus(o.value)
-				}))
-			});
-		}
+		if (statusField && row)
+			items.push({ label: 'Set status', icon: CircleDashed, children: statusItems() });
 		if (dueField || schedField) items.push({ divider: true });
 		if (schedField && !dateOf(schedField))
 			items.push({
@@ -147,7 +173,6 @@
 	let chipEl: HTMLElement | null = $state(null);
 	let editing: ViewField | null = $state(null);
 	let editAnchor: HTMLElement | null = $state(null);
-	let editOpen = $state(false);
 
 	function edit(e: MouseEvent, f: ViewField | null) {
 		if (!f) return;
@@ -160,9 +185,9 @@
 {#if view && row}
 	{@const TodoIcon = tagIcon(TODO)}
 	<div class="todo" class:done bind:this={chipEl} use:ctxMenu={menu}>
-		<span class="label"><TodoIcon size={12} strokeWidth={1.75} />todo</span>
-		{#if dateOf(schedField)}
-			<span class="sep"></span>
+		{#if handle}<span class="label"><TodoIcon size={12} strokeWidth={1.75} />todo</span>{/if}
+		{#if !handle || dateOf(schedField)}
+			{#if handle}<span class="sep"></span>{/if}
 			<button
 				class="date"
 				class:set={!!dateOf(schedField)}
@@ -172,7 +197,8 @@
 				onclick={(e) => edit(e, schedField)}
 			>
 				<CalendarClock size={12} strokeWidth={1.75} />
-				{#if dateOf(schedField)}<span class="date-value">{dateOf(schedField)}</span>{/if}
+				{#if dateOf(schedField)}<span class="date-value">{dateOf(schedField)}</span>
+				{:else if !handle}Schedule{/if}
 			</button>
 		{/if}
 		<span class="sep"></span>
@@ -187,20 +213,37 @@
 			onclick={(e) => edit(e, dueField)}
 		>
 			<Calendar size={12} strokeWidth={1.75} />
-			{#if dateOf(dueField)}<span class="date-value">{dateOf(dueField)}</span>{/if}
+			{#if dateOf(dueField)}<span class="date-value">{dateOf(dueField)}</span>
+			{:else if !handle}Due{/if}
 		</button>
 		<span class="sep"></span>
-		<button
-			class="check"
-			type="button"
-			role="checkbox"
-			aria-checked={done}
-			aria-label={done ? 'Mark not done' : 'Mark done'}
-			title={done ? 'Todo: done' : 'Todo: not done'}
-			onclick={() => doneField && write(doneField, !done)}
-		>
-			<span class="box"><Check size={8} strokeWidth={3.5} /></span>
-		</button>
+		{#if handle}
+			<button
+				class="check"
+				type="button"
+				role="checkbox"
+				aria-checked={done}
+				aria-label={done ? 'Mark not done' : 'Mark done'}
+				title={done ? 'Todo: done' : 'Todo: not done'}
+				onclick={() => doneField && write(doneField, !done)}
+			>
+				<span class="box"><Check size={8} strokeWidth={3.5} /></span>
+			</button>
+		{:else if statusField}
+			<button
+				class="date set"
+				type="button"
+				title="Status"
+				onclick={(e) => contextMenu.showAt(e.currentTarget, statusItems)}
+			>
+				<StatusIcon
+					kind={statusKind(statusField, statusOf(row, statusField))}
+					color={statusColor(statusField, statusOf(row, statusField))}
+					size={12}
+				/>
+				{statusOf(row, statusField)}
+			</button>
+		{/if}
 	</div>
 	{#if editing}
 		<CellEditor
@@ -208,7 +251,7 @@
 			anchor={editAnchor}
 			field={editing}
 			value={rawStatefulValue(row, editing)}
-			sourceId={handle.source.id}
+			sourceId={handle?.source.id}
 			title={editing.id === schedField?.id ? 'Scheduled' : 'Due'}
 			onChange={(v) => editing && write(editing, v)}
 		/>

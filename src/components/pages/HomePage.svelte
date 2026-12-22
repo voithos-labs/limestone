@@ -1,7 +1,13 @@
 <script lang="ts">
-	import { reportError, addSourceRequest } from '#lib/overlays.svelte.js';
-	import { Folder as FolderIcon, FolderInput, Hash, ListChecks, Plus } from '@lucide/svelte';
-	import { onDestroy, onMount, tick } from 'svelte';
+	import {
+		reportError,
+		addSourceRequest,
+		contextMenu,
+		mark,
+		toasts
+	} from '#lib/overlays.svelte.js';
+	import { CircleCheckBig, Folder as FolderIcon, FolderInput, Hash, Plus } from '@lucide/svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { convertFileSrc } from '@tauri-apps/api/core';
 	import { readFile } from '@tauri-apps/plugin-fs';
 	import { openUrl } from '@tauri-apps/plugin-opener';
@@ -35,10 +41,12 @@
 	import { registerDocumentEditor } from '#lib/shortcuts.js';
 	import { folderIdPath, folderIdSource } from '#lib/models/Folder.js';
 	import { getViewIcon } from '#lib/views/filterDisplay.js';
+	import { stripMd } from '#lib/views/FaceRows.svelte.js';
 	import { stampTitle } from '#lib/views/dateFormat.js';
 	import { openProjectSetup } from '#lib/views/project.svelte.js';
 	import { nameGuard } from '#lib/util/paths.js';
 	import MasonryFace from '../views/faces/MasonryFace.svelte';
+	import TodoCard from '../editor/TodoCard.svelte';
 	import Menu from '../ui/Menu.svelte';
 
 	let {
@@ -49,6 +57,7 @@
 
 	const QUICK_TAG = 'quicknotes';
 	const DRAFT_KEY = 'home-draft';
+	const TITLE_MAX = 100;
 
 	const railed = $derived(settings.get<boolean>('appearance.sidebar') ?? false);
 
@@ -83,10 +92,18 @@
 		projectId: string | null;
 		sourceId: string | null;
 		images: string[];
+		todo: string | null;
 	};
 
 	function readDraft(): Draft {
-		const none: Draft = { title: '', body: '', projectId: null, sourceId: null, images: [] };
+		const none: Draft = {
+			title: '',
+			body: '',
+			projectId: null,
+			sourceId: null,
+			images: [],
+			todo: null
+		};
 		try {
 			return { ...none, ...JSON.parse(localStorage.getItem(DRAFT_KEY) ?? '{}') };
 		} catch {
@@ -100,6 +117,9 @@
 	let projectId: string | null = $state(kept.projectId);
 	let imageSource: Source | null = null;
 	let images: string[] = kept.images;
+	let todo: string | null = $state(kept.todo);
+	let datesOpen = $state(false);
+	let titleEl: HTMLInputElement | null = $state(null);
 	let open = $state(!!(kept.title || kept.body));
 	let menuOpen = $state(false);
 	let editorMenu = false;
@@ -115,7 +135,10 @@
 		projects.filter((v) => v.unit?.startsWith('folder:') || v.unit?.startsWith('tag:'))
 	);
 	const targetItems = $derived([
-		{ value: '', label: 'No project', icon: Hash },
+		todo === null
+			? { value: '', label: QUICK_TAG, icon: Hash }
+			: { value: '', label: 'No project', icon: FolderIcon },
+		...(targets.length ? [{ kind: 'divider' as const }] : []),
 		...targets.map((v) => ({
 			value: v.id,
 			label: v.emoji ? `${v.emoji} ${v.slug}` : v.slug,
@@ -161,7 +184,8 @@
 			body,
 			projectId,
 			sourceId: images.length ? (imageSource?.id ?? null) : null,
-			images
+			images,
+			todo
 		};
 		localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
 	}
@@ -230,20 +254,44 @@
 		return text;
 	}
 
+	function titled(was: Draft): { title: string; text: string } {
+		const title = was.title.trim();
+		const text = was.body.trim();
+		if (title || was.todo === null) return { title, text };
+		const [first, ...rest] = text.split('\n');
+		const plain = stripMd(first).trim();
+		if (!plain) return { title, text };
+		if (plain.length > TITLE_MAX || first.includes('![')) {
+			return { title: plain.slice(0, TITLE_MAX).trim(), text };
+		}
+		return { title: plain, text: rest.join('\n').trim() };
+	}
+
 	async function write(was: Draft, from: Source | null): Promise<boolean> {
-		const unit = projects.find((v) => v.id === was.projectId)?.unit ?? null;
+		const into = projects.find((v) => v.id === was.projectId) ?? null;
+		const unit = into?.unit ?? null;
 		const inFolder = unit?.startsWith('folder:') ? unit : null;
 		const source = inFolder ? await getSource(folderIdSource(inFolder)) : await creationSource();
 		if (!source) return false;
 		const used = was.images.filter((rel) => was.body.includes(encodeDestination(rel)));
 		const moving = !!from && from.id !== source.id;
-		const text = was.body.trim();
-		await MarkdownHandle.createFromTitle(source, {
-			title: was.title.trim() || stampTitle(),
+		const { title: name, text } = titled(was);
+		const isTodo = was.todo !== null;
+		const tags = inFolder ? [] : unit ? [unit] : isTodo ? [] : [tagId(QUICK_TAG)];
+		const doc = await MarkdownHandle.createFromTitle(source, {
+			title: name || stampTitle(),
 			body: moving ? await moveImages(text, used, from, source) : text,
 			dir: inFolder ? folderIdPath(inFolder) : '',
-			groupIds: inFolder ? [] : [unit ?? tagId(QUICK_TAG)]
+			groupIds: isTodo ? [...new Set([...tags, TODO])] : tags,
+			properties: JSON.parse(was.todo || '{}')
 		});
+		if (isTodo) {
+			toasts.push(into ? `Todo added to ${mark('project', into.slug)}.` : 'Todo added.', {
+				variant: 'info',
+				timeout: 5000,
+				action: { label: 'Open', run: () => openRow(doc.id) }
+			});
+		}
 		if (from) dropImages(from, moving ? was.images : was.images.filter((r) => !used.includes(r)));
 		return true;
 	}
@@ -266,10 +314,11 @@
 	}
 
 	async function fileDraft() {
-		const was: Draft = { title, body, projectId, sourceId: imageSource?.id ?? null, images };
+		const was: Draft = { title, body, projectId, sourceId: imageSource?.id ?? null, images, todo };
 		const from = images.length ? imageSource : null;
 		title = '';
 		images = [];
+		todo = null;
 		projectId = null;
 		open = false;
 		if (alive && was.body) setBody('');
@@ -281,7 +330,7 @@
 		}
 		const restore = () => {
 			if (!alive || title || body) return;
-			({ title, projectId, images } = was);
+			({ title, projectId, images, todo } = was);
 			open = true;
 			setBody(was.body);
 			stash();
@@ -306,7 +355,7 @@
 	});
 
 	function onLeave(e: Event) {
-		if (!open || menuOpen || editorMenu) return;
+		if (!open || busy || editorMenu) return;
 		if (composerEl?.contains(e.target as Node)) return;
 		void file();
 	}
@@ -327,10 +376,18 @@
 		}
 	}
 
-	function startList() {
-		setBody('- [ ] ');
+	async function toggleTodo() {
+		todo = todo === null ? '{}' : null;
+		stash();
 		open = true;
-		void focusBody();
+		await tick();
+		if (todo !== null && !title && !body.trim()) titleEl?.focus();
+		else if (!composerEl?.contains(document.activeElement)) void focusBody();
+	}
+
+	function setTodo(properties: string) {
+		todo = properties;
+		stash();
 	}
 
 	let typed = '';
@@ -364,10 +421,14 @@
 		stash();
 	}
 
-	let menuWas = false;
+	const busy = $derived(menuOpen || datesOpen || contextMenu.open);
+	let busyWas = false;
 	$effect(() => {
-		if (menuWas && !menuOpen) void focusBody();
-		menuWas = menuOpen;
+		if (busyWas && !busy && untrack(() => open)) {
+			if (untrack(() => todo !== null && !body.trim())) titleEl?.focus();
+			else void focusBody();
+		}
+		busyWas = busy;
 	});
 
 	function openRow(id: string, how: boolean | 'side' = false) {
@@ -400,6 +461,7 @@
 					placeholder="Title"
 					spellcheck="false"
 					bind:value={title}
+					bind:this={titleEl}
 					oninput={stash}
 					use:nameGuard
 				/>
@@ -413,7 +475,7 @@
 					theme={currentThemeType()}
 					blockDragHandles={false}
 					searchBar={false}
-					placeholder="Take a note…"
+					placeholder={todo === null ? 'Take a note…' : 'Add details…'}
 					{plugins}
 					{resolveImageUrl}
 					{onPasteImage}
@@ -436,23 +498,33 @@
 							{:else}<FolderIcon size={13} strokeWidth={1.75} />{/if}
 							{project.slug}
 						{:else}
-							<Hash size={13} strokeWidth={1.75} />{QUICK_TAG}
+							{#if todo === null}<Hash size={13} strokeWidth={1.75} />{QUICK_TAG}
+							{:else}<FolderIcon size={13} strokeWidth={1.75} />No project{/if}
 						{/if}
 					</button>
+					{#if todo !== null}
+						<TodoCard
+							draft={todo}
+							bind:editOpen={datesOpen}
+							onDraft={setTodo}
+							onRemove={toggleTodo}
+						/>
+					{/if}
 					<span class="hint">Esc to save</span>
 				</div>
-			{:else}
-				<button
-					class="list-btn"
-					type="button"
-					title="New checklist"
-					aria-label="New checklist"
-					onmousedown={(e) => e.preventDefault()}
-					onclick={startList}
-				>
-					<ListChecks size={16} strokeWidth={1.75} />
-				</button>
 			{/if}
+			<button
+				class="todo-btn"
+				class:on={todo !== null}
+				type="button"
+				title={todo === null ? 'Make it a todo' : 'Make it a plain note'}
+				aria-label="Todo"
+				aria-pressed={todo !== null}
+				onmousedown={(e) => e.preventDefault()}
+				onclick={toggleTodo}
+			>
+				<CircleCheckBig size={16} strokeWidth={1.75} />
+			</button>
 		</div>
 
 		{#if !railed}
@@ -566,7 +638,7 @@
 	}
 
 	.title {
-		padding: 15px 18px 0;
+		padding: 15px 50px 0 18px;
 		font-size: 18px;
 		line-height: 1.4;
 	}
@@ -593,9 +665,9 @@
 		display: none;
 	}
 
-	.list-btn {
+	.todo-btn {
 		position: absolute;
-		top: 9px;
+		top: calc(50% - 16px);
 		right: 10px;
 		display: grid;
 		place-items: center;
@@ -609,13 +681,24 @@
 		cursor: pointer;
 	}
 
-	.list-btn:hover {
+	.composer.open .todo-btn {
+		top: 10px;
+	}
+
+	.todo-btn:hover {
 		background: var(--chip-bg-hover);
 		color: var(--color-text-primary);
 	}
 
+	.todo-btn.on {
+		background: var(--accent-a14);
+		color: var(--color-accent);
+	}
+
 	.foot {
 		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
 		align-items: center;
 		padding: 0 14px 12px;
 	}

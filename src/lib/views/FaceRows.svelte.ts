@@ -971,7 +971,7 @@ const PREVIEW_MAX = 280;
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif']);
 const IMAGE_EMBED_RE = /!\[\[([^\]\n]+?)\]\]|!\[([^\]\n]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/;
 
-function stripMd(s: string): string {
+export function stripMd(s: string): string {
 	return s
 		.replace(/```[\s\S]*?```/g, ' ')
 		.replace(/`([^`]*)`/g, '$1')
