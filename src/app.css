@@ -282,8 +282,11 @@ body {
 	--tag-s: 78%;
 }
 .tag-c4 {
-	--tag-h: 48;
-	--tag-s: 75%;
+	--tag-h: 44;
+	--tag-s: 88%;
+}
+:root[data-theme-type='dark'] .tag-c4 {
+	--tag-bg-l: 31%;
 }
 .tag-c5 {
 	--tag-h: 70;

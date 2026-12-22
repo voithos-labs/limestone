@@ -176,7 +176,15 @@
 				action: () => toggleCol(col.key)
 			}
 		];
-		if (!opt) return common;
+		if (!opt) {
+			if (!col.key || colField?.type !== 'select') return common;
+			const adopt = (color: number) => setOptions([...options, { value: col.key, color } as Opt]);
+			return [
+				...common,
+				{ divider: true, label: 'Color' },
+				{ swatches: { active: 0, pick: adopt } }
+			];
+		}
 		return [
 			...common,
 			{ divider: true },
@@ -1059,7 +1067,11 @@
 												class="head"
 												type="button"
 												onpointerdown={(e) => armColDrag(e, col)}
-												onclick={() => toggleCol(col.key)}
+												onclick={(e) => {
+													const icon = (e.target as Element).closest('.status-pill .status');
+													if (icon) showColMenu(icon as HTMLElement, col);
+													else toggleCol(col.key);
+												}}
 											>
 												{#if colField.type === 'select' && col.key}
 													<Pill field={colField} value={col.key} />
@@ -1233,7 +1245,6 @@
 	.board-box {
 		position: relative;
 		width: fit-content;
-		min-width: calc(100% - 2 * var(--ext));
 		max-width: 100%;
 		margin: 0 auto;
 	}
@@ -1285,7 +1296,6 @@
 		padding-bottom: 14px;
 	}
 
-	/* each column is an area in its option's colour, cards on the page colour inside it */
 	.col {
 		position: relative;
 		flex: 0 1 auto;
@@ -1296,10 +1306,10 @@
 		min-height: 0;
 		max-height: 100%;
 		border-radius: 12px;
-		background: hsl(var(--tag-h, 0) var(--tag-s, 0%) var(--tag-bg-l, 90%) / var(--area-alpha, 0.4));
 	}
 
 	.col.collapsed {
+		background: hsl(var(--tag-h, 0) var(--tag-s, 0%) var(--tag-bg-l, 90%) / var(--area-alpha, 0.4));
 		flex-shrink: 0;
 		width: 36px;
 		min-width: 0;
@@ -1463,7 +1473,7 @@
 	}
 
 	.col .col-body :global(.card) {
-		background: var(--card-bg);
+		background: hsl(var(--tag-h, 0) var(--tag-s, 0%) var(--tag-bg-l, 90%) / var(--area-alpha, 0.4));
 		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
 		transition:
 			background-color 80ms ease,
@@ -1472,8 +1482,12 @@
 
 	.col .col-body :global(.card:hover),
 	.col .col-body :global(.card:focus-within) {
-		background: var(--card-bg);
+		background: hsl(var(--tag-h, 0) var(--tag-s, 0%) var(--tag-bg-l, 90%) / var(--area-alpha, 0.4));
 		box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+	}
+
+	:global(:root[data-theme-type='light']) .col.tag-c0 .col-body :global(.card) {
+		background: hsl(0 0% 94% / var(--area-alpha, 0.7));
 	}
 
 	.hole {
