@@ -237,6 +237,11 @@
 	});
 
 	const quickField = $derived(view.quickFilterField(activeFace));
+	const columned = $derived(
+		!!activeFace &&
+			!activeFace.isCards &&
+			!['journal', 'doc', 'masonry', 'feed', 'kanban'].includes(activeFace.type)
+	);
 	const quickScope = $derived.by((): FilterNode | null => {
 		const v = view.state.quick_value as string | undefined;
 		const f = quickField;
@@ -991,12 +996,12 @@
 				</div>
 			{:else}
 				{#if quickField && activeFace && activeFace.type !== 'journal' && activeFace.type !== 'doc'}
-					<div class="quick" class:board={activeFace.type === 'kanban'}>
+					<div class="quick" class:board={activeFace.type === 'kanban'} class:column={columned}>
 						<QuickFilterBar {view} face={activeFace} field={quickField} />
 					</div>
 				{/if}
 
-				<div class="view-inner" class:board={activeFace?.type === 'kanban'}>
+				<div class="view-inner" class:board={activeFace?.type === 'kanban'} class:column={columned}>
 					{#if activeFace?.type === 'journal'}
 						<JournalFace
 							{view}
@@ -1130,7 +1135,7 @@
 	}
 
 	@supports (width: 1cqw) {
-		.view-body {
+		.view-inner.board {
 			--view-max-width: 100cqw;
 		}
 	}
@@ -1153,6 +1158,12 @@
 
 	.view-inner {
 		padding: 16px 24px 72px;
+	}
+
+	.view-inner.column,
+	.quick.column {
+		max-width: var(--view-max-width, 1000px);
+		margin-inline: auto;
 	}
 
 	/* No height of its own: the bar hangs off its right end, and an empty box would otherwise sit

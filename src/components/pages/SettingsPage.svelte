@@ -70,7 +70,7 @@
 	import ConfirmDialog from '../dialogs/ConfirmDialog.svelte';
 	import DeleteAccountDialog from '../dialogs/DeleteAccountDialog.svelte';
 	import Toggle from '../ui/Toggle.svelte';
-	import SyncMark from '../ui/SyncMark.svelte';
+	import SyncDetails, { type SyncWarning } from '../ui/SyncDetails.svelte';
 	import Avatar from '../ui/Avatar.svelte';
 	import ProfileDialog from '../dialogs/ProfileDialog.svelte';
 	import FolderStyleTiles from '../ui/FolderStyleTiles.svelte';
@@ -119,7 +119,6 @@
 		Send,
 		Cloud,
 		HardDrive,
-		TriangleAlert,
 		Trash2,
 		FolderOpen,
 		ArrowLeft,
@@ -567,6 +566,16 @@
 	let stuckNotes: { id: string; title: string; rel_path: string; why: StuckWhy }[] = $state([]);
 	let stuckBusy = $state(false);
 
+	function sourceWarnings(s: Source): SyncWarning[] {
+		if (!alsoSynced[s.id] || !cloudStatus.synced.has(s.id)) return [];
+		return [
+			{
+				title: `Also synced by ${alsoSynced[s.id]}`,
+				detail: 'Two sync tools on one folder can create duplicate notes.'
+			}
+		];
+	}
+
 	function stuckCount(id: string): number {
 		return cloudStatus.sources.get(id)?.stuck.length ?? 0;
 	}
@@ -607,6 +616,14 @@
 		} finally {
 			stuckBusy = false;
 			if (stuckSource?.id === s.id) await loadStuck(s);
+		}
+	}
+
+	async function retrySync(s: Source) {
+		try {
+			await syncNow(s.id);
+		} catch (e) {
+			sourceError = describeError(e, "Sync couldn't run just now.");
 		}
 	}
 
@@ -1670,29 +1687,20 @@
 								{/if}
 							</div>
 							<div class="row-control">
-								{#if alsoSynced[s.id] && cloudStatus.synced.has(s.id)}
-									<span
-										class="also-synced"
-										title="This folder is also synced by {alsoSynced[
-											s.id
-										]}. Two sync tools on one folder can create duplicate notes."
-									>
-										<TriangleAlert size={13} strokeWidth={1.75} />
-									</span>
-								{/if}
 								{#if stuckCount(s.id)}
 									<button class="chip-btn" type="button" onclick={() => openStuck(s)}>
 										{stuckCount(s.id)} not synced
 									</button>
 								{/if}
-								<SyncMark sourceId={s.id} />
-								<span class="count">
-									{#if sourceCounts[s.id] === undefined}
-										…
-									{:else}
-										{sourceCounts[s.id]} {sourceCounts[s.id] === 1 ? 'doc' : 'docs'}
-									{/if}
-								</span>
+								<SyncDetails sourceId={s.id} warnings={sourceWarnings(s)}>
+									<span class="count">
+										{#if sourceCounts[s.id] === undefined}
+											…
+										{:else}
+											{sourceCounts[s.id]} {sourceCounts[s.id] === 1 ? 'doc' : 'docs'}
+										{/if}
+									</span>
+								</SyncDetails>
 								<button
 									class="icon-btn"
 									type="button"
@@ -2301,6 +2309,7 @@
 	onToggleDefault={toggleDefaultSource}
 	{syncBlocked}
 	onToggleSync={toggleSync}
+	onRetry={retrySync}
 	onRemove={(s) => removal?.remove(s)}
 	onDelete={(s) => removal?.erase(s)}
 />
@@ -3293,11 +3302,6 @@
 		font-size: 12px;
 		color: var(--color-ui-muted);
 		white-space: nowrap;
-	}
-
-	.also-synced {
-		display: inline-flex;
-		color: var(--color-ui-muted);
 	}
 
 	:not(.row.source) + .row.source {
