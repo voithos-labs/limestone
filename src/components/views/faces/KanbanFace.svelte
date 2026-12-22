@@ -1486,8 +1486,9 @@
 		box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 	}
 
-	:global(:root[data-theme-type='light']) .col.tag-c0 .col-body :global(.card) {
-		background: hsl(0 0% 94% / var(--area-alpha, 0.7));
+	.col.tag-c0 .col-body :global(.card) {
+		background: var(--chip-bg);
+		background: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
 	}
 
 	.hole {
