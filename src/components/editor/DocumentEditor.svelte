@@ -100,6 +100,7 @@
 		showOpenFolder = true,
 		autofocus = false,
 		barHeader = false,
+		titleMarks,
 		findBar = true,
 		onDeleted,
 		onRestored
@@ -118,6 +119,7 @@
 		showOpenFolder?: boolean;
 		autofocus?: boolean | 'title';
 		barHeader?: boolean;
+		titleMarks?: number[];
 		findBar?: boolean;
 		onDeleted?: () => void;
 		onRestored?: (doc: MarkdownHandle) => void;
@@ -1273,6 +1275,7 @@
 			bind:propsOpen
 			bind:historyOpen
 			bar={barHeader}
+			{titleMarks}
 			{back}
 			{forward}
 			{onOpenFolder}
@@ -1323,6 +1326,7 @@
 			bind:propsOpen
 			bind:historyOpen
 			bar={barHeader}
+			{titleMarks}
 			{back}
 			{forward}
 			{onOpenFolder}

@@ -7,9 +7,12 @@
 	import DocumentEditor from '../editor/DocumentEditor.svelte';
 	import { ArrowUpRight, PanelRight, SquareArrowOutUpRight, TextCursor } from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
+	import type { SearchResult } from '#lib/services/search.js';
+	import { SNIPPET_MARK_START, SNIPPET_MARK_END } from '#lib/util/dom.js';
 
 	let {
 		row,
+		hit,
 		editor,
 		settings,
 		active,
@@ -19,6 +22,7 @@
 		onOpen
 	}: {
 		row: MemberRow;
+		hit?: SearchResult;
 		editor: EditorState;
 		settings: SettingsState;
 		active: boolean;
@@ -104,6 +108,39 @@
 	});
 
 	const isNote = $derived((tab as TabState | null)?.content.type === 'markdown');
+
+	const words = $derived.by(() => {
+		const found = new Set<string>();
+		const marked = new RegExp(`${SNIPPET_MARK_START}([^${SNIPPET_MARK_END}]+)${SNIPPET_MARK_END}`, 'g');
+		for (const m of (hit?.snippet ?? '').matchAll(marked)) {
+			for (const word of m[1].toLowerCase().split(/[^\p{L}\p{N}]+/u)) if (word) found.add(word);
+		}
+		return [...found];
+	});
+
+	$effect(() => {
+		void innerH;
+		const list = bodyEl?.querySelector('.doc-editor > .editor > .block-list');
+		if (!list || !words.length || !('highlights' in CSS)) return;
+		const marks = CSS.highlights.get('feed-search') ?? new Highlight();
+		CSS.highlights.set('feed-search', marks);
+		const escaped = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+		const finder = new RegExp(`(?<![\\p{L}\\p{N}])(?:${escaped})(?![\\p{L}\\p{N}])`, 'giu');
+		const ranges: Range[] = [];
+		const walker = document.createTreeWalker(list, NodeFilter.SHOW_TEXT);
+		for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+			for (const m of (node.nodeValue ?? '').matchAll(finder)) {
+				const range = document.createRange();
+				range.setStart(node, m.index);
+				range.setEnd(node, m.index + m[0].length);
+				ranges.push(range);
+				marks.add(range);
+			}
+		}
+		return () => {
+			for (const range of ranges) marks.delete(range);
+		};
+	});
 </script>
 
 <article
@@ -129,6 +166,7 @@
 					{settings}
 					flow
 					barHeader
+					titleMarks={active ? undefined : hit?.match_indices}
 					findBar={false}
 					{autofocus}
 					readOnly={!active}
@@ -158,7 +196,12 @@
 			>
 				<SquareArrowOutUpRight size={14} strokeWidth={1.75} />
 			</button>
-			<button type="button" title="Open" aria-label="Open" onclick={() => onOpen?.(row.id)}>
+			<button
+				type="button"
+				title="Open here"
+				aria-label="Open here"
+				onclick={() => onOpen?.(row.id)}
+			>
 				<TextCursor size={14} strokeWidth={1.75} />
 			</button>
 		</div>
@@ -208,6 +251,10 @@
 
 	.body :global(.block-host[data-feed-trail]) {
 		display: none;
+	}
+
+	.body :global(.block-list::highlight(feed-search)) {
+		background: var(--search-mark-bg, rgba(255, 200, 0, 0.35));
 	}
 
 	.body.clamped {

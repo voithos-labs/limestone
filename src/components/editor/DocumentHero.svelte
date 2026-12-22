@@ -15,6 +15,7 @@
 </script>
 
 <script lang="ts">
+	import { highlightTitle } from '#lib/util/dom.js';
 	import { invoke } from '@tauri-apps/api/core';
 	import { reportError, type ReportError } from '#lib/overlays.svelte.js';
 	import { moveNote } from '#lib/views/move.svelte.js';
@@ -90,6 +91,7 @@
 		onError = reportError,
 		extra,
 		bar = false,
+		titleMarks = [],
 		showSync = false
 	}: {
 		handle: AnyDoc;
@@ -115,6 +117,7 @@
 		/** extra items for the end of the meta row, like a pdf's edition chip */
 		extra?: Snippet;
 		bar?: boolean;
+		titleMarks?: number[];
 		showSync?: boolean;
 	} = $props();
 
@@ -686,7 +689,10 @@
 			<div class="title-line" bind:clientWidth={lineWidth}>
 				<span class="title-left">
 					<span class="title-field">
-						<span class="title-ghost" bind:offsetWidth={titleWidth}>{title || ' '}</span>
+						<span class="title-ghost" class:marked={titleMarks.length} bind:offsetWidth={titleWidth}
+							>{#if titleMarks.length}{@html highlightTitle(title, titleMarks)}{:else}{title ||
+									' '}{/if}</span
+						>
 						<input
 							class="title-input"
 							class:invalid={titleTaken || titleIllegal}
@@ -1111,6 +1117,17 @@
 	.title-ghost {
 		white-space: pre;
 		visibility: hidden;
+	}
+
+	.title-ghost.marked {
+		visibility: visible;
+		color: transparent;
+	}
+
+	.title-ghost :global(mark) {
+		background: var(--search-mark-bg, rgba(255, 200, 0, 0.35));
+		color: transparent;
+		border-radius: 2px;
 	}
 
 	.title-input {

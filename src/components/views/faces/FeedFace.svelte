@@ -185,6 +185,7 @@
 	{#each cards as row, i (row.id)}
 		<FeedCard
 			{row}
+			hit={rows.searchHits[row.id]}
 			warm={warmFor(row.id, i)}
 			{editor}
 			{settings}
