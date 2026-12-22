@@ -20,7 +20,7 @@
 		Plus,
 		TextSearch,
 		GripVertical,
-		House,
+		LayoutGridCircles,
 		TextAlignStart,
 		Pin,
 		PinOff,
@@ -89,7 +89,7 @@
 			},
 			{
 				label: 'Home',
-				icon: House,
+				icon: LayoutGridCircles,
 				action: () => editor.showPlace(TabState.forHome()),
 				aux: {
 					icon: SquareArrowOutUpRight,
@@ -378,7 +378,7 @@
 	{:else if d.origin.type === 'new'}
 		<Bookmark size={13} />
 	{:else if d.origin.type === 'home'}
-		<House size={13} />
+		<LayoutGridCircles size={13} />
 	{:else if d.origin.type === 'shared'}
 		<Users size={13} />
 	{:else if d.origin.type === 'licenses'}
@@ -391,7 +391,13 @@
 	<span class="tab-label">{d.origin.type === 'new' ? 'New project' : d.title}</span>
 {/snippet}
 
-<nav class="nav-bar" class:mac={isMac} class:railed={rail && !isMac} onmousedown={handleDrag} bind:this={navEl}>
+<nav
+	class="nav-bar"
+	class:mac={isMac}
+	class:railed={rail && !isMac}
+	onmousedown={handleDrag}
+	bind:this={navEl}
+>
 	{#each session.editors as ed, s (ed)}
 		{@const pinnedCount = ed.pinnedCount}
 		{@const shownPlace = ed.focusedTab?.place ? ed.focusedTab : null}
@@ -436,7 +442,7 @@
 								<ShownIcon size={14} />
 							{/if}
 						{:else if shownPlace?.origin.type === 'home'}
-							<House size={14} />
+							<LayoutGridCircles size={14} />
 						{:else if shownPlace?.origin.type === 'shared'}
 							<Users size={14} />
 						{:else if shownPlace?.origin.type === 'markdown'}

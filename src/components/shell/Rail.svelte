@@ -11,7 +11,7 @@
 	import Avatar from '../ui/Avatar.svelte';
 	import {
 		GripVertical,
-		House,
+		LayoutGridCircles,
 		Users,
 		FolderInput,
 		Plus,
@@ -123,7 +123,7 @@
 			tabindex="-1"
 			onclick={() => show(TabState.forHome())}
 		>
-			<House size={16} />
+			<LayoutGridCircles size={16} />
 			{#if shown === 'home'}<span class="notch"></span>{/if}
 		</button>
 		<button
@@ -299,7 +299,9 @@
 		width: 12px;
 		height: 64px;
 		background: var(--color-surface);
-		clip-path: path('M0 11.67 H2 A5 5 0 0 0 4.5 16 A5 5 0 0 1 7 20.33 V43.67 A5 5 0 0 1 4.5 48 A5 5 0 0 0 2 52.33 H0 Z');
+		clip-path: path(
+			'M0 11.67 H2 A5 5 0 0 0 4.5 16 A5 5 0 0 1 7 20.33 V43.67 A5 5 0 0 1 4.5 48 A5 5 0 0 0 2 52.33 H0 Z'
+		);
 		pointer-events: none;
 	}
 

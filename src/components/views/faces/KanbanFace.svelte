@@ -992,6 +992,10 @@
 				break;
 		}
 	}
+
+	export function reload() {
+		void rows.load(true);
+	}
 </script>
 
 {#if rows.error}

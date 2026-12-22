@@ -1,8 +1,11 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { ChevronDown } from '@lucide/svelte';
+	import Menu from '../ui/Menu.svelte';
 	import { tagIcon } from '#lib/views/filterDisplay.js';
 	import type View from '#lib/models/View.svelte.js';
 	import type { ViewFace, ViewField } from '#lib/models/View.svelte.js';
+	import { fieldLabel } from '#lib/views/fieldValue.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
 
 	let { view, face, field }: { view: View; face: ViewFace; field: ViewField } = $props();
@@ -10,9 +13,24 @@
 	type Chip = { value: string; label: string; n: number };
 	let chips: Chip[] = $state([]);
 	const selected = $derived((view.state.quick_value as string | undefined) ?? null);
+	let total = $state(0);
+	let open = $state(false);
+	let anchor: HTMLElement | null = $state(null);
+	const current = $derived(chips.find((c) => c.value === selected) ?? null);
+	const items = $derived([
+		{ value: '', label: 'All', hint: String(total) },
+		{ kind: 'divider' as const },
+		...chips.map((c) => ({
+			value: c.value,
+			label: c.label,
+			hint: String(c.n),
+			icon: field.type === 'tags' ? tagIcon(c.value) : undefined
+		}))
+	]);
 
-	async function load() {
+	export async function load() {
 		try {
+			total = await view.countMembers({ face });
 			const counts = await view.countValues(field, { face });
 			const options = ((field.config?.options ?? []) as { value: string }[]).map((o) => o.value);
 			const rank = (v: string) => {
@@ -44,84 +62,57 @@
 		untrack(load);
 	});
 	$effect(() => onSourceReconciled(load));
-
-	function onWheel(e: WheelEvent) {
-		const el = e.currentTarget as HTMLElement;
-		if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
-		el.scrollLeft += e.deltaY;
-		e.preventDefault();
-	}
 </script>
 
 {#if chips.length > 0}
-	<div class="chips" onwheel={onWheel}>
-		<button
-			class="chip"
-			class:on={!selected}
-			type="button"
-			onclick={() => (view.state.quick_value = null)}
-		>
-			all
-		</button>
-		{#each chips as c (c.value)}
-			<button
-				class="chip"
-				class:on={selected === c.value}
-				type="button"
-				onclick={() => (view.state.quick_value = selected === c.value ? null : c.value)}
-			>
-				{#if field.type === 'tags'}{@const TagIcon = tagIcon(c.value)}<TagIcon
-						size={11}
-						strokeWidth={2}
-					/>{/if}{c.label}
-				<span class="n">{c.n}</span>
-			</button>
-		{/each}
-	</div>
+	<button
+		class="chip"
+		class:on={!!current}
+		type="button"
+		title="Filter by {fieldLabel(field)}"
+		bind:this={anchor}
+		onclick={() => (open = !open)}
+	>
+		{current?.label ?? 'All'}
+		<span class="n">{current?.n ?? total}</span>
+		<ChevronDown size={12} strokeWidth={2} />
+	</button>
+	<Menu
+		bind:open
+		{anchor}
+		{items}
+		selected={selected ?? ''}
+		onSelect={(v) => {
+			view.state.quick_value = v || null;
+			open = false;
+		}}
+		minWidth={170}
+	/>
 {/if}
 
 <style>
-	.chips {
-		display: flex;
-		flex-wrap: nowrap;
-		gap: 6px;
-		margin: -6px 24px 14px 0;
-		overflow-x: auto;
-		scrollbar-width: none;
-		font-family: var(--font-ui);
-	}
-
-	.chips::-webkit-scrollbar {
-		display: none;
-	}
-
 	.chip {
 		display: inline-flex;
 		align-items: center;
 		flex-shrink: 0;
 		gap: 4px;
-		height: 24px;
-		padding: 0 9px;
+		height: 28px;
+		padding: 0 4px 0 8px;
 		border: none;
-		border-radius: 6px;
-		background: var(--chip-bg);
-		font: inherit;
-		font-size: 12px;
+		background: transparent;
+		font-family: var(--font-ui);
+		font-size: 13px;
 		line-height: 1.45;
 		color: var(--color-ui-muted);
 		cursor: pointer;
-		transition:
-			background-color 100ms ease,
-			color 100ms ease;
+		transition: color 100ms ease;
 	}
 
 	.chip:hover {
-		background: var(--chip-bg-hover);
 		color: var(--color-text-secondary);
 	}
 
 	.chip.on {
-		background: var(--accent-a14);
 		color: var(--color-accent);
 	}
 

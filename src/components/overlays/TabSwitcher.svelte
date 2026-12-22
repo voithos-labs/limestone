@@ -6,7 +6,7 @@
 	import {
 		CircleUser,
 		FolderInput,
-		House,
+		LayoutGridCircles,
 		Plus,
 		Scale,
 		Settings,
@@ -22,7 +22,7 @@
 	const ICONS = {
 		markdown: TextAlignStart,
 		pdf: PdfIcon,
-		home: House,
+		home: LayoutGridCircles,
 		shared: Users,
 		new: Plus,
 		licenses: Scale

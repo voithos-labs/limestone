@@ -19,7 +19,8 @@
 		editor,
 		settings,
 		onOpenRow,
-		scope = null
+		scope = null,
+		composer = true
 	}: {
 		view: View;
 		face: ViewFace;
@@ -27,6 +28,7 @@
 		settings: SettingsState;
 		onOpenRow?: (rowId: string, newTab?: boolean | 'side') => void;
 		scope?: FilterNode | null;
+		composer?: boolean;
 	} = $props();
 
 	const colorField = $derived.by(() => {
@@ -198,6 +200,10 @@
 	function onKey(e: KeyboardEvent) {
 		if (e.key === 'Escape' && activeId) activeId = null;
 	}
+
+	export function reload() {
+		void rows.load(true);
+	}
 </script>
 
 {#if rows.error}
@@ -205,7 +211,7 @@
 {/if}
 
 <div class="feed-face" onkeydown={onKey} role="presentation">
-	{#if !rows.query || drafting}
+	{#if composer && (!rows.query || drafting)}
 		<div class="composer">
 			<input
 				class="draft-title"

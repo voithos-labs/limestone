@@ -35,7 +35,6 @@
 	import SourceDialog from '../dialogs/SourceDialog.svelte';
 	import Doc from '#lib/models/Doc.js';
 	import ViewHeader from '../views/ViewHeader.svelte';
-	import QuickFilterBar from '../views/QuickFilterBar.svelte';
 	import JournalFace from '../views/faces/JournalFace.svelte';
 	import ListFace from '../views/faces/ListFace.svelte';
 	import MasonryFace from '../views/faces/MasonryFace.svelte';
@@ -55,7 +54,9 @@
 	import DocumentEditor from '../editor/DocumentEditor.svelte';
 	import FeedFace from '../views/faces/FeedFace.svelte';
 	import { FilePlus, FolderPlus, Settings, SquareCheck } from '@lucide/svelte';
-	import NewFab, { fabContextMenu } from '../views/NewFab.svelte';
+	import { readInk } from '#lib/util/coverInk.js';
+	import { appDataDir } from '@tauri-apps/api/path';
+	import { fabContextMenu } from '../views/NewFab.svelte';
 	import { createInView } from '#lib/views/FaceRows.svelte.js';
 
 	let {
@@ -310,6 +311,7 @@
 	}
 
 	function bodyScroll() {
+		scrolled = (bodyEl?.scrollTop ?? 0) > 52;
 		if (restoreTarget !== null || !tab || !bodyEl) return;
 		scrollSeen = bodyEl.scrollTop;
 		if (scrollSaveTimer) return;
@@ -362,12 +364,10 @@
 	const coverGeo = $derived(parseCover(view.cover));
 
 	let coverUrl = $state('');
-	let coverReady = $state(false);
 	$effect(() => {
 		const cover = view.cover;
 		if (!cover) {
 			coverUrl = '';
-			coverReady = false;
 			return;
 		}
 		const { ref } = parseCover(cover);
@@ -644,7 +644,6 @@
 	});
 
 	let newFolderOpen = $state(false);
-	let fabEl: HTMLButtonElement | null = $state(null);
 
 	const fabItems = $derived.by(() => {
 		const todo = { value: 'new-todo', label: 'New todo', icon: SquareCheck };
@@ -666,6 +665,63 @@
 	);
 
 	const fabShown = $derived(showNewFab && !docked && canAdd && fabItems.length > 0);
+
+	const canNote = $derived(showNewFab && canAdd && fabItems.length > 0);
+	const coverShown = $derived(!!view.cover && !view.coverHidden && !!coverUrl);
+	const covered = $derived(coverShown && !openDocId);
+	let scrolled = $state(false);
+	let faceView: { reload(): unknown } | null = $state(null);
+	let bodyWidth = $state(0);
+	let probe: HTMLImageElement | null = $state.raw(null);
+	let ink = $state('');
+	let endInk = $state('');
+	let midInk = $state('');
+	let dim = $state(0);
+
+	$effect(() => {
+		const ref = covered && coverGeo.ref;
+		const url = coverUrl;
+		probe = null;
+		if (!ref) return;
+		let stale = false;
+		const src = coverSourceId
+			? Promise.resolve(url)
+			: appDataDir().then((dir) => convertFileSrc(`${dir}/assets/${ref}`));
+		void src
+			.then(async (s) => {
+				const img = new Image();
+				img.crossOrigin = 'anonymous';
+				img.src = s;
+				await img.decode();
+				if (!stale) probe = img;
+			})
+			.catch((e) => console.error('cover brightness unread', e));
+		return () => (stale = true);
+	});
+
+	$effect(() => {
+		void [bodyWidth, view.slug, scrolled, activeFace?.id];
+		const { x, y, z } = coverGeo;
+		const img = probe;
+		if (untrack(() => scrolled)) return;
+		const box = bodyEl?.querySelector('.one-cover')?.getBoundingClientRect();
+		if (!img || !box) {
+			ink = '';
+			endInk = '';
+			midInk = '';
+			dim = 0;
+			return;
+		}
+		const surface = getComputedStyle(bodyEl!).getPropertyValue('--color-surface');
+		const read = (part: string) => {
+			const b = bodyEl!.querySelector(part)?.getBoundingClientRect();
+			return b?.width ? readInk(img, box, b, x, y, z, 4.5, surface) : null;
+		};
+		const parts = ['.one .title-inline', '.one .one-faces', '.one .side.end .more-btn'].map(read);
+		dim = Math.max(0, ...parts.map((p) => p?.dim ?? 0));
+		const pale = parts.find((p) => p?.dim)?.ink;
+		[ink, midInk, endInk] = parts.map((p) => pale ?? p?.ink ?? '');
+	});
 
 	async function newDoc(todo: boolean) {
 		try {
@@ -846,6 +902,10 @@
 		<div
 			class="view-body"
 			class:flow={bodyFlow}
+			bind:clientWidth={bodyWidth}
+			style:--bar-ink={ink || null}
+			style:--bar-end-ink={endInk || null}
+			style:--bar-mid-ink={midInk || 'var(--color-text-secondary)'}
 			class:restoring={restoringScroll}
 			bind:this={bodyEl}
 			onscroll={bodyScroll}
@@ -854,15 +914,14 @@
 				fabShown && fabContextMenu(e, fabItems, onFabSelect, '.view-chrome, .view-doc')}
 		>
 			<div class="view-chrome">
-				{#if view.cover && !view.coverHidden && coverUrl}
-					<div class="bar-cover" class:adjusting>
+				{#if covered}
+					<div class="one-cover" class:adjusting style:--dim={dim}>
 						<Cover
 							url={coverUrl}
 							x={coverGeo.x}
 							y={coverGeo.y}
 							z={coverGeo.z}
 							bind:adjusting
-							bind:ready={coverReady}
 							onSave={(x, y, z) => (view.cover = buildCover(coverGeo.ref, x, y, z))}
 						/>
 					</div>
@@ -875,7 +934,11 @@
 					{nav}
 					docTitle={openDocId ? docTitle : undefined}
 					onCloseDoc={() => (openDocId = null)}
-					overCover={!!view.cover && !view.coverHidden && !!coverUrl && coverReady}
+					{covered}
+					docked={scrolled}
+					{canNote}
+					noteScope={quickScope}
+					onFiled={() => faceView?.reload()}
 					onOpenNewTab={(id, name) => onOpenUnit(id, name, true)}
 					onOpenUnit={(id, name) => onOpenUnit(id, name)}
 					onShare={() => (shareOpen = true)}
@@ -904,12 +967,6 @@
 					{/if}
 				</div>
 			{:else}
-				{#if quickField && activeFace && activeFace.type !== 'journal' && activeFace.type !== 'doc'}
-					<div class="quick" class:board={activeFace.type === 'kanban'} class:column={columned}>
-						<QuickFilterBar {view} face={activeFace} field={quickField} />
-					</div>
-				{/if}
-
 				<div class="view-inner" class:board={activeFace?.type === 'kanban'} class:column={columned}>
 					{#if activeFace?.type === 'journal'}
 						<JournalFace
@@ -938,15 +995,43 @@
 							{dockTarget}
 						/>
 					{:else if activeFace?.type === 'list'}
-						<ListFace {view} face={activeFace} scope={quickScope} {onOpenRow} />
+						<ListFace
+							bind:this={faceView}
+							{view}
+							face={activeFace}
+							scope={quickScope}
+							{onOpenRow}
+						/>
 					{:else if activeFace?.type === 'masonry'}
-						<MasonryFace {view} face={activeFace} scope={quickScope} {onOpenRow} />
+						<MasonryFace
+							bind:this={faceView}
+							{view}
+							face={activeFace}
+							scope={quickScope}
+							{onOpenRow}
+						/>
 					{:else if activeFace?.type === 'feed'}
-						<FeedFace {view} face={activeFace} scope={quickScope} {onOpenRow} {editor} {settings} />
+						<FeedFace
+							bind:this={faceView}
+							composer={!canNote}
+							{view}
+							face={activeFace}
+							scope={quickScope}
+							{onOpenRow}
+							{editor}
+							{settings}
+						/>
 					{:else if activeFace?.type === 'kanban'}
-						<KanbanFace {view} face={activeFace} scope={quickScope} {onOpenRow} />
+						<KanbanFace
+							bind:this={faceView}
+							{view}
+							face={activeFace}
+							scope={quickScope}
+							{onOpenRow}
+						/>
 					{:else if activeFace?.type === 'dashboard'}
 						<DashboardFace
+							bind:this={faceView}
 							{view}
 							face={activeFace}
 							scope={quickScope}
@@ -955,7 +1040,13 @@
 							onMakeProject={(id, name) => openProjectSetup(editor, { id, name }, tab)}
 						/>
 					{:else if activeFace}
-						<ListFace {view} face={activeFace} scope={quickScope} {onOpenRow} />
+						<ListFace
+							bind:this={faceView}
+							{view}
+							face={activeFace}
+							scope={quickScope}
+							{onOpenRow}
+						/>
 					{/if}
 				</div>
 			{/if}
@@ -968,10 +1059,6 @@
 		<div bind:this={dockTarget}></div>
 
 		<ScrollThumb scroller={bodyEl} top={63} />
-
-		{#if fabShown}
-			<NewFab items={fabItems} onSelect={onFabSelect} bind:el={fabEl} />
-		{/if}
 	{/if}
 </div>
 
@@ -1026,6 +1113,7 @@
 	}
 
 	.view-body {
+		position: relative;
 		flex: 1;
 		min-height: 0;
 		display: flex;
@@ -1069,8 +1157,7 @@
 		padding: 16px 24px 72px;
 	}
 
-	.view-inner.column,
-	.quick.column {
+	.view-inner.column {
 		max-width: var(--view-max-width, 1000px);
 		margin-inline: auto;
 	}
@@ -1092,54 +1179,27 @@
 	}
 
 	.view-chrome {
-		position: sticky;
-		top: 0;
-		z-index: 10;
-		flex-shrink: 0;
-		padding: 11px 24px;
-		background: var(--color-surface);
-		border-bottom: 1px solid var(--color-bg);
+		display: contents;
 	}
 
-	.bar-cover {
+	.one-cover {
 		position: absolute;
-		inset: 0 0 0 auto;
-		width: min(55%, 640px);
-		opacity: 0.5;
+		inset: 2px 2px auto;
+		height: 118px;
+		border-radius: 6px;
+		overflow: hidden;
+	}
+
+	.one-cover::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		background: rgba(0, 0, 0, var(--dim, 0));
 		pointer-events: none;
-		--cover-mask: linear-gradient(to right, transparent, #000 85%);
-		--cover-controls-align: center;
 	}
 
-	:global(:root[data-theme-type='light']) .bar-cover:not(.adjusting) {
-		opacity: 0.85;
-		mix-blend-mode: multiply;
-		filter: saturate(0.8);
-	}
-
-	.bar-cover.adjusting {
-		z-index: 2;
-		opacity: 1;
-		pointer-events: auto;
-	}
-
-	.view-chrome :global(.filter-bar) {
-		position: relative;
-		margin-right: -10px;
-		margin-bottom: 0;
-		gap: 10px;
-	}
-
-	.quick {
-		padding: 30px 24px 0 48px;
-	}
-
-	.quick.board {
-		padding-left: 24px;
-	}
-
-	.quick + .view-inner {
-		padding-top: 0;
+	.one-cover.adjusting {
+		z-index: 12;
 	}
 
 	.view-doc {

@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { flip } from 'svelte/animate';
 	import {
 		ChevronDown,
+		SlidersHorizontal,
 		Columns3,
 		List,
 		Rows3,
@@ -33,7 +34,19 @@
 	import Menu from '../ui/Menu.svelte';
 	import { dashboardSections, DASH_SECTION_LABEL } from '#lib/views/project.svelte.js';
 
-	let { view, face }: { view: View; face: ViewFace } = $props();
+	let {
+		view,
+		face,
+		pills = false,
+		middle,
+		options
+	}: {
+		view: View;
+		face: ViewFace;
+		pills?: boolean;
+		middle?: Snippet;
+		options?: Snippet<[() => void]>;
+	} = $props();
 
 	const faceIcon = getFaceIcon;
 	const SwitchIcon = $derived(faceIcon(face));
@@ -399,11 +412,41 @@
 	});
 </script>
 
-<button class="face-switch" type="button" bind:this={anchorEl} onclick={() => (open = !open)}>
-	<SwitchIcon size={15} strokeWidth={1.75} />
-	<span>{face.label}</span>
-	<ChevronDown size={13} strokeWidth={2} />
-</button>
+{#if pills}
+	<div class="face-pills">
+		{#each view.faces as f (f.id)}
+			<button
+				class="face-pill"
+				class:on={f.id === face.id}
+				type="button"
+				aria-pressed={f.id === face.id}
+				onclick={() => (view.state.active_face_id = f.id)}
+			>
+				{f.label}
+			</button>
+		{/each}
+	</div>
+	<span class="pill-split"></span>
+	{@render middle?.()}
+	<button
+		class="face-pill tune"
+		class:on={open}
+		type="button"
+		title="Layout options"
+		aria-label="Layout options"
+		bind:this={anchorEl}
+		onclick={() => (open = !open)}
+	>
+		<SlidersHorizontal size={15} strokeWidth={1.75} />
+	</button>
+{:else}
+	<button class="face-switch" type="button" bind:this={anchorEl} onclick={() => (open = !open)}>
+		<SwitchIcon size={15} strokeWidth={1.75} />
+		<span>{face.label}</span>
+		<ChevronDown size={13} strokeWidth={2} />
+	</button>
+	{@render middle?.()}
+{/if}
 
 {#if open}
 	<div
@@ -533,6 +576,8 @@
 			<span class="face-scope-name">{face.label}</span>
 			<span class="face-scope-tag">Options</span>
 		</div>
+
+		{@render options?.(() => (open = false))}
 
 		{#if target.type === 'dashboard'}
 			<button
@@ -683,6 +728,52 @@
 	.face-switch :global(svg) {
 		flex-shrink: 0;
 		color: var(--color-ui-muted);
+	}
+
+	.face-pills {
+		display: flex;
+		gap: 2px;
+		min-width: 0;
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+
+	.face-pill {
+		display: inline-flex;
+		align-items: center;
+		flex-shrink: 0;
+		height: 28px;
+		padding: 0 12px;
+		border: none;
+		border-radius: 999px;
+		background: transparent;
+		color: var(--color-ui-muted);
+		font-family: var(--font-ui);
+		font-size: 13px;
+		cursor: pointer;
+	}
+
+	.face-pill:hover {
+		color: var(--color-text-primary);
+	}
+
+	.face-pill.on {
+		background: var(--chip-bg-hover);
+		color: var(--color-text-primary);
+	}
+
+	.face-pill.tune {
+		justify-content: center;
+		width: 28px;
+		padding: 0;
+	}
+
+	.pill-split {
+		flex-shrink: 0;
+		margin-left: -4px;
+		width: 1px;
+		height: 16px;
+		background: var(--color-border);
 	}
 
 	.pop {

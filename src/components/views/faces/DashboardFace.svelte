@@ -426,6 +426,10 @@
 		window.removeEventListener('pointermove', onDragMove);
 		window.removeEventListener('pointerup', onDragUp);
 	}
+
+	export function reload() {
+		recount++;
+	}
 </script>
 
 <div class="dash" bind:this={dashEl}>

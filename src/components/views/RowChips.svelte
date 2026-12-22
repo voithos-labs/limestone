@@ -110,9 +110,7 @@
 			{/if}
 			{#if f.type === 'boolean'}
 				<span class="box" class:on={has}><Check size={10} strokeWidth={3} /></span>
-			{:else if !has && !isStatusField(f)}
-				{#if f.type !== 'tags'}<span class="none">—</span>{/if}
-			{:else if compact && isDate(f)}
+			{:else if compact && has && isDate(f)}
 				{formatDateCompact(
 					f.type === 'created_at'
 						? row.created_at
@@ -120,7 +118,7 @@
 							? row.updated_at
 							: (rawStatefulValue(row, f) as string)
 				)}
-			{:else}
+			{:else if has || isStatusField(f)}
 				<CellValue field={f} {row} sources={rows.sources} {tags} />
 			{/if}
 		</span>
@@ -237,12 +235,8 @@
 		font-size: 12px;
 	}
 
-	.prefix.label::after {
+	.value:not(.empty) .prefix.label::after {
 		content: ':';
-	}
-
-	.none {
-		color: var(--color-ui-muted);
 	}
 
 	.box {

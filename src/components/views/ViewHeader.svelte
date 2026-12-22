@@ -46,17 +46,21 @@
 		SquareArrowOutUpRight,
 		BetweenHorizontalStart,
 		BetweenVerticalEnd,
-		Palette
+		Palette,
+		PenLine
 	} from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
 	import { ctxMenu } from '#lib/overlays.svelte.js';
 	import { canMoveInto, isMove, moveInto, movingNow, readMove } from '#lib/views/move.svelte.js';
 	import { nameGuard, type NameKind } from '#lib/util/paths.js';
 	import JournalDays from './JournalDays.svelte';
+	import NoteBar from './NoteBar.svelte';
+	import QuickFilterBar from './QuickFilterBar.svelte';
+	import type { FilterNode } from '#lib/models/View.svelte.js';
+	import { isDerived } from '#lib/models/View.svelte.js';
 
 	let {
 		view,
-		hasCover = false,
 		docPicker,
 		onMore,
 		onShare,
@@ -66,10 +70,13 @@
 		nav,
 		docTitle,
 		onCloseDoc,
-		overCover = false
+		covered = false,
+		docked = false,
+		canNote = false,
+		noteScope = null,
+		onFiled
 	}: {
 		view: View;
-		hasCover?: boolean;
 		docPicker?: DocPicker;
 		onMore?: (anchor: HTMLElement) => void;
 		onShare?: () => void;
@@ -79,7 +86,11 @@
 		nav?: { back?: NavStep; forward?: NavStep };
 		docTitle?: string;
 		onCloseDoc?: () => void;
-		overCover?: boolean;
+		covered?: boolean;
+		docked?: boolean;
+		canNote?: boolean;
+		noteScope?: FilterNode | null;
+		onFiled?: () => unknown;
 	} = $props();
 
 	type NavStep = { label: string; go: () => void };
@@ -90,6 +101,34 @@
 		view.faces.find((f) => f.id === view.state.active_face_id) ?? view.faces[0]
 	);
 	let barW = $state(0);
+
+	let searching = $state(untrack(() => !!view.state.search));
+	let quickBar: QuickFilterBar | null = $state(null);
+	const quickField = $derived(view.quickFilterField(activeFace));
+	const filterCount = $derived(
+		view.filter.children.length + (activeFace?.additive_filter.children.length ?? 0)
+	);
+
+	let noteFieldsEl: HTMLButtonElement | null = $state(null);
+	let noteFieldsOpen = $state(false);
+	const noteable = $derived(view.ownFields.filter((f) => !isDerived(f.type) && f.type !== 'tags'));
+	const noteFieldIds = $derived.by(() => {
+		const chosen = view.state.note_fields as string[] | undefined;
+		if (chosen) return chosen;
+		const lead = [groupById, quickField?.id];
+		return [...noteable]
+			.sort((a, b) => Number(lead.includes(b.id)) - Number(lead.includes(a.id)))
+			.slice(0, 3)
+			.map((f) => f.id);
+	});
+	const noteFields = $derived(noteable.filter((f) => noteFieldIds.includes(f.id)));
+	const noteTo = $derived({ view, face: activeFace, scope: noteScope, fields: noteFields });
+
+	function toggleNoteField(id: string) {
+		view.state.note_fields = noteFieldIds.includes(id)
+			? noteFieldIds.filter((x) => x !== id)
+			: [...noteFieldIds, id];
+	}
 
 	// ── Fields (columns shown in the active face; a journal's body is the face) ───
 	const fieldTarget = $derived(
@@ -132,47 +171,7 @@
 	const picking = $derived(activeFace?.type === 'doc' ? docPicker : undefined);
 
 	let searchChipEl: HTMLElement | null = $state(null);
-	let barEl: HTMLDivElement | null = $state(null);
-	let searchBalance = $state(0);
 
-	function balanceSearch() {
-		const bar = barEl;
-		const chip = searchChipEl;
-		const spacer = chip?.nextElementSibling;
-		if (!bar || !chip || !spacer) return;
-		const box = bar.getBoundingClientRect();
-		const inFlow = (el: Element | null, step: (el: Element) => Element | null) => {
-			while (el && ['fixed', 'absolute'].includes(getComputedStyle(el).position)) el = step(el);
-			return el;
-		};
-		const prev = inFlow(chip.previousElementSibling, (el) => el.previousElementSibling);
-		const next = inFlow(spacer.nextElementSibling, (el) => el.nextElementSibling);
-		const before = prev?.getBoundingClientRect().right ?? box.left;
-		const after = next?.getBoundingClientRect().left ?? box.right;
-		searchBalance = Math.max(0, Math.round(before - box.left - (box.right - after)));
-	}
-
-	$effect(() => {
-		const bar = barEl;
-		if (!bar || !searchChipEl) return;
-		const sizes = new ResizeObserver(balanceSearch);
-		const watch = () => {
-			sizes.disconnect();
-			sizes.observe(bar);
-			for (const child of bar.children) {
-				if (child !== searchChipEl && !child.classList.contains('search-balance')) {
-					sizes.observe(child);
-				}
-			}
-		};
-		const kids = new MutationObserver(watch);
-		kids.observe(bar, { childList: true });
-		watch();
-		return () => {
-			sizes.disconnect();
-			kids.disconnect();
-		};
-	});
 	$effect(() => {
 		if (picking) picking.anchor = searchChipEl;
 	});
@@ -255,6 +254,14 @@
 	let filtersEl: HTMLButtonElement | null = $state(null);
 	let filtersPopEl: HTMLDivElement | null = $state(null);
 	let filtersOpen = $state(false);
+	let filtersPart: 'filters' | 'sort' = $state('filters');
+
+	function openPart(part: 'filters' | 'sort', e: MouseEvent) {
+		const el = e.currentTarget as HTMLButtonElement;
+		filtersOpen = !(filtersOpen && filtersEl === el);
+		filtersEl = el;
+		filtersPart = part;
+	}
 
 	// ── Sort: lives with the filters, it's the same question (what rows, in what order) ──
 	const sortTarget = $derived(
@@ -664,34 +671,11 @@
 		aria-label="More"
 		onclick={(e) => onMore?.(e.currentTarget as HTMLElement)}
 	>
-		{#if overCover}
-			<span class="more-dots"><i></i><i></i><i></i></span>
-		{:else}
-			<EllipsisVertical size={16} />
-		{/if}
+		<EllipsisVertical size={16} />
 	</button>
 {/snippet}
 
-{#snippet actionButton()}
-	{#if view.temporary && !view.unit}
-		{@render saveButton()}
-	{:else if !hasCover && !view.builtin}
-		{@render moreButton()}
-	{/if}
-{/snippet}
-
-{#if hasCover}
-	<header class="view-header has-cover">
-		<div class="title-block on-cover">
-			{@render titleBlock()}
-		</div>
-		{@render actionButton()}
-	</header>
-{/if}
-
-<EmojiPicker bind:open={emojiOpen} anchor={emojiAnchor} onPick={setEmoji} />
-
-<div class="filter-bar" class:covered={hasCover} bind:this={barEl} bind:clientWidth={barW}>
+{#snippet arrows()}
 	{#if nav}
 		<button
 			class="nav-arrow"
@@ -713,258 +697,335 @@
 		>
 			<ArrowRight size={14} strokeWidth={1.75} />
 		</button>
-		<span class="nav-sep"></span>
 	{/if}
-	{#if !hasCover}
-		<div class="title-inline">
-			{@render titleBlock()}
-		</div>
-		{#if docTitle === undefined}
-			<div class="title-divider"></div>
-		{/if}
-	{/if}
+{/snippet}
 
-	{#if docTitle !== undefined}
-		<span class="bar-space"></span>
-	{:else}
-		<FaceSwitcher {view} face={activeFace} />
-
-		{#if activeFace?.type === 'journal'}
-			<JournalDays face={activeFace} collapsed={barW > 0 && barW < 760} />
-		{/if}
-
-		{#if fieldTarget}
-			<button
-				class="collapse-toggle"
-				type="button"
-				aria-label="Fields"
-				title="Fields"
-				bind:this={fieldsEl}
-				onclick={() => {
-					if (['list', 'kanban', 'masonry'].includes(fieldTarget.type)) arrangeOpen = true;
-					else fieldsOpen = !fieldsOpen;
-				}}
-			>
-				<Columns3Cog size={16} strokeWidth={1.75} />
-			</button>
-			<ViewManageMenu
-				bind:open={fieldsOpen}
-				anchor={fieldsEl}
-				title={view.unit ? `${view.slug} fields` : 'Fields'}
-				fields={view.fields}
-				shownIds={fieldTarget.display_field_ids}
-				canAddFields={!view.temporary && !!view.unit}
-				canToggle={fieldTarget.type !== 'doc' && fieldTarget.type !== 'dashboard'}
-				onToggleVisible={toggleColumn}
-				onDelete={(id) => view.removeField(id)}
-				onAddField={addField}
-				onRename={renameField}
-			/>
-		{/if}
-
-		<button
-			class="collapse-toggle"
-			type="button"
-			aria-label="Filters"
-			title="Filters"
-			bind:this={filtersEl}
-			onclick={() => (filtersOpen = !filtersOpen)}
+{#snippet filtersPanel()}
+	{#if filtersOpen}
+		<div
+			class="pop filters-pop"
+			bind:this={filtersPopEl}
+			style:top="{filtersPos.top}px"
+			style:left="{filtersPos.left}px"
+			role="menu"
+			tabindex="-1"
 		>
-			<Funnel size={16} strokeWidth={1.75} />
-		</button>
-
-		{#if filtersOpen}
-			<div
-				class="pop filters-pop"
-				bind:this={filtersPopEl}
-				style:top="{filtersPos.top}px"
-				style:left="{filtersPos.left}px"
-				role="menu"
-				tabindex="-1"
-			>
+			{#if filtersPart === 'filters'}
 				<FilterEditor {view} filter={view.filter} label="Filters" showUnit />
-				{#if activeFace}
-					<div class="divider"></div>
-					<FilterEditor
-						{view}
-						filter={activeFace.additive_filter}
-						label="{activeFace.label} subfilters"
-						icon={getFaceIcon(activeFace)}
-					/>
-				{/if}
-				{#if sortTarget}
-					<div class="divider"></div>
-					<div class="sort-head">
-						<span class="sort-label"><ArrowDownUp size={12} strokeWidth={1.75} />Sort</span>
-						{#if sortKeys.length > 0 && !manualOrder && sortKeys.length < sortable}
-							<button
-								class="sort-add"
-								type="button"
-								aria-label="Then sort by"
-								title="Then by"
-								onclick={(e) => openSort(e, sortKeys.length)}
-							>
-								<Plus size={14} strokeWidth={2} />
+			{/if}
+			{#if activeFace && filtersPart === 'filters'}
+				<div class="divider"></div>
+				<FilterEditor
+					{view}
+					filter={activeFace.additive_filter}
+					label="{activeFace.label} subfilters"
+					icon={getFaceIcon(activeFace)}
+				/>
+			{/if}
+			{#if sortTarget && filtersPart === 'sort'}
+				<div class="sort-head">
+					<span class="sort-label"><ArrowDownUp size={12} strokeWidth={1.75} />Sort</span>
+					{#if sortKeys.length > 0 && !manualOrder && sortKeys.length < sortable}
+						<button
+							class="sort-add"
+							type="button"
+							aria-label="Then sort by"
+							title="Then by"
+							onclick={(e) => openSort(e, sortKeys.length)}
+						>
+							<Plus size={14} strokeWidth={2} />
+						</button>
+					{/if}
+				</div>
+				<div class="sort-list">
+					{#if sortKeys.length === 0}
+						<div class="sort-chip">
+							<button class="seg seg-field" type="button" onclick={(e) => openSort(e, 0)}>
+								<ArrowDownUp size={12} strokeWidth={2} />
+								<span class="seg-label">Default</span>
+								<ChevronDown size={11} strokeWidth={2} />
 							</button>
-						{/if}
-					</div>
-					<div class="sort-list">
-						{#if sortKeys.length === 0}
+						</div>
+					{:else}
+						{#each sortKeys as k, i (k.field_id)}
+							{@const Icon = sortIcon(k.field_id)}
 							<div class="sort-chip">
-								<button class="seg seg-field" type="button" onclick={(e) => openSort(e, 0)}>
-									<ArrowDownUp size={12} strokeWidth={2} />
-									<span class="seg-label">Default</span>
+								<button class="seg seg-field" type="button" onclick={(e) => openSort(e, i)}>
+									<Icon size={12} strokeWidth={2} />
+									<span class="seg-label">{sortName(k.field_id)}</span>
 									<ChevronDown size={11} strokeWidth={2} />
 								</button>
-							</div>
-						{:else}
-							{#each sortKeys as k, i (k.field_id)}
-								{@const Icon = sortIcon(k.field_id)}
-								<div class="sort-chip">
-									<button class="seg seg-field" type="button" onclick={(e) => openSort(e, i)}>
-										<Icon size={12} strokeWidth={2} />
-										<span class="seg-label">{sortName(k.field_id)}</span>
-										<ChevronDown size={11} strokeWidth={2} />
+								{#if k.field_id !== MANUAL_SORT}
+									<button
+										class="seg seg-dir"
+										type="button"
+										title={k.direction === 'asc' ? 'Ascending' : 'Descending'}
+										onclick={() => flipSort(i)}
+									>
+										{#if k.direction === 'asc'}
+											<ArrowUpAZ size={13} strokeWidth={1.75} />
+										{:else}
+											<ArrowDownAZ size={13} strokeWidth={1.75} />
+										{/if}
 									</button>
-									{#if k.field_id !== MANUAL_SORT}
-										<button
-											class="seg seg-dir"
-											type="button"
-											title={k.direction === 'asc' ? 'Ascending' : 'Descending'}
-											onclick={() => flipSort(i)}
-										>
-											{#if k.direction === 'asc'}
-												<ArrowUpAZ size={13} strokeWidth={1.75} />
-											{:else}
-												<ArrowDownAZ size={13} strokeWidth={1.75} />
-											{/if}
-										</button>
-										<button
-											class="seg seg-remove"
-											type="button"
-											aria-label="Remove sort"
-											onclick={() => removeSort(i)}
-										>
-											<X size={12} strokeWidth={2} />
-										</button>
-									{/if}
-								</div>
-							{/each}
-						{/if}
-					</div>
-				{/if}
-			</div>
-			<Menu
-				bind:open={sortOpen}
-				anchor={sortEl}
-				items={sortItems}
-				selectedValues={[sortKeys[sortAt]?.field_id ?? '']}
-				onSelect={setSortField}
-				minWidth={170}
-			/>
-		{/if}
+									<button
+										class="seg seg-remove"
+										type="button"
+										aria-label="Remove sort"
+										onclick={() => removeSort(i)}
+									>
+										<X size={12} strokeWidth={2} />
+									</button>
+								{/if}
+							</div>
+						{/each}
+					{/if}
+				</div>
+			{/if}
+		</div>
+		<Menu
+			bind:open={sortOpen}
+			anchor={sortEl}
+			items={sortItems}
+			selectedValues={[sortKeys[sortAt]?.field_id ?? '']}
+			onSelect={setSortField}
+			minWidth={170}
+		/>
+	{/if}
+{/snippet}
 
-		{#if groupTarget}
+{#snippet fieldsMenu()}
+	{#if fieldTarget}
+		<ViewManageMenu
+			bind:open={fieldsOpen}
+			anchor={fieldsEl}
+			title={view.unit ? `${view.slug} fields` : 'Fields'}
+			fields={view.fields}
+			shownIds={fieldTarget.display_field_ids}
+			canAddFields={!view.temporary && !!view.unit}
+			canToggle={fieldTarget.type !== 'doc' && fieldTarget.type !== 'dashboard'}
+			onToggleVisible={toggleColumn}
+			onDelete={(id) => view.removeField(id)}
+			onAddField={addField}
+			onRename={renameField}
+		/>
+	{/if}
+{/snippet}
+
+{#snippet groupMenu()}
+	<Menu
+		bind:open={groupOpen}
+		anchor={groupEl}
+		items={groupItems}
+		selected={groupById ?? ''}
+		onSelect={setGroup}
+		minWidth={170}
+	>
+		{#snippet header()}
+			<span class="menu-title">{groupTarget?.type === 'kanban' ? 'Columns' : 'Group by'}</span>
+		{/snippet}
+	</Menu>
+{/snippet}
+
+{#snippet colorMenu()}
+	<Menu
+		bind:open={colorOpen}
+		anchor={colorEl}
+		items={colorItems}
+		selected={colorById ?? ''}
+		onSelect={setColor}
+		minWidth={170}
+	>
+		{#snippet header()}
+			<span class="menu-title">Color by</span>
+		{/snippet}
+	</Menu>
+{/snippet}
+
+{#snippet searchChip()}
+	<label class="search-chip" bind:this={searchChipEl}>
+		<Search size={14} strokeWidth={1.75} />
+		<input
+			type="text"
+			class="search-input"
+			placeholder={picking ? 'Find a document' : 'Search'}
+			value={view.state.search ?? ''}
+			oninput={(e) => {
+				view.state.search = (e.currentTarget as HTMLInputElement).value;
+				if (picking) picking.open = true;
+			}}
+			onfocus={() => picking && (picking.open = true)}
+			onkeydown={onSearchKey}
+		/>
+		{#if view.state.search}
 			<button
-				class="collapse-toggle"
-				class:on={!!groupById}
+				class="search-clear"
 				type="button"
-				aria-label={groupTarget.type === 'kanban' ? 'Columns' : 'Group by'}
-				title={groupTarget.type === 'kanban' ? `Columns: ${groupLabel}` : `Group by: ${groupLabel}`}
-				bind:this={groupEl}
-				onclick={() => (groupOpen = !groupOpen)}
+				title="Clear"
+				onclick={() => (view.state.search = '')}
 			>
-				{#if groupTarget.type === 'kanban'}
-					<BetweenVerticalEnd size={16} strokeWidth={1.75} />
-				{:else}
-					<BetweenHorizontalStart size={16} strokeWidth={1.75} />
-				{/if}
+				<X size={12} strokeWidth={2} />
 			</button>
-			<Menu
-				bind:open={groupOpen}
-				anchor={groupEl}
-				items={groupItems}
-				selected={groupById ?? ''}
-				onSelect={setGroup}
-				minWidth={170}
-			>
-				{#snippet header()}
-					<span class="menu-title">{groupTarget.type === 'kanban' ? 'Columns' : 'Group by'}</span>
-				{/snippet}
-			</Menu>
 		{/if}
-
-		{#if colorTarget}
+		{#if picking}
 			<button
-				class="collapse-toggle"
-				class:on={!!colorById}
+				class="search-toggle"
 				type="button"
-				aria-label="Color by"
-				title={`Color by: ${colorLabel}`}
-				bind:this={colorEl}
-				onclick={() => (colorOpen = !colorOpen)}
-			>
-				<Palette size={16} strokeWidth={1.75} />
-			</button>
-			<Menu
-				bind:open={colorOpen}
-				anchor={colorEl}
-				items={colorItems}
-				selected={colorById ?? ''}
-				onSelect={setColor}
-				minWidth={170}
-			>
-				{#snippet header()}
-					<span class="menu-title">Color by</span>
-				{/snippet}
-			</Menu>
-		{/if}
-
-		<label class="search-chip" bind:this={searchChipEl}>
-			<Search size={14} strokeWidth={1.75} />
-			<input
-				type="text"
-				class="search-input"
-				placeholder={picking ? 'Find a document' : 'Search'}
-				value={view.state.search ?? ''}
-				oninput={(e) => {
-					view.state.search = (e.currentTarget as HTMLInputElement).value;
-					if (picking) picking.open = true;
+				aria-label="Browse documents"
+				onclick={(e) => {
+					e.preventDefault();
+					picking.open = !picking.open;
 				}}
-				onfocus={() => picking && (picking.open = true)}
-				onkeydown={onSearchKey}
-			/>
-			{#if view.state.search}
-				<button
-					class="search-clear"
-					type="button"
-					title="Clear"
-					onclick={() => (view.state.search = '')}
-				>
-					<X size={12} strokeWidth={2} />
-				</button>
-			{/if}
-			{#if picking}
-				<button
-					class="search-toggle"
-					type="button"
-					aria-label="Browse documents"
-					onclick={(e) => {
-						e.preventDefault();
-						picking.open = !picking.open;
-					}}
-				>
-					<ChevronDown size={13} strokeWidth={2} />
-				</button>
-			{/if}
-		</label>
-		<span class="search-balance" style:flex-basis="{searchBalance}px"></span>
-	{/if}
+			>
+				<ChevronDown size={13} strokeWidth={2} />
+			</button>
+		{/if}
+	</label>
+{/snippet}
 
-	{#if !hasCover && (!view.temporary || view.unit) && !view.builtin}
-		{@render moreButton()}
+{#snippet funnel()}
+	<button
+		class="funnel"
+		type="button"
+		aria-label="Filters"
+		title={filterCount > 0 ? `Filters (${filterCount} on)` : 'Filters'}
+		onmousedown={(e) => e.preventDefault()}
+		onclick={(e) => openPart('filters', e)}
+	>
+		<Funnel size={15} strokeWidth={1.75} />
+	</button>
+{/snippet}
+
+{#snippet option(
+	label: string,
+	Icon: typeof Funnel,
+	value: string,
+	run: (e: MouseEvent & { currentTarget: HTMLButtonElement }) => void
+)}
+	<button class="option" type="button" data-nav onclick={run}>
+		<Icon size={14} strokeWidth={1.75} />
+		<span>{label}</span>
+		<span class="option-value">{value}</span>
+		<ChevronRight size={13} strokeWidth={2} />
+	</button>
+{/snippet}
+
+{#snippet faceOptions(close: () => void)}
+	{#if fieldTarget}
+		{@render option('Fields', Columns3Cog, '', (e) => {
+			if (['list', 'kanban', 'masonry'].includes(fieldTarget.type)) {
+				arrangeOpen = true;
+				close();
+			} else {
+				fieldsEl = e.currentTarget;
+				fieldsOpen = !fieldsOpen;
+			}
+		})}
+		{@render fieldsMenu()}
 	{/if}
+	{#if sortTarget}
+		{@render option(
+			'Sort',
+			ArrowDownUp,
+			sortKeys.length ? sortName(sortKeys[0].field_id) : 'Default',
+			(e) => openPart('sort', e)
+		)}
+	{/if}
+	{#if groupTarget}
+		{@render option(
+			groupTarget.type === 'kanban' ? 'Columns' : 'Group by',
+			groupTarget.type === 'kanban' ? BetweenVerticalEnd : BetweenHorizontalStart,
+			groupLabel,
+			(e) => {
+				groupEl = e.currentTarget;
+				groupOpen = !groupOpen;
+			}
+		)}
+		{@render groupMenu()}
+	{/if}
+	{#if colorTarget}
+		{@render option('Color by', Palette, colorLabel, (e) => {
+			colorEl = e.currentTarget;
+			colorOpen = !colorOpen;
+		})}
+		{@render colorMenu()}
+	{/if}
+	{#if canNote && noteable.length}
+		{@render option('New note shows', PenLine, String(noteFields.length), (e) => {
+			noteFieldsEl = e.currentTarget;
+			noteFieldsOpen = !noteFieldsOpen;
+		})}
+		<Menu
+			bind:open={noteFieldsOpen}
+			anchor={noteFieldsEl}
+			items={fieldMenuEntries(noteable)}
+			multiple
+			selectedValues={noteFieldIds}
+			onSelect={toggleNoteField}
+			minWidth={170}
+			placement="right"
+		/>
+	{/if}
+{/snippet}
+
+<EmojiPicker bind:open={emojiOpen} anchor={emojiAnchor} onPick={setEmoji} />
+
+<div class="one" class:covered class:docked bind:clientWidth={barW}>
+	<div class="side">
+		{@render arrows()}
+	</div>
+	<div class="one-row">
+		<div class="title-inline">{@render titleBlock()}</div>
+		{#if docTitle === undefined}
+			<div class="one-faces">
+				<FaceSwitcher
+					{view}
+					face={activeFace}
+					pills={barW === 0 || barW >= 900}
+					options={faceOptions}
+				>
+					{#snippet middle()}
+						{#if activeFace?.type === 'journal'}
+							<JournalDays face={activeFace} collapsed={barW > 0 && barW < 1100} />
+						{:else if quickField && activeFace?.type !== 'doc'}
+							<QuickFilterBar bind:this={quickBar} {view} face={activeFace} field={quickField} />
+						{/if}
+					{/snippet}
+				</FaceSwitcher>
+				{@render funnel()}
+			</div>
+		{/if}
+	</div>
+	<div class="side end">
+		{#if (!view.temporary || view.unit) && !view.builtin}{@render moreButton()}{/if}
+	</div>
 </div>
+{#if docTitle === undefined}
+	<div class="one-note" class:covered class:board={activeFace?.type === 'kanban'}>
+		{#if canNote}
+			<NoteBar
+				draftKey="note-draft-{view.id}"
+				into={noteTo}
+				float
+				{covered}
+				searchLabel="Search {view.slug}"
+				bind:searching
+				bind:query={
+					() => (view.state.search as string | undefined) ?? '', (v) => (view.state.search = v)
+				}
+				onFiled={() => {
+					void quickBar?.load();
+					return onFiled?.();
+				}}
+			/>
+		{:else}
+			<div class="one-search" class:covered>
+				{@render searchChip()}
+			</div>
+		{/if}
+	</div>
+	{@render filtersPanel()}
+{/if}
 
 {#if fieldTarget}
 	<ArrangeFields
@@ -978,7 +1039,7 @@
 	/>
 {/if}
 
-{#if !hasCover && view.temporary && !view.unit}
+{#if view.temporary && !view.unit}
 	<div class="save-row">
 		{@render saveButton()}
 	</div>
@@ -989,13 +1050,198 @@
 {/if}
 
 <style>
-	.view-header {
+	.one {
+		position: sticky;
+		top: 0;
+		z-index: 10;
+		display: grid;
+		grid-template-columns: minmax(min-content, 1fr) minmax(0, auto) minmax(min-content, 1fr);
+		align-items: center;
+		box-sizing: border-box;
+		height: 55px;
+		background: var(--color-surface);
+		border-bottom: 1px solid var(--color-bg);
+	}
+
+	.one.covered:not(.docked) {
+		background: transparent;
+		border-color: transparent;
+	}
+
+	.side {
 		display: flex;
-		align-items: flex-start;
-		gap: 4px;
-		margin-bottom: 12px;
-		padding-right: 24px;
+		align-items: center;
+		gap: 10px;
+		padding-left: 24px;
+	}
+
+	.side.end {
+		--bar-ink: var(--bar-end-ink);
+		justify-content: flex-end;
+		padding: 0 14px 0 0;
+	}
+
+	.one-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 20px;
+		box-sizing: border-box;
+		width: max-content;
+		min-width: 600px;
+		max-width: 100%;
+		padding: 0 6px 0 18px;
+	}
+
+	.one-row .title-inline {
+		flex: 0 1 auto;
+		min-width: 80px;
+		max-width: none;
+		margin: 0;
+	}
+
+	.one-row .title-field {
+		flex: 0 1 auto;
+		min-width: 0;
+		overflow: hidden;
+	}
+
+	.one-row .crumbs.above {
+		flex: 0 9999 auto;
+	}
+
+	.one.covered:not(.docked) .nav-arrow,
+	.one.covered:not(.docked) .crumb,
+	.one.covered:not(.docked) .title-input,
+	.one.covered:not(.docked) .more-btn,
+	.one.covered:not(.docked) .title-inline :global(svg),
+	.one.covered:not(.docked) .side :global(svg) {
+		color: var(--bar-ink, var(--color-text-primary));
+	}
+
+	.one-note {
+		--box: 44px;
+		--find: 52px;
+		--bar: 100%;
+		--note-pad: 8px;
+		position: relative;
+		z-index: 9;
+		width: min(600px, calc(100% - 48px));
+		height: 44px;
+		margin: 14px auto 16px;
+	}
+
+	.one-note.board {
+		margin-bottom: 0;
+	}
+
+	.one-note.covered {
+		margin-top: 43px;
+	}
+
+	.one-note :global(.search-input) {
+		scroll-margin-top: 80px;
+	}
+
+	.one-search {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 100%;
+	}
+
+	.one-search .search-chip {
+		flex: 1;
+		height: 44px;
+		padding: 0 18px;
+		font-size: 15px;
+	}
+
+	.one-search.covered .search-chip {
+		background: var(--color-surface);
+		box-shadow: var(--menu-shadow);
+	}
+
+	.funnel {
+		display: grid;
+		place-items: center;
 		flex-shrink: 0;
+		width: 28px;
+		height: 28px;
+		margin-left: -8px;
+		padding: 0;
+		border: none;
+		background: transparent;
+		color: var(--color-ui-muted);
+		cursor: pointer;
+	}
+
+	.funnel:hover {
+		color: var(--color-text-primary);
+	}
+
+	.one-faces {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-width: 0;
+	}
+
+	.one.covered:not(.docked) .one-faces {
+		--color-text-primary: var(--bar-mid-ink);
+		--color-text-secondary: var(--bar-mid-ink);
+		--color-ui-muted: var(--bar-mid-ink);
+		--color-accent: var(--bar-mid-ink);
+		--color-border: color-mix(in srgb, var(--bar-mid-ink) 35%, transparent);
+		--chip-bg: color-mix(in srgb, var(--bar-mid-ink) 12%, transparent);
+		--chip-bg-hover: color-mix(in srgb, var(--bar-mid-ink) 20%, transparent);
+		--accent-a14: color-mix(in srgb, var(--bar-mid-ink) 20%, transparent);
+	}
+
+	@container (max-width: 899px) {
+		.one {
+			grid-template-columns: auto minmax(0, 1fr) auto;
+		}
+
+		.one-row {
+			width: 100%;
+			min-width: 0;
+		}
+	}
+
+	.option {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+		height: 30px;
+		padding: 0 8px;
+		border: none;
+		border-radius: 5px;
+		background: transparent;
+		font: inherit;
+		color: var(--color-text-secondary);
+		cursor: pointer;
+	}
+
+	.option:hover,
+	.option:focus-visible {
+		background: var(--menu-item-hover);
+		outline: none;
+	}
+
+	.option :global(svg) {
+		flex-shrink: 0;
+		color: var(--color-ui-muted);
+	}
+
+	.option-value {
+		margin-left: auto;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 12px;
+		color: var(--color-ui-dulled);
 	}
 
 	.nav-arrow {
@@ -1031,18 +1277,6 @@
 		pointer-events: none;
 	}
 
-	.nav-sep {
-		flex-shrink: 0;
-		width: 1px;
-		height: 16px;
-		margin: 0 4px;
-		background: var(--color-border);
-	}
-
-	.bar-space {
-		flex: 1;
-	}
-
 	.title-inline {
 		display: inline-flex;
 		align-items: center;
@@ -1050,15 +1284,6 @@
 		flex-shrink: 0;
 		margin-right: 5px;
 		max-width: 40%;
-	}
-
-	.title-divider {
-		width: 1px;
-		height: 22px;
-		margin-right: 6px;
-		background: var(--color-border);
-		border-radius: 999px;
-		flex-shrink: 0;
 	}
 
 	.title-inline .view-emoji {
@@ -1076,19 +1301,6 @@
 
 	.title-inline .title-field {
 		transform: none;
-	}
-
-	.title-block.on-cover {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		position: relative;
-		z-index: 1;
-		margin-top: -32px;
-		margin-left: -6px;
-		padding: 8px 20px 6px 6px;
-		background: var(--color-surface);
-		border-radius: 0 10px 0 0;
 	}
 
 	.view-emoji {
@@ -1242,57 +1454,6 @@
 		color: var(--color-ui-dulled);
 	}
 
-	.filter-bar {
-		display: flex;
-		align-items: center;
-		min-height: 32px;
-		gap: 8px;
-		margin-bottom: 16px;
-		margin-left: -10px;
-		margin-right: 24px;
-		padding-left: 10px;
-		flex-shrink: 0;
-		/* Scroll horizontally in place when the row is too wide, no visible bar */
-		overflow-x: auto;
-		scrollbar-width: none;
-	}
-
-	.filter-bar::-webkit-scrollbar {
-		display: none;
-	}
-
-	/* under a cover the title sits in its own block above; the bar's leading room for the
-	   emoji button isn't needed, so the face switcher lines up with the title's edge */
-	.filter-bar.covered {
-		padding-left: 0;
-	}
-
-	/* the two icon buttons stay quiet between the bar's anchors: the face on the left,
-	   the search on the right */
-	.collapse-toggle {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		gap: 2px;
-		width: 32px;
-		height: 32px;
-		padding: 0;
-		flex-shrink: 0;
-		background: transparent;
-		border: none;
-		border-radius: 8px;
-		color: var(--color-ui-muted);
-		cursor: pointer;
-		transition:
-			background-color 120ms ease,
-			color 120ms ease;
-	}
-
-	.collapse-toggle:hover {
-		background: var(--chip-bg);
-		color: var(--color-text-primary);
-	}
-
 	.menu-title {
 		display: block;
 		padding: 2px 6px 0;
@@ -1302,14 +1463,6 @@
 		letter-spacing: 0.04em;
 		text-transform: uppercase;
 		color: var(--color-ui-dulled);
-	}
-
-	.collapse-toggle.on {
-		background: var(--chip-bg);
-	}
-
-	.collapse-toggle.on:hover {
-		background: var(--chip-bg-hover);
 	}
 
 	.sort-head {
@@ -1482,32 +1635,6 @@
 		margin-left: 2px;
 	}
 
-	.filter-bar .more-sync,
-	.filter-bar .more-sync + .more-btn {
-		margin-left: 0;
-	}
-
-	.more-dots {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-	}
-
-	.more-dots i {
-		width: 3px;
-		height: 3px;
-		border-radius: 50%;
-		-webkit-backdrop-filter: grayscale(1) invert(1) contrast(2);
-		backdrop-filter: grayscale(1) invert(1) contrast(2);
-	}
-
-	.filter-bar .more-btn {
-		width: 22px;
-		height: 22px;
-		margin-left: 0;
-		border-radius: 5px;
-	}
-
 	.more-btn:hover {
 		color: var(--color-text-primary);
 		background: var(--chip-bg);
@@ -1570,12 +1697,6 @@
 			background-color 120ms ease,
 			color 120ms ease;
 		cursor: text;
-	}
-
-	.search-balance {
-		flex: 0 999999 0px;
-		min-width: 0;
-		margin-left: -8px;
 	}
 
 	.search-chip:hover {

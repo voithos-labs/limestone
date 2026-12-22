@@ -856,6 +856,10 @@
 			createNote('', true);
 		}
 	});
+
+	export function reload() {
+		void rows.load(true);
+	}
 </script>
 
 {#snippet addTo(g: { key: string; label: string })}

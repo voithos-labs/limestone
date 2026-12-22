@@ -725,19 +725,21 @@ function sourceFor(
 	return source ?? pickCreationSource(sources, defaultSourceId) ?? undefined;
 }
 
-async function createFromContext(
+export async function createFromContext(
 	view: View,
 	ctx: CreateContext,
 	source: Source,
 	title: string,
-	body = ''
+	body = '',
+	extra: { views?: Record<string, unknown> } = {}
 ): Promise<MarkdownHandle> {
+	const views = { ...(seedProperties(view.fields, ctx.fieldValues).views ?? {}), ...extra.views };
 	const doc = await MarkdownHandle.createFromTitle(source, {
 		title: title.trim() || 'Untitled',
 		body,
 		dir: ctx.folderGroupId ? folderPath(ctx.folderGroupId) : '',
 		groupIds: [...ctx.tagGroupIds],
-		properties: seedProperties(view.fields, ctx.fieldValues)
+		properties: Object.keys(views).length ? { views } : {}
 	});
 	const createdAt = createMetaDate(ctx, 'created_at');
 	const updatedAt = createMetaDate(ctx, 'updated_at');
@@ -750,17 +752,25 @@ async function createFromContext(
 	return doc;
 }
 
-export async function createInView(view: View, todo = false): Promise<string | null> {
-	const tags = view.fields.find((f) => f.type === 'tags');
-	const face = ViewFace.create('list');
-	if (todo && tags) face.addBasicFilter({ field_id: tags.id, op: 'has_any', value: ['tag:todo'] });
+export async function noteTarget(
+	view: View,
+	face: ViewFace,
+	scope?: FilterNode | null
+): Promise<{ ctx: CreateContext; source: Source | null }> {
 	const [sources, folders, defaultSourceId] = await Promise.all([
 		listSources(),
 		Folder.list(),
 		getDefaultSourceId()
 	]);
-	const ctx = deriveCreateContext(view, face, folders);
-	const source = sourceFor(ctx, sources, folders, defaultSourceId);
+	const ctx = deriveCreateContext(view, face, folders, scope);
+	return { ctx, source: sourceFor(ctx, sources, folders, defaultSourceId) ?? null };
+}
+
+export async function createInView(view: View, todo = false): Promise<string | null> {
+	const tags = view.fields.find((f) => f.type === 'tags');
+	const face = ViewFace.create('list');
+	if (todo && tags) face.addBasicFilter({ field_id: tags.id, op: 'has_any', value: ['tag:todo'] });
+	const { ctx, source } = await noteTarget(view, face);
 	if (!source) return null;
 	return (await createFromContext(view, ctx, source, '')).id;
 }
