@@ -6,10 +6,16 @@
 	import type EditorState from '#lib/models/EditorState.svelte.js';
 	import type { SettingsState } from '#lib/models/Settings.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
-	import { FaceRows } from '#lib/views/FaceRows.svelte.js';
+	import { FaceRows, RowPlaces, cardDate } from '#lib/views/FaceRows.svelte.js';
 	import FeedCard, { scrollerOf } from '../FeedCard.svelte';
-	import { isStatusField } from '#lib/models/View.svelte.js';
-	import { statefulValue, statusOf, statusColor, tagClass } from '#lib/views/fieldValue.js';
+	import { isStatusField, TODO_DONE } from '#lib/models/View.svelte.js';
+	import {
+		checkDone,
+		statefulValue,
+		statusOf,
+		statusColor,
+		tagClass
+	} from '#lib/views/fieldValue.js';
 	import Doc, { type AnyDoc } from '#lib/models/Doc.js';
 	import { onMount } from 'svelte';
 
@@ -20,7 +26,8 @@
 		settings,
 		onOpenRow,
 		scope = null,
-		composer = true
+		composer = true,
+		moveable = false
 	}: {
 		view: View;
 		face: ViewFace;
@@ -29,6 +36,7 @@
 		onOpenRow?: (rowId: string, newTab?: boolean | 'side') => void;
 		scope?: FilterNode | null;
 		composer?: boolean;
+		moveable?: boolean;
 	} = $props();
 
 	const colorField = $derived.by(() => {
@@ -49,12 +57,14 @@
 	const FIRST = 20;
 	const STEP = 10;
 	let shown = $state(FIRST);
-	const rows = new FaceRows(
+	const rows: FaceRows = new FaceRows(
 		() => view,
 		() => face,
 		() => scope,
 		() => shown
 	);
+	const places = new RowPlaces(() => view, rows);
+	const doneField = $derived(view.fields.find((f) => f.id === TODO_DONE) ?? null);
 
 	function autoMore(node: HTMLElement) {
 		const io = new IntersectionObserver(
@@ -243,7 +253,13 @@
 			{row}
 			hit={rows.searchHits[row.id]}
 			tint={tintOf(row)}
+			place={places.of(row)}
+			tags={rows.tagSlugsFor(row.id).filter((s) => !rows.hiddenTags.has(s))}
+			date={cardDate(view, face, row)}
+			done={doneField && rows.memberOf(row, doneField) ? checkDone(row, doneField) : null}
+			onToggle={() => doneField && rows.toggle(row, doneField)}
 			warm={warmFor(row.id, i)}
+			{moveable}
 			{editor}
 			{settings}
 			active={activeId === row.id}
@@ -277,7 +293,7 @@
 		flex-shrink: 0;
 		box-sizing: border-box;
 		width: 100%;
-		max-width: var(--page-max-width, 1200px);
+		max-width: var(--feed-width);
 		margin: 0 auto;
 		border-radius: 8px;
 		background: transparent;
@@ -287,12 +303,7 @@
 
 	.composer:hover,
 	.composer:focus-within {
-		background: var(--card-bg);
-	}
-
-	:global(:root[data-theme-type='light']) .composer:hover,
-	:global(:root[data-theme-type='light']) .composer:focus-within {
-		background: rgba(0, 0, 0, 0.025);
+		background: var(--chip-bg);
 	}
 
 	.composer textarea {
@@ -300,7 +311,7 @@
 		box-sizing: border-box;
 		width: 100%;
 		min-height: 96px;
-		padding: 6px 24px 52px;
+		padding: 6px 16px 48px;
 		border: none;
 		border-radius: 8px;
 		outline: none;
@@ -308,9 +319,9 @@
 		resize: none;
 		overflow: hidden;
 		font-family: var(--font-ui);
-		font-size: 15px;
-		line-height: 1.5;
-		color: var(--color-text-primary);
+		font-size: 13px;
+		line-height: 1.55;
+		color: var(--color-text-secondary);
 	}
 
 	.composer textarea::placeholder {
@@ -327,22 +338,22 @@
 		box-sizing: border-box;
 		width: 100%;
 		position: relative;
-		padding: 19px 24px 0;
+		padding: 15px 16px 0;
 		border: none;
 		outline: none;
 		background: transparent;
 		font-family: var(--font-ui);
-		font-size: 18px;
+		font-size: 15px;
 		font-weight: 400;
-		line-height: 1.4;
-		color: var(--color-text-primary);
+		line-height: 20px;
+		color: var(--color-text-secondary);
 	}
 
 	.draft-foot {
 		position: absolute;
 		right: 12px;
 		bottom: 12px;
-		left: 24px;
+		left: 16px;
 		display: flex;
 		align-items: center;
 		gap: 8px;

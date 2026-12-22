@@ -23,22 +23,28 @@ import {
 } from '@lucide/svelte';
 import type { SearchResult } from '#lib/services/search.js';
 
-// The project face's sections: which are shown, in what order, folded or not. Kept on the
+// The project face's sections: which are shown and in what order. Kept on the
 // face so a project remembers how it was left
-export type DashSectionId = 'folders' | 'todo' | 'docs';
+export type DashSectionId = 'folders' | 'todo' | 'about';
 export interface DashSection {
 	id: DashSectionId;
 	hidden?: boolean;
-	collapsed?: boolean;
 }
 
 export const DASH_SECTION_LABEL: Record<DashSectionId, string> = {
 	folders: 'Folders',
 	todo: 'Upcoming',
-	docs: 'Recent'
+	about: 'About'
 };
 
-const DEFAULT: DashSection[] = [{ id: 'folders' }, { id: 'todo' }, { id: 'docs' }];
+export type DashNotes = 'feed' | 'masonry' | 'list';
+
+export function dashboardNotes(face: ViewFace): DashNotes {
+	const v = face.config.notes;
+	return v === 'masonry' || v === 'list' ? v : 'feed';
+}
+
+const DEFAULT: DashSection[] = [{ id: 'about' }, { id: 'folders' }, { id: 'todo' }];
 
 export function dashboardSections(face: ViewFace): DashSection[] {
 	const saved = face.config.sections as DashSection[] | undefined;

@@ -714,12 +714,17 @@
 
 <style>
 	.note-bar {
+		--box-bg: var(--chip-bg);
 		position: relative;
 		flex-shrink: 0;
 		width: 100%;
 		max-width: var(--bar);
 		margin: 0 auto 20px;
 		transition: opacity 140ms ease;
+	}
+
+	:global(:root[data-theme-type='light']) .note-bar {
+		--box-bg: var(--chip-bg-hover);
 	}
 
 	.searching .composer {
@@ -758,7 +763,7 @@
 		padding: 0;
 		border: none;
 		border-radius: 999px;
-		background: var(--chip-bg);
+		background: var(--box-bg);
 		color: var(--color-ui-dulled);
 		cursor: pointer;
 	}
@@ -770,8 +775,13 @@
 
 	.covered .finder,
 	.covered .find-btn {
-		background: var(--color-surface);
+		background: linear-gradient(var(--box-bg), var(--box-bg)) var(--color-surface);
 		box-shadow: var(--menu-shadow);
+	}
+
+	.covered .finder,
+	.covered .find-btn:hover {
+		background: linear-gradient(var(--chip-bg-hover), var(--chip-bg-hover)) var(--color-surface);
 	}
 
 	.note-bar.searching .find-btn {
@@ -783,7 +793,7 @@
 		position: relative;
 		width: calc(100% - var(--find));
 		border-radius: calc(var(--box) / 2);
-		background: var(--chip-bg);
+		background: var(--box-bg);
 		cursor: text;
 		transition:
 			background-color 140ms ease,
@@ -800,8 +810,13 @@
 	}
 
 	.covered .composer {
-		background: var(--color-surface);
+		background: linear-gradient(var(--box-bg), var(--box-bg)) var(--color-surface);
 		box-shadow: var(--menu-shadow);
+	}
+
+	.covered .composer:hover,
+	.covered .composer.open {
+		background: linear-gradient(var(--chip-bg-hover), var(--chip-bg-hover)) var(--color-surface);
 	}
 
 	.title {
@@ -922,7 +937,7 @@
 
 	.float .composer.open {
 		z-index: 1;
-		background: var(--color-surface);
+		background: linear-gradient(var(--chip-bg-hover), var(--chip-bg-hover)) var(--color-surface);
 		box-shadow: var(--menu-shadow);
 	}
 

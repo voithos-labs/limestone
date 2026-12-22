@@ -8,7 +8,7 @@
 		ViewField
 	} from '#lib/models/View.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
-	import { FaceRows, PastedImages } from '#lib/views/FaceRows.svelte.js';
+	import { FaceRows, PastedImages, RowPlaces, cardDate } from '#lib/views/FaceRows.svelte.js';
 	import { PreviewCache, type Preview } from '#lib/views/FaceRows.svelte.js';
 	import { rawStatefulValue, valueFor, fieldLabel } from '#lib/views/fieldValue.js';
 	import { isStatusField, isManualSort, saveStatuses } from '#lib/models/View.svelte.js';
@@ -215,6 +215,9 @@
 	const editMode = $derived(editable);
 	const layout = $derived(face.config.layout === 'grid' ? 'grid' : 'list');
 	const checkField = $derived(rows.checkField);
+	const cardCheck = $derived(checkField ?? view.fields.find((f) => f.id === TODO_DONE) ?? null);
+	const places = new RowPlaces(() => view, rows);
+	const shows = (type: string) => rows.shown.some((f) => f.type === type);
 	const openTodos = $derived.by(() => {
 		const ctx = rows.createCtx;
 		if (!ctx.tagGroupIds.includes('tag:todo')) return false;
@@ -979,7 +982,13 @@
 						{row}
 						{rows}
 						{editors}
-						{checkField}
+						checkField={cardCheck}
+						quiet
+						tagged={shows('tags')}
+						place={shows('folder') ? places.of(row) : null}
+						date={shows('updated_at') || shows('created_at')
+							? cardDate(view, face, row)
+							: undefined}
 						inline={lanes.inline}
 						meta={lanes.meta}
 						{editMode}
@@ -1270,8 +1279,8 @@
 	.grid {
 		outline: none;
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-		gap: 16px;
+		grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+		gap: 12px;
 		margin: 0 24px;
 		font-family: var(--font-ui);
 	}
@@ -1284,7 +1293,7 @@
 		gap: 7px;
 		min-height: 120px;
 		border: 1px dashed var(--color-border);
-		border-radius: 10px;
+		border-radius: 8px;
 		background: transparent;
 		font: inherit;
 		font-family: var(--font-ui);

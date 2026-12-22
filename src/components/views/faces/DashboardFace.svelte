@@ -1,55 +1,75 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onMount } from 'svelte';
 	import View, { ViewFace, VIEW_FIELD_SORTABLE, type SortKey } from '#lib/models/View.svelte.js';
+	import { listSavedViewJSON } from '#lib/models/View.svelte.js';
+	import type { FilterLeaf, FilterNode, ViewField } from '#lib/models/View.svelte.js';
+	import type EditorState from '#lib/models/EditorState.svelte.js';
+	import { TODO_STATUS } from '#lib/models/View.svelte.js';
+	import type { SettingsState } from '#lib/models/Settings.svelte.js';
+	import { foldersHidden as foldersHiddenSetting } from '#lib/models/Settings.svelte.js';
 	import { fieldLabel, fieldSections } from '#lib/views/fieldValue.js';
 	import { getFieldIcon } from '#lib/views/filterDisplay.js';
-	import type { FilterLeaf, FilterNode, ViewField } from '#lib/models/View.svelte.js';
-	import { onSourceReconciled } from '#lib/models/Source.js';
-	import { folderIdPath, folderIdSource } from '#lib/models/Folder.js';
-	import { foldersHidden as foldersHiddenSetting } from '#lib/models/Settings.svelte.js';
-	import ListFace from './ListFace.svelte';
-	import SectionHead from '../SectionHead.svelte';
+	import { stripMd } from '#lib/views/FaceRows.svelte.js';
+	import { getSource, onSourceReconciled } from '#lib/models/Source.js';
+	import Folder, { folderIdPath, folderIdSource } from '#lib/models/Folder.js';
+	import MarkdownHandle from '#lib/models/MarkdownHandle.js';
+	import { select } from '#lib/services/db.js';
+	import { readTextFile } from '@tauri-apps/plugin-fs';
+	import { contextMenu, ctxMenu, type CtxEntry } from '#lib/overlays.svelte.js';
 	import {
-		ArrowDown,
-		ArrowUp,
-		ChevronDown,
-		ChevronUp,
-		ChevronRight,
-		GripVertical,
-		EyeOff
-	} from '@lucide/svelte';
-	import { contextMenu, type CtxEntry } from '#lib/overlays.svelte.js';
-	import {
+		dashboardNotes,
 		dashboardSections,
 		DASH_SECTION_LABEL,
 		type DashSection
 	} from '#lib/views/project.svelte.js';
-	import Folder from '#lib/models/Folder.js';
-	import { listSavedViewJSON } from '#lib/models/View.svelte.js';
+	import FeedFace from './FeedFace.svelte';
+	import ListFace from './ListFace.svelte';
+	import MasonryFace from './MasonryFace.svelte';
 	import FolderChips from '../FolderChips.svelte';
-	import { LayoutArrowDown, Settings2, ArrowDownUp, ArrowUpAZ, ArrowDownAZ } from '@lucide/svelte';
 	import ArrangeFields from '../ArrangeFields.svelte';
+	import {
+		ArrowDown,
+		ArrowDownAZ,
+		ArrowDownUp,
+		ArrowUp,
+		ArrowUpAZ,
+		ChevronRight,
+		CircleDashed,
+		EyeOff,
+		FolderPlus,
+		LayoutArrowDown,
+		Pencil,
+		Plus,
+		SlidersHorizontal,
+		SquareCheck,
+		Tag,
+		X
+	} from '@lucide/svelte';
 
-	// A project at a glance: its upcoming todos as a checklist and its other notes most recent
-	// first, each capped. Each section is an ordinary list face over this view, built here and
-	// never saved, so it inherits the view's fields and scope
 	let {
 		view,
 		face,
+		editor,
+		settings,
 		scope = null,
 		onOpenRow,
 		onOpenUnit,
+		onNewFolder,
 		onMakeProject
 	}: {
 		view: View;
 		face: ViewFace;
+		editor: EditorState;
+		settings: SettingsState;
 		scope?: FilterNode | null;
 		onOpenRow?: (rowId: string, newTab?: boolean | 'side') => void;
 		onOpenUnit?: (id: string, name: string, newTab?: boolean) => void;
+		onNewFolder?: () => void;
 		onMakeProject?: (id: string, name: string) => void;
 	} = $props();
 
 	const TODO = 'tag:todo';
+	const LIMIT = 7;
 	const byType = (t: string) => view.fields.find((f: ViewField) => f.type === t);
 	const titleId = $derived(byType('title')?.id ?? '');
 	const tagsId = $derived(byType('tags')?.id ?? '');
@@ -58,19 +78,16 @@
 	const folderId = $derived(byType('folder')?.id ?? '');
 	const doneId = `${TODO}/done`;
 	const dueId = `${TODO}/due`;
-	const LIMIT = 7;
 
-	// ── The sections, as list faces that live only here ────────────────────
+	const notes = $derived(dashboardNotes(face));
 	const todoFace = ViewFace.create('list');
 	const notesFace = ViewFace.create('list');
 
-	// each section sorts on its own key, chosen from the section menu; unset means the default
 	type Sort = { field_id: string; direction: 'asc' | 'desc' };
-	function sortFor(key: string): Sort | null {
-		const saved = face.config[key] as Sort | undefined;
-		if (!saved?.field_id) return null;
-		return view.fields.some((f) => f.id === saved.field_id) ? saved : null;
-	}
+	const todoSort = $derived.by((): Sort | null => {
+		const saved = face.config.todo_sort as Sort | undefined;
+		return saved?.field_id && view.fields.some((f) => f.id === saved.field_id) ? saved : null;
+	});
 	const todoDefault = $derived(
 		(
 			[
@@ -79,28 +96,17 @@
 			] as SortKey[]
 		).filter((k) => k.field_id)
 	);
-	const docsDefault = $derived<SortKey[]>([{ field_id: updatedId, direction: 'desc' }]);
 
-	// each section's arrangement lives on the dashboard face; the section faces are rebuilt
-	// from it, and an arrangement made in the dialog is written back
 	type Layout = { display: string[]; right: string[] };
-	function layoutFor(key: string, def: Layout): Layout {
-		const saved = face.config[key] as Layout | undefined;
-		return saved?.display?.length ? saved : def;
-	}
-	function persistLayout(key: string, f: ViewFace) {
-		const next: Layout = { display: [...f.display_field_ids], right: [...(f.config.right ?? [])] };
-		const cur = face.config[key] as Layout | undefined;
-		if (JSON.stringify(cur) !== JSON.stringify(next)) face.config[key] = next;
-	}
+	const todoLayout = $derived.by((): Layout => {
+		const saved = face.config.upcoming_layout as Layout | undefined;
+		if (saved?.display?.length) return saved;
+		return { display: [doneId, titleId, dueId].filter(Boolean), right: [dueId] };
+	});
 
 	$effect.pre(() => {
-		const l = layoutFor('todo_layout', {
-			display: [doneId, titleId, tagsId, folderId, dueId].filter(Boolean),
-			right: [folderId, dueId]
-		});
-		todoFace.display_field_ids = [...l.display];
-		todoFace.config.right = [...l.right];
+		todoFace.display_field_ids = [...todoLayout.display];
+		todoFace.config.right = [...todoLayout.right];
 		todoFace.config.hide_tag = TODO;
 		todoFace.additive_filter = {
 			op: 'and',
@@ -109,28 +115,34 @@
 				{ field_id: doneId, op: 'eq', value: false }
 			]
 		};
-		const sort = sortFor('todo_sort');
-		todoFace.sort = sort ? [{ ...sort, nulls: 'last' }] : [...todoDefault];
+		todoFace.sort = todoSort ? [{ ...todoSort, nulls: 'last' }] : [...todoDefault];
+	});
+
+	$effect(() => {
+		const next = {
+			display: [...todoFace.display_field_ids],
+			right: [...(todoFace.config.right ?? [])]
+		};
+		if (JSON.stringify(next) !== JSON.stringify(todoLayout)) face.config.upcoming_layout = next;
 	});
 
 	$effect.pre(() => {
-		const l = layoutFor('docs_layout', {
-			display: [titleId, tagsId, updatedId].filter(Boolean),
-			right: [tagsId, updatedId]
-		});
-		notesFace.display_field_ids = [...l.display];
-		notesFace.config.right = [...l.right];
+		notesFace.display_field_ids = [titleId, folderId, tagsId, updatedId].filter(Boolean);
+		notesFace.config.right = [folderId, tagsId, updatedId];
+		notesFace.config.color_by = face.config.color_by ?? null;
 		notesFace.additive_filter = {
 			op: 'and',
 			children: [{ field_id: tagsId, op: 'has_none', value: [TODO] }]
 		};
-		const sort = sortFor('docs_sort');
-		notesFace.sort = sort ? [sort] : [...docsDefault];
+		notesFace.sort = face.sort.length
+			? [...face.sort]
+			: [{ field_id: updatedId, direction: 'desc' as const }];
 	});
-	function sortEntries(key: 'todo_sort' | 'docs_sort'): CtxEntry[] {
-		const cur = sorts[key];
-		const def = (key === 'todo_sort' ? todoDefault : docsDefault)[0];
-		const set = (next: Sort | null) => (face.config[key] = next ?? undefined);
+
+	function sortEntries(): CtxEntry[] {
+		const cur = todoSort;
+		const def = todoDefault[0];
+		const set = (next: Sort | null) => (face.config.todo_sort = next ?? undefined);
 		const dir = cur?.direction ?? def?.direction ?? 'desc';
 		const fid = cur?.field_id ?? def?.field_id ?? '';
 		return [
@@ -143,9 +155,7 @@
 			},
 			{ divider: true },
 			...fieldSections(
-				view.fields
-					.filter((f) => VIEW_FIELD_SORTABLE.has(f.type))
-					.filter((f) => (key === 'docs_sort' ? f.unit !== TODO : f.id !== doneId))
+				view.fields.filter((f) => VIEW_FIELD_SORTABLE.has(f.type)).filter((f) => f.id !== doneId)
 			).flatMap((s): CtxEntry[] => [
 				...(s.label ? [{ divider: true as const, label: s.label }] : []),
 				...s.fields.map((f) => ({
@@ -175,57 +185,98 @@
 			}
 		];
 	}
-	const sorts = $derived({
-		todo_sort: sortFor('todo_sort'),
-		docs_sort: sortFor('docs_sort')
-	});
-
 	const TYPE_RANK: Record<string, number> = { list: 0, kanban: 1, masonry: 2 };
 	function hasLeaf(n: FilterNode, ok: (l: FilterLeaf) => boolean): boolean {
 		return 'children' in n ? n.children.some((c) => hasLeaf(c, ok)) : ok(n);
 	}
-	const todoLeaf = (op: string) => (l: FilterLeaf) =>
-		l.field_id === tagsId && l.op === op && Array.isArray(l.value) && l.value.includes(TODO);
-	function seeAllTarget(section: 'todo' | 'docs'): ViewFace | null {
-		const faces = view.faces.filter((f) => f.id !== face.id && f.type in TYPE_RANK);
-		const pick = (ok: (f: ViewFace) => boolean) =>
-			faces
-				.filter(ok)
-				.sort(
-					(a, b) =>
-						a.additive_filter.children.length - b.additive_filter.children.length ||
-						TYPE_RANK[a.type] - TYPE_RANK[b.type]
-				)[0] ?? null;
-		if (section === 'todo') return pick((f) => hasLeaf(f.additive_filter, todoLeaf('has_any')));
-		return (
-			pick((f) => hasLeaf(f.additive_filter, todoLeaf('has_none'))) ??
-			pick((f) => !hasLeaf(f.additive_filter, todoLeaf('has_any')))
-		);
-	}
-	const seeAll = $derived({ todo: seeAllTarget('todo'), docs: seeAllTarget('docs') });
+	const isTodoLeaf = (l: FilterLeaf) =>
+		l.field_id === tagsId && l.op === 'has_any' && Array.isArray(l.value) && l.value.includes(TODO);
+	const allTodos = $derived(
+		view.faces
+			.filter((f) => f.type in TYPE_RANK && hasLeaf(f.additive_filter, isTodoLeaf))
+			.sort(
+				(a, b) =>
+					a.additive_filter.children.length - b.additive_filter.children.length ||
+					TYPE_RANK[a.type] - TYPE_RANK[b.type]
+			)[0] ?? null
+	);
 
-	$effect(() => persistLayout('todo_layout', todoFace));
-	$effect(() => persistLayout('docs_layout', notesFace));
+	const leadId = $derived(todoLayout.display[0]);
+
+	function setLead(id: string) {
+		const mine = (x: string) => x !== doneId && x !== TODO_STATUS;
+		face.config.upcoming_layout = {
+			display: [id, ...todoLayout.display.filter(mine)],
+			right: todoLayout.right.filter(mine)
+		};
+	}
+
+	function leadEntries(): CtxEntry[] {
+		return [
+			{
+				label: 'Checkbox',
+				icon: SquareCheck,
+				checked: leadId === doneId,
+				keepOpen: true,
+				action: () => setLead(doneId)
+			},
+			{
+				label: 'Status',
+				icon: CircleDashed,
+				checked: leadId === TODO_STATUS,
+				keepOpen: true,
+				action: () => setLead(TODO_STATUS)
+			}
+		];
+	}
+
+	const chipFields = $derived(
+		view.fields.filter((f) => f.type === 'select' && f.unit !== 'tag:annotation' && f.id !== leadId)
+	);
+	const chipId = $derived(todoLayout.display.find((id) => chipFields.some((f) => f.id === id)));
+
+	function setChip(id: string | null) {
+		const others = (x: string) => !chipFields.some((f) => f.id === x);
+		const display = todoLayout.display.filter(others);
+		const right = todoLayout.right.filter(others);
+		if (id) {
+			const due = display.indexOf(dueId);
+			display.splice(due < 0 ? display.length : due, 0, id);
+			right.unshift(id);
+		}
+		face.config.upcoming_layout = { display, right };
+	}
+
+	function chipEntries(): CtxEntry[] {
+		return [
+			{
+				label: 'None',
+				icon: X,
+				checked: !chipId,
+				keepOpen: true,
+				action: () => setChip(null)
+			},
+			{ divider: true },
+			...fieldSections(chipFields).flatMap((s): CtxEntry[] => [
+				...(s.label ? [{ divider: true as const, label: s.label }] : []),
+				...s.fields.map((f) => ({
+					label: fieldLabel(f),
+					icon: getFieldIcon(f.type),
+					checked: chipId === f.id,
+					keepOpen: true,
+					action: () => setChip(f.id)
+				}))
+			])
+		];
+	}
 
 	let arrangeOpen = $state(false);
-	let arrangeFace: ViewFace = $state(todoFace);
-
-	// counts for the section headers
-	let openCount = $state(0);
-	let notesCount = $state(0);
-	let recount = $state(0);
-	$effect(() => onSourceReconciled(() => recount++));
+	let notesView: { reload(): unknown } | null = $state(null);
+	let todoTotal = $state(-1);
 	$effect(() => {
-		void view.filter;
-		void recount;
-		view
-			.countMembers({ face: todoFace, scope })
-			.then((n) => (openCount = n))
-			.catch(() => {});
-		view
-			.countMembers({ face: notesFace, scope })
-			.then((n) => (notesCount = n))
-			.catch(() => {});
+		void view.state.search;
+		void folderBase;
+		todoTotal = -1;
 	});
 
 	// ── Folders: the project's subfolders, projects among them first ────────────
@@ -260,17 +311,6 @@
 			folderIdPath(f.id).startsWith(base ? `${base}/` : '')
 		);
 	};
-	// one row of folders by default; the header offers the rest, and the view remembers it
-	// beside the dashboard's other choices
-	let foldersShowAll = $state(untrack(() => view.state.folders_all === true));
-	$effect(() => {
-		const all = foldersShowAll;
-		untrack(() => {
-			if ((view.state.folders_all === true) !== all) view.state.folders_all = all;
-		});
-	});
-	let foldersHidden = $state(0);
-
 	const subfolders = $derived.by(() => {
 		const hide = foldersHiddenSetting();
 		const pool = hide ? allFolders.filter((f) => projects.has(f.id)) : allFolders;
@@ -288,34 +328,58 @@
 		return rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
 	};
 
-	// ── Sections: order, collapsed, hidden, all on the face ─────────────────────
-	// under a search, a section with nothing to show steps aside; the lists report what's left
-	const searching = $derived(!!query);
-	let todoTotal = $state(-1);
-	let notesTotal = $state(-1);
+	let about: { id: string; text: string } | null = $state(null);
+	let aboutToken = 0;
+
+	async function loadAbout() {
+		const token = ++aboutToken;
+		const base = folderBase;
+		let next: typeof about = null;
+		if (base?.startsWith('folder:')) {
+			try {
+				const path = folderIdPath(base);
+				const [row] = await select<{ id: string; rel_path: string }>(
+					`SELECT id, rel_path FROM documents
+					 WHERE source_id = ?1 AND LOWER(rel_path) = LOWER(?2) AND deleted_at IS NULL`,
+					[folderIdSource(base), path ? `${path}/index.md` : 'index.md']
+				);
+				if (row) {
+					const source = await getSource(folderIdSource(base));
+					const raw = await readTextFile(`${source.path}/${row.rel_path}`);
+					const body = MarkdownHandle.deserialize(raw).body.replace(/^#{1,6}\s.*$/gm, '');
+					const text = body
+						.split(/\n\s*\n/)
+						.map(stripMd)
+						.find(Boolean);
+					if (text) next = { id: row.id, text };
+				}
+			} catch (e) {
+				console.error('load project description failed', e);
+			}
+		}
+		if (token === aboutToken) about = next;
+	}
 	$effect(() => {
-		void view.state.search;
-		todoTotal = -1;
-		notesTotal = -1;
+		void folderBase;
+		void loadAbout();
 	});
+	$effect(() => onSourceReconciled(() => void loadAbout()));
+
 	const sections = $derived(dashboardSections(face));
 	const visible = $derived(
 		sections.filter((s) => {
 			if (s.hidden) return false;
-			if (s.id === 'folders') return subfolders.length > 0;
-			if (!searching) return true;
-			return (s.id === 'todo' ? todoTotal : notesTotal) !== 0;
+			if (s.id === 'folders') return subfolders.length > 0 || (!!onNewFolder && !query);
+			if (s.id === 'about') return !!about && !query;
+			return true;
 		})
 	);
-
-	// rows drag only when a folder chip or path crumb can take them
-	const dropTarget = $derived(
-		!!view.subfolder || visible.some((s) => s.id === 'folders' && !s.collapsed)
+	const sideShown = $derived(
+		visible.some((s) => s.id !== 'todo') || (visible.length > 0 && todoTotal !== 0)
 	);
-
-	function patch(id: string, p: Partial<DashSection>) {
-		face.config.sections = sections.map((s) => (s.id === id ? { ...s, ...p } : s));
-	}
+	const moveable = $derived(
+		!!view.subfolder || (subfolders.length > 0 && visible.some((s) => s.id === 'folders'))
+	);
 
 	function move(id: string, dir: -1 | 1) {
 		const order = [...sections];
@@ -326,14 +390,30 @@
 		face.config.sections = order;
 	}
 
+	function hide(id: string) {
+		face.config.sections = sections.map((s) => (s.id === id ? { ...s, hidden: true } : s));
+	}
+
 	function sectionMenu(s: DashSection): CtxEntry[] {
+		const own: CtxEntry[] = [];
+		if (s.id === 'folders' && onNewFolder)
+			own.push({ label: 'New folder', icon: FolderPlus, action: onNewFolder });
+		if (s.id === 'todo')
+			own.push(
+				{
+					label: 'Mark with',
+					icon: leadId === TODO_STATUS ? CircleDashed : SquareCheck,
+					children: leadEntries()
+				},
+				{ label: 'Show', icon: Tag, children: chipEntries() },
+				{ label: 'Sort by', icon: ArrowDownUp, children: sortEntries() },
+				{ label: 'Arrange fields', icon: LayoutArrowDown, action: () => (arrangeOpen = true) }
+			);
+		if (s.id === 'about')
+			own.push({ label: 'Edit', icon: Pencil, action: () => about && onOpenRow?.(about.id) });
 		return [
-			{
-				label: s.collapsed ? 'Expand' : 'Collapse',
-				icon: s.collapsed ? ChevronDown : ChevronRight,
-				action: () => patch(s.id, { collapsed: !s.collapsed })
-			},
-			{ divider: true },
+			...own,
+			...(own.length ? [{ divider: true } as CtxEntry] : []),
 			{
 				label: 'Move up',
 				icon: ArrowUp,
@@ -346,183 +426,113 @@
 				action: () => move(s.id, 1),
 				disabled: sections.at(-1)?.id === s.id
 			},
-			{ divider: true },
-			...(s.id === 'folders'
-				? []
-				: [
-						{
-							label: 'Sort by',
-							icon: ArrowDownUp,
-							children: sortEntries(s.id === 'docs' ? 'docs_sort' : 'todo_sort')
-						},
-						{
-							label: 'Arrange fields',
-							icon: LayoutArrowDown,
-							action: () => {
-								arrangeFace = s.id === 'docs' ? notesFace : todoFace;
-								arrangeOpen = true;
-							}
-						},
-						{ divider: true } as CtxEntry
-					]),
-			{ label: 'Hide section', icon: EyeOff, action: () => patch(s.id, { hidden: true }) }
+			{ label: 'Hide section', icon: EyeOff, action: () => hide(s.id) }
 		];
 	}
 
-	// drag by the grip. The dragged section is carried as a box the pointer holds at the same
-	// spot it was grabbed; it swaps with a neighbour when its leading edge passes that
-	// neighbour's midpoint, which is how the tab strip (and most apps) do it
-	const DRAG_PX = 4;
-	let dashEl: HTMLDivElement | null = $state(null);
-	let arm: { id: string; y: number; grab: number; height: number } | null = null;
-	let dragId: string | null = $state(null);
-
-	function armDrag(e: PointerEvent, id: string) {
-		if (e.button !== 0) return;
-		e.preventDefault();
-		const el = (e.currentTarget as HTMLElement).closest<HTMLElement>('section[data-id]');
-		const r = el?.getBoundingClientRect();
-		arm = { id, y: e.clientY, grab: r ? e.clientY - r.top : 0, height: r?.height ?? 0 };
-		window.addEventListener('pointermove', onDragMove);
-		window.addEventListener('pointerup', onDragUp);
-	}
-
-	function onDragMove(e: PointerEvent) {
-		if (!arm) return;
-		if (!dragId) {
-			if (Math.abs(e.clientY - arm.y) < DRAG_PX) return;
-			dragId = arm.id;
-		}
-		const els = Array.from(dashEl?.querySelectorAll<HTMLElement>('section[data-id]') ?? []);
-		const cur = els.findIndex((el) => el.dataset.id === dragId);
-		if (cur < 0) return;
-		const top = e.clientY - arm.grab;
-		const bottom = top + arm.height;
-		let next = cur;
-		for (let i = cur + 1; i < els.length; i++) {
-			const r = els[i].getBoundingClientRect();
-			if (bottom > r.top + r.height / 2) next = i;
-			else break;
-		}
-		for (let i = cur - 1; i >= 0; i--) {
-			const r = els[i].getBoundingClientRect();
-			if (top < r.top + r.height / 2) next = i;
-			else break;
-		}
-		if (next !== cur) {
-			const order = [...sections];
-			const fromIdx = order.findIndex((s) => s.id === dragId);
-			const [moved] = order.splice(fromIdx, 1);
-			const target = els[next].dataset.id;
-			const toIdx = order.findIndex((s) => s.id === target);
-			order.splice(next > cur ? toIdx + 1 : toIdx, 0, moved);
-			face.config.sections = order;
-		}
-	}
-
-	function onDragUp() {
-		arm = null;
-		dragId = null;
-		window.removeEventListener('pointermove', onDragMove);
-		window.removeEventListener('pointerup', onDragUp);
-	}
-
 	export function reload() {
-		recount++;
+		void notesView?.reload();
 	}
 </script>
 
-<div class="dash" bind:this={dashEl}>
-	{#each visible as sec (sec.id)}
-		<section data-id={sec.id} class:dragging={dragId === sec.id}>
-			<div class="sec">
-				<SectionHead
-					title={sec.id === 'folders' && foldersHiddenSetting()
-						? 'Projects'
-						: DASH_SECTION_LABEL[sec.id]}
-					count={sec.id === 'todo'
-						? searching && todoTotal >= 0
-							? todoTotal
-							: `${openCount} open`
-						: sec.id === 'docs'
-							? searching && notesTotal >= 0
-								? notesTotal
-								: notesCount
-							: subfolders.length}
-					collapsed={sec.collapsed}
-					onToggle={() => patch(sec.id, { collapsed: !sec.collapsed })}
-					menu={() => sectionMenu(sec)}
-				>
-					{#snippet lead()}
-						<span
-							class="grip"
-							role="presentation"
-							title="Drag to reorder"
-							onpointerdown={(e) => armDrag(e, sec.id)}
-						>
-							<GripVertical size={14} strokeWidth={1.75} />
-						</span>
-					{/snippet}
-					{#snippet tools()}
+<div class="dash" class:feed={notes === 'feed'} class:alone={!sideShown}>
+	<div class="notes">
+		<header><span>{notes === 'feed' ? 'Feed' : 'Notes'}</span></header>
+		{#if notes === 'feed'}
+			<FeedFace
+				bind:this={notesView}
+				composer={false}
+				{moveable}
+				{view}
+				face={notesFace}
+				{scope}
+				{onOpenRow}
+				{editor}
+				{settings}
+			/>
+		{:else if notes === 'masonry'}
+			<MasonryFace bind:this={notesView} {moveable} {view} face={notesFace} {scope} {onOpenRow} />
+		{:else}
+			<ListFace
+				bind:this={notesView}
+				{moveable}
+				{view}
+				face={notesFace}
+				{scope}
+				{onOpenRow}
+				autoFocus={false}
+				reorderable={false}
+			/>
+		{/if}
+	</div>
+	<aside class="side">
+		{#each visible as sec (sec.id)}
+			<section
+				class={sec.id}
+				class:empty={sec.id === 'todo' && todoTotal === 0}
+				class:ringed={sec.id === 'todo' && leadId === TODO_STATUS}
+				use:ctxMenu={() => sectionMenu(sec)}
+			>
+				<header>
+					<span>
+						{sec.id === 'folders' && foldersHiddenSetting()
+							? 'Projects'
+							: DASH_SECTION_LABEL[sec.id]}
+					</span>
+					{#if sec.id === 'folders' && onNewFolder && !query}
 						<button
-							class="sec-cog"
+							class="icon"
 							type="button"
-							tabindex="-1"
-							aria-label="Section options"
-							onclick={(e) => {
-								e.stopPropagation();
-								const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-								contextMenu.show(r.left, r.bottom + 4, () => sectionMenu(sec));
-							}}
+							title="New folder"
+							aria-label="New folder"
+							onclick={onNewFolder}
 						>
-							<Settings2 size={13} strokeWidth={1.75} />
+							<Plus size={14} strokeWidth={2} />
 						</button>
-					{/snippet}
-					{#snippet trail()}
-						{#if sec.id === 'folders' && !sec.collapsed && (foldersHidden > 0 || foldersShowAll)}
-							<button
-								class="sec-action"
-								type="button"
-								onclick={() => (foldersShowAll = !foldersShowAll)}
-							>
-								{foldersShowAll ? 'fewer' : `${foldersHidden} more`}
-								{#if foldersShowAll}<ChevronUp size={12} strokeWidth={2} />{:else}<ChevronDown
-										size={12}
-										strokeWidth={2}
-									/>{/if}
-							</button>
-						{:else if sec.id !== 'folders' && !sec.collapsed && seeAll[sec.id]}
-							{@const target = seeAll[sec.id]!}
-							<button
-								class="sec-action"
-								type="button"
-								onclick={() => (view.state.active_face_id = target.id)}
-							>
+					{:else if sec.id === 'todo'}
+						<button
+							class="icon quiet"
+							type="button"
+							title="Upcoming options"
+							aria-label="Upcoming options"
+							onclick={(e) => contextMenu.showAt(e.currentTarget, () => sectionMenu(sec))}
+						>
+							<SlidersHorizontal size={13} strokeWidth={1.75} />
+						</button>
+						{#if allTodos}
+							<button type="button" onclick={() => (view.state.active_face_id = allTodos.id)}>
 								See all
 								<ChevronRight size={12} strokeWidth={2} />
 							</button>
 						{/if}
-					{/snippet}
-				</SectionHead>
-			</div>
-			{#if !sec.collapsed}
+					{:else if sec.id === 'about' && about}
+						<button
+							class="icon quiet"
+							type="button"
+							title="Edit index.md"
+							aria-label="Edit index.md"
+							onclick={() => about && onOpenRow?.(about.id)}
+						>
+							<Pencil size={13} strokeWidth={1.75} />
+						</button>
+					{/if}
+				</header>
 				{#if sec.id === 'folders'}
-					<div class="strip">
+					{#if subfolders.length > 0}
 						<FolderChips
+							list
 							folders={subfolders}
 							{projects}
-							rows={query ? 99 : 1}
+							rows={99}
 							whereOf={(f) => (query ? relDir(f) : '')}
 							onOpen={(f) =>
 								projects.has(f.id) ? onOpenUnit?.(f.id, f.slug, true) : (view.state.folder = f.id)}
 							onOpenNewTab={(f) => onOpenUnit?.(f.id, f.slug, true)}
 							onMakeProject={onMakeProject && ((f) => onMakeProject(f.id, f.slug))}
 							onChanged={loadFolders}
-							bind:showAll={foldersShowAll}
-							onHidden={(n) => (foldersHidden = n)}
 							owner={view.id}
 						/>
-					</div>
+					{/if}
 				{:else if sec.id === 'todo'}
 					<ListFace
 						{view}
@@ -531,124 +541,223 @@
 						{scope}
 						autoFocus={false}
 						reorderable={false}
-						moveable={dropTarget}
+						{moveable}
 						limit={LIMIT}
 						onTotal={(n) => (todoTotal = n)}
 					/>
-				{:else}
-					<ListFace
-						{view}
-						face={notesFace}
-						{onOpenRow}
-						{scope}
-						autoFocus={false}
-						reorderable={false}
-						moveable={dropTarget}
-						limit={LIMIT}
-						onTotal={(n) => (notesTotal = n)}
-					/>
+				{:else if about}
+					<p>{about.text}</p>
 				{/if}
-			{/if}
-		</section>
-	{/each}
+			</section>
+		{/each}
+	</aside>
 </div>
 
-<ArrangeFields bind:open={arrangeOpen} {view} face={arrangeFace} />
+<ArrangeFields bind:open={arrangeOpen} {view} face={todoFace} />
 
 <style>
 	.dash {
-		display: flex;
-		flex-direction: column;
-		gap: 22px;
-		padding-top: 8px;
-		padding-bottom: 48px;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) var(--side-width);
+		gap: var(--side-gap);
+		align-items: start;
 		font-family: var(--font-ui);
 	}
 
-	section {
+	.dash.feed {
+		grid-template-columns: minmax(0, var(--feed-width)) var(--side-width);
+		justify-content: space-between;
+	}
+
+	.dash.alone {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.dash.feed.alone {
+		grid-template-columns: minmax(0, var(--feed-width));
+		justify-content: center;
+	}
+
+	.dash.alone .side {
+		display: none;
+	}
+
+	.notes :global(.feed-face) {
+		padding-top: 0;
+	}
+
+	.notes :global(:is(.list-face, .masonry-face)) {
+		margin-inline: 0;
+	}
+
+	.notes :global(.list-face .row) {
+		margin: 0;
+	}
+
+	.notes :global(.values) {
+		max-width: 70%;
+	}
+
+	.notes header {
+		margin-bottom: 6px;
+		padding-left: 0;
+	}
+
+	.side {
+		position: sticky;
+		top: 69px;
+		margin-top: -76px;
 		display: flex;
 		flex-direction: column;
-		transition: opacity 100ms ease;
+		gap: 24px;
+		box-sizing: border-box;
+		max-height: calc(100vh - 134px);
+		padding-top: 10px;
+		overflow-y: auto;
+		scrollbar-width: none;
 	}
 
-	.strip {
-		margin: 4px 24px 6px;
+	:global(.view-body:has(.one-cover)) .side {
+		margin-top: -40px;
 	}
 
-	section.dragging {
-		opacity: 0.6;
+	section.empty {
+		display: none;
 	}
 
-	.sec {
-		margin: 0 24px;
-	}
-
-	/* the grip lives in the gutter so headers still line up with rows */
-	.grip {
-		display: inline-flex;
+	header {
+		display: flex;
 		align-items: center;
-		width: 14px;
-		margin-left: -18px;
+		justify-content: space-between;
+		height: 24px;
+		margin-bottom: 2px;
+		padding: 0 4px 0 10px;
+		font-size: 12px;
 		color: var(--color-ui-muted);
-		opacity: 0;
-		cursor: grab;
-		transition: opacity 80ms ease;
 	}
 
-	.sec:hover .grip {
-		opacity: 0.7;
-	}
-
-	.grip:hover {
-		opacity: 1 !important;
-	}
-
-	/* the section's menu, on a cog past the caret; only there when the header is hovered */
-	.sec-cog {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 22px;
-		height: 22px;
-		margin-left: 2px;
-		padding: 0;
-		border: none;
-		border-radius: 5px;
-		background: transparent;
-		color: var(--color-ui-muted);
-		cursor: pointer;
-		opacity: 0;
-		transition:
-			opacity 80ms ease,
-			background-color 80ms ease;
-	}
-
-	.sec:hover .sec-cog {
-		opacity: 1;
-	}
-
-	.sec-cog:hover {
-		background: var(--chip-bg);
-		color: var(--color-text-primary);
-	}
-
-	.sec-action {
+	header button {
 		display: inline-flex;
 		align-items: center;
 		gap: 3px;
-		flex-shrink: 0;
-		padding: 2px 6px;
+		height: 22px;
+		padding: 0 6px;
 		border: none;
 		border-radius: 5px;
 		background: transparent;
 		font: inherit;
-		font-size: 13px;
-		color: var(--color-ui-muted);
+		color: inherit;
 		cursor: pointer;
 	}
 
-	.sec-action:hover {
+	header button:hover {
 		background: var(--chip-bg);
 		color: var(--color-text-primary);
+	}
+
+	header .icon {
+		justify-content: center;
+		width: 22px;
+		padding: 0;
+	}
+
+	header .quiet {
+		margin-left: auto;
+		opacity: 0;
+		transition: opacity 80ms ease;
+	}
+
+	section:is(:hover, :focus-within) .quiet {
+		opacity: 1;
+	}
+
+	.todo :global(.list-face) {
+		margin: 0;
+	}
+
+	.todo :global(.row) {
+		gap: 10px;
+		height: 32px;
+		margin: 0;
+		border-radius: 6px;
+	}
+
+	.todo :global(:is(.row::before, .row-btn, .value.empty, .prefix.label)) {
+		display: none;
+	}
+
+	.todo :global(:is(.name, .new-ghost, .new-input)) {
+		font-size: 13px;
+	}
+
+	.todo :global(:is(.check, .new-mark, .check .box, .dashed)) {
+		width: 16px;
+	}
+
+	.todo :global(:is(.check .box, .dashed)) {
+		height: 16px;
+		border-radius: 4px;
+	}
+
+	.todo.ringed :global(.new-mark .dashed) {
+		border-radius: 50%;
+	}
+
+	.todo :global(.values) {
+		gap: 8px;
+	}
+
+	.side .todo :global(.values .value .pill) {
+		height: 16px;
+		padding: 0 6px;
+		font-size: 10px;
+		line-height: 16px;
+	}
+
+	.todo :global(.spacer) {
+		min-width: 0;
+	}
+
+	.todo :global(.value.date) {
+		min-width: 0;
+		padding: 0;
+		background: transparent;
+		font-size: 12px;
+	}
+
+	p {
+		display: -webkit-box;
+		margin: 2px 0 0;
+		padding: 0 10px;
+		overflow: hidden;
+		font-size: 13px;
+		line-height: 1.55;
+		color: var(--color-text-secondary);
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 8;
+		line-clamp: 8;
+	}
+
+	@container (max-width: 860px) {
+		.dash,
+		.dash.feed {
+			grid-template-columns: minmax(0, var(--feed-width));
+			justify-content: center;
+			gap: 20px;
+		}
+
+		.side {
+			position: static;
+			margin-top: 0 !important;
+			order: -1;
+			gap: 16px;
+			max-height: none;
+			padding-top: 0;
+		}
+
+		.side .about,
+		.folders header {
+			display: none;
+		}
 	}
 </style>

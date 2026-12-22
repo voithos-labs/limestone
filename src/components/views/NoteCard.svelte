@@ -39,6 +39,7 @@
 		onOpen,
 		moveable = false,
 		quiet = false,
+		tagged = true,
 		place = null,
 		date,
 		onFocus
@@ -55,6 +56,7 @@
 		onOpen?: (rowId: string, newTab?: boolean | 'side') => void;
 		moveable?: boolean;
 		quiet?: boolean;
+		tagged?: boolean;
 		place?: { label: string; emoji?: string } | null;
 		date?: string | number;
 		onFocus?: () => void;
@@ -116,11 +118,15 @@
 	}
 
 	const quietTags = $derived(
-		quiet
+		quiet && tagged
 			? (rows.rowTags[row.id] ?? []).filter(
-					(t) => !(checkField?.unit === t.id || isBuiltinUnit(t.id))
+					(t) => !(checkField?.unit === t.id || isBuiltinUnit(t.id) || rows.hiddenTags.has(t.slug))
 				)
 			: []
+	);
+	const FOOT_TYPES = ['tags', 'folder', 'created_at', 'updated_at'];
+	const extras = $derived(
+		quiet ? fields.filter((f) => !FOOT_TYPES.includes(f.type) && f.id !== checkField?.id) : []
 	);
 	const untitled = $derived(
 		quiet &&
@@ -276,7 +282,22 @@
 		</div>
 	{/if}
 
-	{#if quiet}
+	{#if extras.length}
+		<div class="empties">
+			<RowChips
+				{row}
+				fields={extras}
+				{rows}
+				{editMode}
+				compact
+				pick="filled"
+				onEdit={(r, f, a) => editors.edit(r, f, a)}
+				onTags={(r, a) => editors.tags(r, a)}
+			/>
+		</div>
+	{/if}
+
+	{#if quiet && (place || quietTags.length || date !== undefined || row.document_type === 'pdf')}
 		<div class="quiet-foot">
 			{#if row.document_type === 'pdf'}
 				<span class="quiet-pdf" title="PDF"><PdfIcon size={14} /></span>
@@ -289,9 +310,9 @@
 				{/if}
 				{#each quietTags as t (t.id)}<span># {t.slug}</span>{/each}
 			</span>
-			<span class="quiet-date">{formatDateCompact(date ?? row.updated_at)}</span>
+			{#if date !== undefined}<span class="quiet-date">{formatDateCompact(date)}</span>{/if}
 		</div>
-	{:else if fields.length || row.document_type === 'pdf'}
+	{:else if !quiet && (fields.length || row.document_type === 'pdf')}
 		<div class="foot-row">
 			<div class="foot">
 				<RowChips
@@ -387,6 +408,24 @@
 		white-space: pre-line;
 	}
 
+	.quiet .body:not(.flow, .brief) {
+		height: 81px;
+	}
+
+	.quiet .body:not(.flow, .brief) .text {
+		-webkit-line-clamp: 4;
+		line-clamp: 4;
+	}
+
+	.quiet .rename-ghost,
+	.quiet .rename {
+		font-size: 15px;
+	}
+
+	.quiet .rename {
+		color: inherit;
+	}
+
 	.quiet .image + .text {
 		margin-top: 10px;
 	}
@@ -410,7 +449,8 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		margin-top: 5px;
+		margin-top: auto;
+		padding-top: 5px;
 		font-size: 12px;
 		line-height: 16px;
 		color: var(--color-ui-muted);

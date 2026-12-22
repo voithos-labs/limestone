@@ -6,10 +6,10 @@
 	import { sanitizeName, enclosingProject, listSavedViewJSON } from '#lib/models/View.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
 	import { foldersHidden } from '#lib/models/Settings.svelte.js';
-	import SyncMark from '../ui/SyncMark.svelte';
 	import ShareMark from '../ui/ShareMark.svelte';
 	import Folder, { folderId, folderIdSource, folderIdPath } from '#lib/models/Folder.js';
 	import Tag, { tagSlug } from '#lib/models/Tag.js';
+	import { dashboardNotes } from '#lib/views/project.svelte.js';
 	import FaceSwitcher from './FaceSwitcher.svelte';
 	import ViewManageMenu from './ViewManageMenu.svelte';
 	import ArrangeFields from './ArrangeFields.svelte';
@@ -72,6 +72,7 @@
 		onCloseDoc,
 		covered = false,
 		docked = false,
+		lifted = false,
 		canNote = false,
 		noteScope = null,
 		onFiled
@@ -88,6 +89,7 @@
 		onCloseDoc?: () => void;
 		covered?: boolean;
 		docked?: boolean;
+		lifted?: boolean;
 		canNote?: boolean;
 		noteScope?: FilterNode | null;
 		onFiled?: () => unknown;
@@ -104,6 +106,18 @@
 
 	let searching = $state(untrack(() => !!view.state.search));
 	let quickBar: QuickFilterBar | null = $state(null);
+	function onTitlePress(e: MouseEvent) {
+		if (e.button === 2 && e.target !== document.activeElement) e.preventDefault();
+	}
+
+	function onTitleMenu(e: MouseEvent) {
+		const target = e.target as HTMLElement;
+		if (!onMore || view.builtin || (view.temporary && !view.unit)) return;
+		if (target === document.activeElement && target.tagName === 'INPUT') return;
+		e.preventDefault();
+		e.stopPropagation();
+		onMore(e.currentTarget as HTMLElement);
+	}
 	const quickField = $derived(view.quickFilterField(activeFace));
 	const filterCount = $derived(
 		view.filter.children.length + (activeFace?.additive_filter.children.length ?? 0)
@@ -228,7 +242,12 @@
 		groupOpen = false;
 	}
 
-	const colorTarget = $derived(fieldTarget?.type === 'feed' ? fieldTarget : null);
+	const colorTarget = $derived(
+		fieldTarget?.type === 'feed' ||
+			(fieldTarget?.type === 'dashboard' && dashboardNotes(fieldTarget) === 'feed')
+			? fieldTarget
+			: null
+	);
 	let colorEl: HTMLButtonElement | null = $state(null);
 	let colorOpen = $state(false);
 	const colorById = $derived.by(() => {
@@ -265,11 +284,7 @@
 
 	// ── Sort: lives with the filters, it's the same question (what rows, in what order) ──
 	const sortTarget = $derived(
-		activeFace && activeFace.type !== 'dashboard'
-			? activeFace.type === 'journal'
-				? (activeFace.body ?? null)
-				: activeFace
-			: null
+		activeFace?.type === 'journal' ? (activeFace.body ?? null) : (activeFace ?? null)
 	);
 	const sortKeys = $derived(sortTarget?.sort ?? []);
 	let sortEl: HTMLButtonElement | null = $state(null);
@@ -283,7 +298,9 @@
 		if (sortAt > 0) return fields;
 		return [
 			{ value: '', label: 'Default', icon: ArrowDownUp },
-			{ value: MANUAL_SORT, label: 'Manual', icon: GripVertical },
+			...(sortTarget?.type === 'dashboard'
+				? []
+				: [{ value: MANUAL_SORT, label: 'Manual', icon: GripVertical }]),
 			...fields
 		];
 	});
@@ -653,16 +670,9 @@
 {/snippet}
 
 {#snippet moreButton()}
-	{#if syncSource}
+	{#if syncSource && !view.temporary}
 		<span class="more-sync">
-			{#if !view.temporary}
-				<ShareMark
-					sourceId={syncSource}
-					relPath={`${folderIdPath(view.unit!)}/`}
-					onOpen={onShare}
-				/>
-			{/if}
-			<SyncMark sourceId={syncSource} />
+			<ShareMark sourceId={syncSource} relPath={`${folderIdPath(view.unit!)}/`} onOpen={onShare} />
 		</span>
 	{/if}
 	<button
@@ -975,7 +985,14 @@
 		{@render arrows()}
 	</div>
 	<div class="one-row">
-		<div class="title-inline">{@render titleBlock()}</div>
+		<div
+			class="title-inline"
+			role="presentation"
+			onmousedown={onTitlePress}
+			oncontextmenu={onTitleMenu}
+		>
+			{@render titleBlock()}
+		</div>
 		{#if docTitle === undefined}
 			<div class="one-faces">
 				<FaceSwitcher
@@ -1007,7 +1024,7 @@
 				draftKey="note-draft-{view.id}"
 				into={noteTo}
 				float
-				{covered}
+				covered={covered || lifted}
 				searchLabel="Search {view.slug}"
 				bind:searching
 				bind:query={
@@ -1019,7 +1036,7 @@
 				}}
 			/>
 		{:else}
-			<div class="one-search" class:covered>
+			<div class="one-search" class:covered={covered || lifted}>
 				{@render searchChip()}
 			</div>
 		{/if}
@@ -1087,8 +1104,7 @@
 		justify-content: space-between;
 		gap: 20px;
 		box-sizing: border-box;
-		width: max-content;
-		min-width: 600px;
+		min-width: 0;
 		max-width: 100%;
 		padding: 0 6px 0 18px;
 	}
@@ -1124,9 +1140,10 @@
 		--find: 52px;
 		--bar: 100%;
 		--note-pad: 8px;
-		position: relative;
+		position: sticky;
+		top: 69px;
 		z-index: 9;
-		width: min(600px, calc(100% - 48px));
+		width: min(var(--feed-width), 100% - 48px);
 		height: 44px;
 		margin: 14px auto 16px;
 	}
@@ -1137,6 +1154,39 @@
 
 	.one-note.covered {
 		margin-top: 43px;
+	}
+
+	@container (min-width: 861px) {
+		:global(.view-body:has(.dash:not(.alone))) .one-note {
+			width: calc(var(--page-width) - var(--side-width) - var(--side-gap));
+			margin-left: calc((100% - var(--page-width)) / 2);
+		}
+
+		:global(.view-body:has(.dash.feed:not(.alone))) .one-note {
+			width: min(var(--feed-width), var(--page-width) - var(--side-width) - var(--side-gap));
+		}
+	}
+
+	@container (min-width: 861px) and (max-width: 899px) {
+		:global(.view-body:has(.dash:not(.alone))) .one {
+			grid-template-columns: minmax(min-content, 1fr) minmax(0, auto) minmax(min-content, 1fr);
+		}
+
+		:global(.view-body:has(.dash:not(.alone))) .one-row {
+			width: var(--page-width);
+			padding: 0 0 0 5px;
+		}
+	}
+
+	@container (min-width: 900px) {
+		.one-row {
+			width: var(--page-width);
+			padding: 0 0 0 5px;
+		}
+
+		.funnel {
+			margin-right: -6px;
+		}
 	}
 
 	.one-note :global(.search-input) {
@@ -1158,7 +1208,7 @@
 	}
 
 	.one-search.covered .search-chip {
-		background: var(--color-surface);
+		background: linear-gradient(var(--chip-bg), var(--chip-bg)) var(--color-surface);
 		box-shadow: var(--menu-shadow);
 	}
 
@@ -1183,11 +1233,13 @@
 	.one-faces {
 		display: flex;
 		align-items: center;
+		justify-content: flex-end;
 		gap: 10px;
 		min-width: 0;
 	}
 
-	.one.covered:not(.docked) .one-faces {
+	.one.covered:not(.docked) .one-faces > :global(:not(.pop, .menu, .middle)),
+	.one.covered:not(.docked) .one-faces > :global(.middle > :not(.pop, .menu)) {
 		--color-text-primary: var(--bar-mid-ink);
 		--color-text-secondary: var(--bar-mid-ink);
 		--color-ui-muted: var(--bar-mid-ink);
@@ -1200,10 +1252,14 @@
 
 	@container (max-width: 899px) {
 		.one {
-			grid-template-columns: auto minmax(0, 1fr) auto;
+			grid-template-columns: minmax(min-content, 1fr) minmax(0, var(--feed-width)) minmax(
+					min-content,
+					1fr
+				);
 		}
 
 		.one-row {
+			gap: 14px;
 			width: 100%;
 			min-width: 0;
 		}

@@ -48,7 +48,8 @@
 		onHidden,
 		selected = $bindable(null),
 		owner,
-		cards = false
+		cards = false,
+		list = false
 	}: {
 		folders: F[];
 		projects?: Map<string, { emoji: string; cover?: CoverArt }>;
@@ -63,6 +64,7 @@
 		selected?: string | null;
 		owner?: string;
 		cards?: boolean;
+		list?: boolean;
 	} = $props();
 
 	function isRoot(id: string): boolean {
@@ -287,7 +289,7 @@
 
 <svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeyDown} />
 
-<div class="folders" bind:clientWidth={width}>
+<div class="folders" class:list bind:clientWidth={width}>
 	{#each shown as f (f.id)}
 		{@const emoji = projects.get(f.id)?.emoji}
 		{@const cover = cards ? projects.get(f.id)?.cover : undefined}
@@ -300,7 +302,7 @@
 			class:over={overId === f.id}
 			class:selected={selected === f.id}
 			role="button"
-			tabindex="-1"
+			tabindex={list ? 0 : -1}
 			draggable={!root && renamingId !== f.id}
 			use:ctxMenu={() => entries(f)}
 			ondragstart={(e) => startMove(e, { kind: 'folder', id: f.id })}
@@ -310,8 +312,11 @@
 				if (overId === f.id) overId = null;
 			}}
 			ondrop={(e) => onDragDrop(e, f)}
-			onclick={() => (selected = f.id)}
-			ondblclick={() => renamingId !== f.id && onOpen(f)}
+			onclick={() => {
+				if (!list) selected = f.id;
+				else if (renamingId !== f.id) onOpen(f);
+			}}
+			ondblclick={() => !list && renamingId !== f.id && onOpen(f)}
 			onkeydown={(e) => {
 				if (e.key === 'Enter') onOpen(f);
 			}}
@@ -402,6 +407,59 @@
 	.folder:focus-visible {
 		background: var(--chip-bg-hover);
 		outline: none;
+	}
+
+	.folders.list {
+		display: flex;
+		flex-direction: column;
+		gap: 0;
+	}
+
+	.list .folder {
+		position: relative;
+		height: 32px;
+		padding: 0 10px;
+		border-radius: 6px;
+		background: transparent;
+	}
+
+	.list .folder:hover,
+	.list .folder:focus-visible,
+	.list .folder.over {
+		background: var(--chip-bg);
+	}
+
+	.list .name {
+		display: flex;
+		gap: 8px;
+	}
+
+	.list .count {
+		margin-left: auto;
+		font-size: 12px;
+		transition: opacity 80ms ease;
+	}
+
+	.list .folder:is(:hover, :focus-within) .count {
+		opacity: 0;
+	}
+
+	.list .more {
+		position: absolute;
+		right: 3px;
+	}
+
+	@container (max-width: 860px) {
+		.folders.list {
+			flex-flow: row wrap;
+			gap: 6px;
+		}
+
+		.list .folder {
+			max-width: 100%;
+			border-radius: 99px;
+			background: var(--chip-bg);
+		}
 	}
 
 	.folder.card {

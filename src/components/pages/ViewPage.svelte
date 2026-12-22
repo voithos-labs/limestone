@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SyncMark from '../ui/SyncMark.svelte';
 	import { reportError, toasts } from '#lib/overlays.svelte.js';
 	import SourceRemoval from '../dialogs/SourceRemoval.svelte';
 	import ShareDialog from '../dialogs/ShareDialog.svelte';
@@ -312,6 +313,7 @@
 
 	function bodyScroll() {
 		scrolled = (bodyEl?.scrollTop ?? 0) > 52;
+		lifted = (bodyEl?.scrollTop ?? 0) > 4;
 		if (restoreTarget !== null || !tab || !bodyEl) return;
 		scrollSeen = bodyEl.scrollTop;
 		if (scrollSaveTimer) return;
@@ -670,6 +672,7 @@
 	const coverShown = $derived(!!view.cover && !view.coverHidden && !!coverUrl);
 	const covered = $derived(coverShown && !openDocId);
 	let scrolled = $state(false);
+	let lifted = $state(false);
 	let faceView: { reload(): unknown } | null = $state(null);
 	let bodyWidth = $state(0);
 	let probe: HTMLImageElement | null = $state.raw(null);
@@ -746,6 +749,8 @@
 	}
 
 	const moreItems = $derived(projectMenuItems(view, confirmingDelete));
+	const syncSource = $derived(view.unit?.startsWith('folder:') ? folderIdSource(view.unit) : null);
+	const syncShown = $derived(!!syncSource && cloudStatus.summary(syncSource).kind !== 'none');
 
 	async function createFolder(name: string) {
 		const parent = folderHere;
@@ -893,6 +898,12 @@
 	}
 </script>
 
+{#snippet syncHeader()}
+	{#if syncSource}
+		<span class="sync-head"><SyncMark sourceId={syncSource} size={13} text /></span>
+	{/if}
+{/snippet}
+
 <svelte:window onkeydown={(e) => undoKey(e, view.id, bodyEl)} />
 
 <div class="view-page">
@@ -936,6 +947,7 @@
 					onCloseDoc={() => (openDocId = null)}
 					{covered}
 					docked={scrolled}
+					{lifted}
 					{canNote}
 					noteScope={quickScope}
 					onFiled={() => faceView?.reload()}
@@ -1036,7 +1048,12 @@
 							face={activeFace}
 							scope={quickScope}
 							{onOpenRow}
+							{editor}
+							{settings}
 							{onOpenUnit}
+							onNewFolder={canAdd && fabItems.some((i) => i.value === 'new-folder')
+								? () => (newFolderOpen = true)
+								: undefined}
 							onMakeProject={(id, name) => openProjectSetup(editor, { id, name }, tab)}
 						/>
 					{:else if activeFace}
@@ -1066,6 +1083,7 @@
 	bind:open={moreOpen}
 	anchor={moreAnchor}
 	items={moreItems}
+	header={syncShown ? syncHeader : undefined}
 	onSelect={onMoreSelect}
 	minWidth={170}
 />
@@ -1101,6 +1119,11 @@
 />
 
 <style>
+	.sync-head {
+		display: flex;
+		padding: 1px 4px;
+	}
+
 	/* The page and its scroller run edge to edge so the wheel works anywhere and the
        thumb rides the page's right edge; .view-inner is what holds the reading column. */
 	.view-page {
@@ -1212,5 +1235,19 @@
 
 	.view-inner > :global(.list-face) {
 		padding-top: 6px;
+	}
+
+	.view-inner > :global(.feed-face) {
+		--feed-width: 680px;
+	}
+
+	.view-inner > :global(:is(.list-face, .masonry-face, .grid)) {
+		margin-inline: 0;
+	}
+
+	@container (max-width: 1040px) {
+		.view-inner > :global(.list-face .row-btn) {
+			width: 24px;
+		}
 	}
 </style>

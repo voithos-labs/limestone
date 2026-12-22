@@ -25,14 +25,25 @@
 </script>
 
 <script lang="ts">
-	import type { MemberRow } from '#lib/models/View.svelte.js';
+	import { TODO, type MemberRow } from '#lib/models/View.svelte.js';
 	import { TabState } from '#lib/models/EditorState.svelte.js';
 	import type EditorState from '#lib/models/EditorState.svelte.js';
 	import type { SettingsState } from '#lib/models/Settings.svelte.js';
 	import Doc, { type AnyDoc } from '#lib/models/Doc.js';
 	import DocumentEditor from '../editor/DocumentEditor.svelte';
-	import { ArrowUpRight, PanelRight, SquareArrowOutUpRight, TextCursor } from '@lucide/svelte';
+	import {
+		ArrowUpRight,
+		Check,
+		CircleCheckBig,
+		GripVertical,
+		PanelRight,
+		SquareArrowOutUpRight,
+		TextCursor
+	} from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
+	import { startMove, endMove } from '#lib/views/move.svelte.js';
+	import type { Place } from '#lib/views/FaceRows.svelte.js';
+	import { formatDateCompact, isStampTitle } from '#lib/views/dateFormat.js';
 	import type { SearchResult } from '#lib/services/search.js';
 	import { SNIPPET_MARK_START, SNIPPET_MARK_END } from '#lib/util/dom.js';
 
@@ -40,6 +51,12 @@
 		row,
 		hit,
 		tint = '',
+		place = null,
+		tags = [],
+		date,
+		done = null,
+		onToggle,
+		moveable = false,
 		editor,
 		settings,
 		active,
@@ -51,6 +68,12 @@
 		row: MemberRow;
 		hit?: SearchResult;
 		tint?: string;
+		place?: Place | null;
+		tags?: string[];
+		date: string | number;
+		done?: boolean | null;
+		onToggle?: () => void;
+		moveable?: boolean;
 		editor: EditorState;
 		settings: SettingsState;
 		active: boolean;
@@ -139,7 +162,10 @@
 
 	const words = $derived.by(() => {
 		const found = new Set<string>();
-		const marked = new RegExp(`${SNIPPET_MARK_START}([^${SNIPPET_MARK_END}]+)${SNIPPET_MARK_END}`, 'g');
+		const marked = new RegExp(
+			`${SNIPPET_MARK_START}([^${SNIPPET_MARK_END}]+)${SNIPPET_MARK_END}`,
+			'g'
+		);
 		for (const m of (hit?.snippet ?? '').matchAll(marked)) {
 			for (const word of m[1].toLowerCase().split(/[^\p{L}\p{N}]+/u)) if (word) found.add(word);
 		}
@@ -148,6 +174,9 @@
 
 	let footEl: HTMLElement | null = $state(null);
 	let blank = $state(false);
+	const untitled = $derived(
+		done === null && !blank && !autofocus && !hit?.match_indices?.length && isStampTitle(row.title)
+	);
 	$effect(() => {
 		void innerH;
 		void active;
@@ -188,14 +217,29 @@
 	class:tinted={!!tint}
 	class:pending={!mounted || (!tab && !failed)}
 	class:active
+	class:untitled
+	class:checked={done !== null}
+	class:done={done === true}
 	bind:this={el}
 	onpointerdowncapture={(e) => {
-		if (active || !isNote || (e.target as HTMLElement).closest('.toggle, .actions')) return;
+		if (active || !isNote || (e.target as HTMLElement).closest('.toggle, .actions, .check')) return;
 		void setExpanded(true);
 		onActivate();
 	}}
 >
 	{#if mounted && tab && isNote}
+		{#if done !== null}
+			<button
+				class="check"
+				type="button"
+				role="checkbox"
+				aria-checked={done}
+				aria-label={done ? 'Mark not done' : 'Mark done'}
+				onclick={onToggle}
+			>
+				<span class="box"><Check size={11} strokeWidth={3} /></span>
+			</button>
+		{/if}
 		<div
 			class="body"
 			bind:this={bodyEl}
@@ -225,32 +269,63 @@
 			</button>
 		{/if}
 		<div class="foot">
+			<div class="rest">
+				<span class="rest-where">
+					{#if place}
+						<span>
+							{#if place.emoji}<span class="rest-emoji">{place.emoji}</span>{/if}{place.label}
+						</span>
+					{/if}
+					{#each tags as t (t)}
+						<span>
+							{#if `tag:${t}` === TODO}<span class="rest-todo">
+									<CircleCheckBig size={13} strokeWidth={1.75} />
+								</span>{:else}#{/if}
+							{t}
+						</span>
+					{/each}
+				</span>
+				<span>{formatDateCompact(date)}</span>
+			</div>
 			<div class="foot-meta" bind:this={footEl}></div>
 			<div class="actions">
-			<button
-				type="button"
-				title="Open to the side"
-				aria-label="Open to the side"
-				onclick={() => onOpen?.(row.id, 'side')}
-			>
-				<PanelRight size={14} strokeWidth={1.75} />
-			</button>
-			<button
-				type="button"
-				title="Open in new tab"
-				aria-label="Open in new tab"
-				onclick={() => onOpen?.(row.id, true)}
-			>
-				<SquareArrowOutUpRight size={14} strokeWidth={1.75} />
-			</button>
-			<button
-				type="button"
-				title="Open here"
-				aria-label="Open here"
-				onclick={() => onOpen?.(row.id)}
-			>
-				<TextCursor size={14} strokeWidth={1.75} />
-			</button>
+				{#if moveable}
+					<span
+						class="grip"
+						role="presentation"
+						title="Drag into a folder"
+						draggable="true"
+						ondragstart={(e) =>
+							startMove(e, { kind: 'doc', id: row.id }, untitled ? 'Note' : row.title)}
+						ondragend={endMove}
+					>
+						<GripVertical size={14} strokeWidth={1.75} />
+					</span>
+				{/if}
+				<button
+					type="button"
+					title="Open to the side"
+					aria-label="Open to the side"
+					onclick={() => onOpen?.(row.id, 'side')}
+				>
+					<PanelRight size={14} strokeWidth={1.75} />
+				</button>
+				<button
+					type="button"
+					title="Open in new tab"
+					aria-label="Open in new tab"
+					onclick={() => onOpen?.(row.id, true)}
+				>
+					<SquareArrowOutUpRight size={14} strokeWidth={1.75} />
+				</button>
+				<button
+					type="button"
+					title="Open here"
+					aria-label="Open here"
+					onclick={() => onOpen?.(row.id)}
+				>
+					<TextCursor size={14} strokeWidth={1.75} />
+				</button>
 			</div>
 		</div>
 	{:else if mounted && (tab || failed)}
@@ -266,9 +341,8 @@
 		position: relative;
 		box-sizing: border-box;
 		width: 100%;
-		max-width: var(--page-max-width, 1200px);
+		max-width: var(--feed-width);
 		margin: 0 auto;
-		min-height: 72px;
 		border-radius: 8px;
 		background: transparent;
 		box-shadow: inset 0 0 0 1px var(--color-border);
@@ -278,13 +352,7 @@
 	.feed-card:not(.tinted):hover,
 	.feed-card:not(.tinted):focus-within,
 	.feed-card.active:not(.tinted) {
-		background: var(--card-bg);
-	}
-
-	:global(:root[data-theme-type='light']) .feed-card:not(.tinted):hover,
-	:global(:root[data-theme-type='light']) .feed-card:not(.tinted):focus-within,
-	:global(:root[data-theme-type='light']) .feed-card.active:not(.tinted) {
-		background: rgba(0, 0, 0, 0.025);
+		background: var(--chip-bg);
 	}
 
 	.feed-card.pending {
@@ -297,13 +365,61 @@
 	}
 
 	.foot {
+		position: relative;
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		height: 38px;
-		padding: 0 10px 8px 24px;
+		box-sizing: border-box;
+		height: 33px;
+		margin-top: 3px;
+		padding: 0 10px 9px 16px;
+	}
+
+	.rest {
+		position: absolute;
+		inset: 0 16px 9px;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-family: var(--font-ui);
+		font-size: 12px;
+		color: var(--color-ui-muted);
+		pointer-events: none;
+		transition: opacity 110ms ease;
+	}
+
+	.rest-where {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+
+	.rest-where > span + span {
+		margin-left: 8px;
+	}
+
+	.rest-emoji {
+		margin-right: 5px;
+		font-size: 11px;
+	}
+
+	.rest-todo :global(svg) {
+		vertical-align: -2px;
+	}
+
+	.foot-meta,
+	.actions {
 		opacity: 0;
 		transition: opacity 110ms ease;
+	}
+
+	.feed-card:hover .rest,
+	.feed-card:focus-within .rest,
+	.feed-card.active .rest,
+	.feed-card:has(:global(.foot-meta .open)) .rest {
+		opacity: 0;
 	}
 
 	.body :global(.head-row .top-actions),
@@ -312,10 +428,10 @@
 		transition: opacity 110ms ease;
 	}
 
-	.feed-card:hover .foot,
-	.feed-card:focus-within .foot,
-	.feed-card.active .foot,
-	.feed-card:has(:global(.foot-meta .open)) .foot,
+	.feed-card:hover :is(.foot-meta, .actions),
+	.feed-card:focus-within :is(.foot-meta, .actions),
+	.feed-card.active :is(.foot-meta, .actions),
+	.feed-card:has(:global(.foot-meta .open)) :is(.foot-meta, .actions),
 	.feed-card:hover .body :global(.head-row .top-actions),
 	.feed-card:focus-within .body :global(.head-row .top-actions),
 	.feed-card.active .body :global(.head-row .top-actions),
@@ -325,17 +441,27 @@
 		opacity: 1;
 	}
 
+	.grip {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 24px;
+		height: 24px;
+		color: var(--color-ui-muted);
+		cursor: grab;
+	}
+
 	.foot-meta {
 		display: flex;
 		flex: 1;
 		min-width: 0;
-		overflow: hidden;
+		overflow-x: auto;
+		scrollbar-width: none;
 	}
 
 	.foot-meta :global(.meta-row) {
 		flex-wrap: nowrap;
 		margin-top: 0;
-		overflow: hidden;
 	}
 
 	.foot-meta :global(.meta-row *) {
@@ -344,7 +470,7 @@
 	}
 
 	.body {
-		padding: 24px 0 0;
+		padding: 15px 0 0;
 		opacity: 0;
 	}
 
@@ -358,7 +484,7 @@
 	}
 
 	.body :global(.doc-editor.flow > .editor:not(:has(> .editor-tail)) > .block-list) {
-		padding-bottom: 6px;
+		padding-bottom: 0;
 	}
 
 	.body.blank :global(.doc-editor.flow > .editor > .block-list) {
@@ -371,6 +497,116 @@
 
 	.body :global(.block-list::highlight(feed-search)) {
 		background: var(--search-mark-bg, rgba(255, 200, 0, 0.35));
+	}
+
+	.body :global(.doc-editor) {
+		--editor-font-size: 13px !important;
+		--font-editor: var(--font-ui) !important;
+	}
+
+	.body :global(.doc-editor.flow > .editor) {
+		line-height: 1.55;
+		color: var(--color-text-secondary);
+	}
+
+	.body :global(.doc-editor.flow > .editor > .block-list) {
+		padding-inline: 16px;
+	}
+
+	.body :global(.doc-editor.flow .hero-inner) {
+		margin-top: 0;
+		padding: 0 16px 2px;
+	}
+
+	.body.blank :global(.doc-editor.flow .hero-inner) {
+		padding-bottom: 4px;
+	}
+
+	.body :global(.doc-editor.flow .head-row) {
+		margin-block: -1px;
+	}
+
+	.body :global(.doc-editor.flow .title-ghost),
+	.body :global(.doc-editor.flow .title-input) {
+		font-size: 15px;
+		line-height: 20px;
+		letter-spacing: -0.005em;
+	}
+
+	.body :global(.doc-editor.flow .title-input) {
+		color: var(--color-text-secondary);
+	}
+
+	.body :global(.doc-editor.flow .title-ghost:not(.marked)) {
+		visibility: visible;
+		color: transparent;
+	}
+
+	.feed-card:not(.done) .body :global(.title-ghost)::first-letter {
+		text-decoration: underline;
+		text-decoration-color: var(--color-text-secondary);
+		text-decoration-thickness: 1px;
+		text-underline-offset: 3px;
+	}
+
+	.checked .body :global(.title-left) {
+		padding-left: 26px;
+	}
+
+	.done .body :global(.doc-editor.flow .title-input) {
+		color: var(--color-ui-muted);
+		text-decoration: line-through;
+		text-decoration-color: var(--color-border);
+	}
+
+	.untitled .body {
+		padding-top: 11px;
+	}
+
+	.untitled .body :global(.doc-hero) {
+		position: absolute;
+		top: 11px;
+		right: 0;
+		z-index: 1;
+	}
+
+	.untitled .body :global(.title-left),
+	.untitled .body :global(.top-actions) {
+		display: none;
+	}
+
+	.check {
+		position: absolute;
+		top: 17px;
+		left: 16px;
+		z-index: 2;
+		display: inline-flex;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		cursor: pointer;
+	}
+
+	.box {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		box-sizing: border-box;
+		width: 16px;
+		height: 16px;
+		border: 1.5px solid var(--color-ui-muted);
+		border-radius: 4px;
+		color: transparent;
+	}
+
+	.check:hover .box {
+		border-color: var(--color-text-secondary);
+	}
+
+	.done .check .box {
+		border-color: var(--color-accent);
+		background: var(--color-accent);
+		color: #fff;
 	}
 
 	.body.clamped {
@@ -428,20 +664,14 @@
 		gap: 8px;
 		box-sizing: border-box;
 		width: 100%;
-		max-width: var(--page-max-width, 1200px);
-		margin: 0 auto;
-		padding: 24px;
+		padding: 15px 16px;
 		border: none;
 		background: transparent;
 		font-family: var(--font-ui);
-		font-size: 16px;
-		font-weight: 600;
+		font-size: 15px;
+		line-height: 20px;
 		text-align: left;
-		color: var(--color-ui-muted);
-	}
-
-	.plain {
-		color: var(--color-text-primary);
+		color: var(--color-text-secondary);
 		cursor: pointer;
 	}
 
