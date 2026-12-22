@@ -1603,7 +1603,12 @@ class View {
 		const unitId = this.unit;
 		if (!unitId) return;
 		for (const f of this.ownFields.filter((f) => !isDerived(f.type))) this.removeField(f.id);
-		const isTag = unitId.startsWith('tag:');
+		this.addPlaceFilter(unitId);
+		this.unit = null;
+	}
+
+	addPlaceFilter(placeId: string): void {
+		const isTag = placeId.startsWith('tag:');
 		const type: ViewFieldType = isTag ? 'tags' : 'folder';
 		let field = this.fields.find((f) => f.type === type);
 		if (!field) {
@@ -1613,9 +1618,8 @@ class View {
 		this.addBasicFilter({
 			field_id: field.id,
 			op: isTag ? 'has_any' : 'in',
-			value: isTag ? [unitId] : unitId
+			value: isTag ? [placeId] : placeId
 		});
-		this.unit = null;
 	}
 
 	/** Persist this view to its file and mark it as a saved (non-temporary) view. */

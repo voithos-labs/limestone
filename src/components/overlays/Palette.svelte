@@ -37,7 +37,7 @@
 	import { foldersHidden } from '#lib/models/Settings.svelte.js';
 	import View, { listSavedViewJSON } from '#lib/models/View.svelte.js';
 	import { actions, keyTokens, type Action } from '#lib/shortcuts.js';
-	import { highlightTitle } from '#lib/util/dom.js';
+	import { highlightTitle, highlightSnippet } from '#lib/util/dom.js';
 	import { palette } from '#lib/overlays.svelte.js';
 	import { openProjectSetup } from '#lib/views/project.svelte.js';
 	import { getViewIcon, tagIcon } from '#lib/views/filterDisplay.js';
@@ -56,6 +56,8 @@
 		kind: 'doc' | 'view' | 'folder' | 'tag' | 'source' | 'command';
 		match?: number[];
 		deleted?: boolean;
+		snippet?: string;
+		place?: string;
 		run: (newTab: boolean) => void | Promise<void>;
 	};
 	type Section = { title: string; items: Item[] };
@@ -74,10 +76,17 @@
 		document_type: string;
 	}[] = $state([]);
 	let projects: View[] = $state([]);
+	let tags: { tag: Tag; count: number }[] = $state([]);
 
 	const trimmed = $derived(query.trim());
 	const commandMode = $derived(trimmed.startsWith('/'));
 	const commandQuery = $derived(commandMode ? trimmed.slice(1).trim().toLowerCase() : '');
+	const tagMode = $derived(trimmed.startsWith('#'));
+	const tagQuery = $derived(tagMode ? trimmed.slice(1).trim().toLowerCase() : '');
+	const hereView = $derived.by(() => {
+		const content = editor.focusedTab?.content;
+		return content?.type === 'view' ? content.view : null;
+	});
 
 	// ── Commands ──────────────────────────────────────────────────────────────
 	// the create family is the palette's own; the rest are the app's actions
@@ -182,6 +191,7 @@
 				icon: isFolder ? FolderIcon : tagIcon(r.id),
 				kind: isFolder ? 'folder' : 'tag',
 				match: r.match_indices,
+				place: r.id,
 				run: async (newTab) => {
 					const g = isFolder ? await Folder.fromID(r.id) : await Tag.fromID(r.id);
 					g.touch();
@@ -215,6 +225,7 @@
 			kind: 'doc',
 			match: r.match_indices,
 			deleted: r.deleted,
+			snippet: r.snippet?.trim() ? highlightSnippet(r.snippet) : undefined,
 			run: async (newTab) => {
 				const next = TabState.forDoc(await Doc.load(r.id));
 				const open = editor.tabs.find((t) => t.id === r.id) ?? next;
@@ -232,6 +243,26 @@
 			const pool = inNew ? createCommands : [...createCommands, ...appCommands];
 			const found = pool.filter((c) => !rest || c.label.toLowerCase().includes(rest));
 			return [{ title: inNew ? 'Create' : 'Commands', items: found }];
+		}
+		if (tagMode) {
+			const found = tags.filter(({ tag }) => tag.slug.toLowerCase().includes(tagQuery));
+			return [
+				{
+					title: 'Tags',
+					items: found.slice(0, 12).map(({ tag, count }) => ({
+						id: tag.id,
+						label: tag.slug,
+						hint: count === 1 ? '1 note' : `${count} notes`,
+						icon: tagIcon(tag.id),
+						kind: 'tag' as const,
+						place: tag.id,
+						run: async (newTab) => {
+							tag.touch();
+							openContent(TabState.forView(await View.forPlace(tag.id, tag.slug)), newTab);
+						}
+					}))
+				}
+			];
 		}
 		if (!trimmed) {
 			const out: Section[] = [{ title: 'Create', items: createCommands }];
@@ -291,7 +322,7 @@
 
 	async function search(q: string) {
 		const t = ++token;
-		if (!q || q.startsWith('/')) {
+		if (!q || q.startsWith('/') || q.startsWith('#')) {
 			hits = [];
 			return;
 		}
@@ -344,6 +375,13 @@
 					.slice(0, 4);
 			})
 			.catch((e) => console.error('palette projects failed', e));
+		Promise.all([Tag.list(), Tag.memberCounts()])
+			.then(([list, counts]) => {
+				tags = list
+					.map((tag) => ({ tag, count: counts.get(tag.id) ?? 0 }))
+					.sort((a, b) => b.count - a.count);
+			})
+			.catch((e) => console.error('palette tags failed', e));
 		// recent means recently opened, which the documents table tracks itself
 		select<{
 			id: string;
@@ -389,6 +427,15 @@
 		}
 	}
 
+	function choose(item: Item, e: KeyboardEvent | MouseEvent) {
+		if (e.shiftKey && item.place && hereView) {
+			palette.close();
+			hereView.addPlaceFilter(item.place);
+			return;
+		}
+		pick(item, e.ctrlKey || e.metaKey);
+	}
+
 	function onKey(e: KeyboardEvent) {
 		if (e.key === 'Escape') {
 			e.preventDefault();
@@ -402,7 +449,7 @@
 		} else if (e.key === 'Enter') {
 			e.preventDefault();
 			const item = flat[active];
-			if (item) pick(item, e.ctrlKey || e.metaKey);
+			if (item) choose(item, e);
 		}
 	}
 
@@ -433,7 +480,7 @@
 					class="input"
 					bind:this={inputEl}
 					bind:value={query}
-					placeholder="Search, or type / for commands"
+					placeholder="Search, # for tags, / for commands"
 					spellcheck="false"
 					autocomplete="off"
 				/>
@@ -442,7 +489,9 @@
 
 			<div class="list" bind:this={listEl}>
 				{#if flat.length === 0}
-					<div class="empty">{commandMode ? 'No such command' : 'Nothing found'}</div>
+					<div class="empty">
+						{commandMode ? 'No such command' : tagMode ? 'No such tag' : 'Nothing found'}
+					</div>
 				{/if}
 				{#each sections as sec (sec.title)}
 					{#if sec.items.length}
@@ -457,7 +506,8 @@
 								data-active={i === active ? '' : undefined}
 								type="button"
 								onmouseenter={() => (active = i)}
-								onclick={(e) => pick(item, e.ctrlKey || e.metaKey)}
+								class:tall={item.snippet}
+								onclick={(e) => choose(item, e)}
 							>
 								<span class="icon" class:cmd={item.kind === 'command'}>
 									{#if item.emoji}<span class="emoji">{item.emoji}</span>{:else}<Icon
@@ -465,13 +515,18 @@
 											strokeWidth={1.75}
 										/>{/if}
 								</span>
-								<span class="label">
-									{#if item.match?.length}{@html highlightTitle(
-											item.label,
-											item.match
-										)}{:else}{item.label}{/if}
+								<span class="text">
+									<span class="line">
+										<span class="label">
+											{#if item.match?.length}{@html highlightTitle(
+													item.label,
+													item.match
+												)}{:else}{item.label}{/if}
+										</span>
+										{#if item.hint}<span class="hint">{item.hint}</span>{/if}
+									</span>
+									{#if item.snippet}<span class="snippet">{@html item.snippet}</span>{/if}
 								</span>
-								{#if item.hint}<span class="hint">{item.hint}</span>{/if}
 								<span class="enter"><CornerDownLeft size={12} strokeWidth={2} /></span>
 							</button>
 						{/each}
@@ -483,6 +538,9 @@
 				<span><kbd>↑↓</kbd> move</span>
 				<span><kbd><CornerDownLeft size={11} strokeWidth={2} /></kbd> open</span>
 				<span><kbd>{modLabel}<CornerDownLeft size={11} strokeWidth={2} /></kbd> open here</span>
+				{#if hereView && flat[active]?.place}
+					<span><kbd>Shift<CornerDownLeft size={11} strokeWidth={2} /></kbd> filter this view</span>
+				{/if}
 				<span class="grow"></span>
 				<span><kbd>/</kbd> commands</span>
 			</div>
@@ -657,10 +715,44 @@
 		text-decoration: line-through;
 	}
 
-	.label :global(mark) {
+	.label :global(mark),
+	.snippet :global(mark) {
 		background: transparent;
 		color: var(--color-accent);
 		font-weight: 600;
+	}
+
+	.row.tall {
+		height: auto;
+		padding-top: 7px;
+		padding-bottom: 8px;
+	}
+
+	.text {
+		flex: 1 1 auto;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+
+	.line {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-width: 0;
+	}
+
+	.snippet {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		overflow: hidden;
+		font-size: 12px;
+		line-height: 1.45;
+		color: var(--color-ui-muted);
+		word-break: break-word;
 	}
 
 	.hint {
