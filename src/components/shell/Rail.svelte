@@ -13,7 +13,7 @@
 	let { session, grip }: { session: Session; grip: boolean } = $props();
 
 	const editor = $derived(session.editors[0]);
-	const shown = $derived(editor.focusedTab?.content);
+	const shown = $derived(editor.shownPlace);
 
 	let projects: View[] = $state([]);
 	let account = $state<{ url: string; email: string; id: string } | null>(null);
@@ -43,13 +43,13 @@
 
 	function show(tab: TabState) {
 		session.activate(editor, true);
-		editor.showPreview(tab);
+		editor.showPlace(tab);
 	}
 
 	function openProject(v: View, e: MouseEvent) {
 		session.activate(editor, true);
 		if (e.ctrlKey || e.metaKey) editor.openView(v);
-		else editor.showPreview(TabState.forView(v));
+		else editor.showPlace(TabState.forView(v));
 	}
 
 	function openPage(kind: 'account' | 'sources' | 'settings') {
@@ -71,7 +71,7 @@
 		<div class="rule top"></div>
 		<button
 			class="item"
-			class:active={shown?.type === 'home'}
+			class:active={shown === 'home'}
 			title="Home"
 			tabindex="-1"
 			onclick={() => show(TabState.forHome())}
@@ -80,7 +80,7 @@
 		</button>
 		<button
 			class="item"
-			class:active={shown?.type === 'shared'}
+			class:active={shown === 'shared'}
 			title="Shared"
 			tabindex="-1"
 			onclick={() => show(TabState.forShared())}
@@ -92,7 +92,7 @@
 			{@const Icon = getViewIcon(v)}
 			<button
 				class="item"
-				class:active={shown?.type === 'view' && shown.view.id === v.id}
+				class:active={shown === v.id}
 				title={v.slug}
 				tabindex="-1"
 				onclick={(e) => openProject(v, e)}

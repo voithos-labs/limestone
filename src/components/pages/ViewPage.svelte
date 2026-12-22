@@ -238,9 +238,7 @@
 
 	const quickField = $derived(view.quickFilterField(activeFace));
 	const columned = $derived(
-		!!activeFace &&
-			!activeFace.isCards &&
-			!['journal', 'doc', 'masonry', 'feed', 'kanban'].includes(activeFace.type)
+		!!activeFace && !['journal', 'doc', 'feed', 'kanban'].includes(activeFace.type)
 	);
 	const quickScope = $derived.by((): FilterNode | null => {
 		const v = view.state.quick_value as string | undefined;

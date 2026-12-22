@@ -315,6 +315,8 @@ export interface EditorJSON {
 	focusOrder?: FocusTarget[];
 	focused?: FocusTarget;
 	flex?: number;
+	places?: TabJSON[];
+	placeShown?: string;
 }
 
 /**
@@ -335,14 +337,19 @@ class EditorState {
 	// the bookmark's surface: one transient tab outside the strip, shown until focus goes
 	// anywhere else, never persisted
 	preview: TabState | null = $state(null);
+	places: TabState[] = $state([]);
 	flex: number = $state(1);
 	session: Session | null = null;
 	private tabAccessOrderById: string[] = $state([]); // reverse accessed order, last = most recent
 	private focusOrder: FocusTarget[] = $state([]);
 	private closedTabs: { tab: TabState; index: number }[] = [];
 
-	constructor(json?: EditorJSON, tabs?: TabState[]) {
+	constructor(json?: EditorJSON, tabs?: TabState[], places?: TabState[]) {
 		this.focused = json?.focused ?? null;
+		if (places) this.places = places;
+		if (json?.focused?.kind === 'preview' && json.placeShown) {
+			this.preview = this.places.find((p) => p.id === json.placeShown) ?? null;
+		}
 		if (json?.tabAccessOrderById) this.tabAccessOrderById = json.tabAccessOrderById;
 		if (json?.focusOrder) this.focusOrder = json.focusOrder;
 		if (json?.flex) this.flex = json.flex;
@@ -430,7 +437,17 @@ class EditorState {
 			}
 		}
 
-		return new EditorState(json, tabs);
+		const places: TabState[] = [];
+		for (const placeJson of json.places ?? []) {
+			try {
+				const place = await TabState.loadFromJSON(placeJson);
+				if (!places.some((p) => p.id === place.id)) places.push(place);
+			} catch (e) {
+				console.error(`Failed to load a sidebar place from editor state json: ${e}`);
+			}
+		}
+
+		return new EditorState(json, tabs, places);
 	}
 
 	toJSON(): EditorJSON {
@@ -439,7 +456,12 @@ class EditorState {
 			tabAccessOrderById: this.tabAccessOrderById,
 			focusOrder: this.focusOrder,
 			focused: this.focused ?? undefined,
-			flex: this.flex
+			flex: this.flex,
+			places: this.places.map((p) => p.toJSON()),
+			placeShown:
+				this.focused?.kind === 'preview' && this.preview && this.places.includes(this.preview)
+					? this.preview.id
+					: undefined
 		};
 	}
 
@@ -465,6 +487,31 @@ class EditorState {
 		const existing = this.tabs.find((t) => TabState.idOf(t.content) === shown);
 		if (existing) return this.focusTab({ kind: 'tab', id: existing.id });
 		this.preview = tab;
+		this.focused = { kind: 'preview' };
+		this.focusOrder = [...this.focusOrder.filter((t) => t.kind !== 'preview'), { kind: 'preview' }];
+	}
+
+	get shownPlace(): string | null {
+		if (this.focused?.kind === 'preview') return this.preview?.id ?? null;
+		const tab = this.focusedTab;
+		return tab ? TabState.idOf(tab.content) : null;
+	}
+
+	showPlace(fresh: TabState) {
+		const key = fresh.id;
+		let kept = this.places.find((p) => p.id === key);
+		if (kept && this.preview === kept && this.focused?.kind === 'preview') {
+			if (TabState.idOf(kept.content) === key) return;
+			this.places = this.places.filter((p) => p !== kept);
+			kept = undefined;
+		}
+		if (!kept) {
+			const existing = this.tabs.find((t) => TabState.idOf(t.content) === key);
+			if (existing) return this.focusTab({ kind: 'tab', id: existing.id });
+			this.places.push(fresh);
+			kept = this.places[this.places.length - 1];
+		}
+		this.preview = kept;
 		this.focused = { kind: 'preview' };
 		this.focusOrder = [...this.focusOrder.filter((t) => t.kind !== 'preview'), { kind: 'preview' }];
 	}
@@ -633,6 +680,7 @@ class EditorState {
 
 	closeTab(id: string, remember = true) {
 		if (this.preview?.id === id) {
+			this.places = this.places.filter((p) => p !== this.preview);
 			this.preview = null;
 			this.focusOrder = this.focusOrder.filter((t) => t.kind !== 'preview');
 			if (this.focused?.kind === 'preview') this.focused = this.mostRecentValidFocus();
