@@ -29,7 +29,8 @@ import {
 	remapIdsInSavedViews,
 	type BulkResult
 } from '#lib/models/View.svelte.js';
-import { sourceName, type Source } from '#lib/models/Source.js';
+import { listSources, sourceName, type Source } from '#lib/models/Source.js';
+import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 import { toasts, mark } from '#lib/overlays.svelte.js';
 import { flushAll } from '#lib/services/platform.js';
 
@@ -142,6 +143,22 @@ class Tag {
 		}
 	}
 
+	private static async toastKeptOnShared(tag: Tag) {
+		const guests = (await listSources()).filter((s) => cloudStatus.guest(s.id)).map((s) => s.id);
+		if (guests.length === 0) return;
+		const [{ n }] = await select<{ n: number }>(
+			`SELECT COUNT(*) AS n FROM document_tags dt JOIN documents d ON d.id = dt.document_id
+             WHERE dt.tag_id = ?1 AND d.deleted_at IS NULL
+               AND d.source_id IN (${guests.map(() => '?').join(', ')})`,
+			[tag.id, ...guests]
+		);
+		if (n > 0) {
+			toasts.push(
+				`${mark('tag', tag.slug)} stays on ${n} ${n === 1 ? 'note' : 'notes'} shared with you.`
+			);
+		}
+	}
+
 	static async rename(tag: Tag, rawSlug: string): Promise<string> {
 		const newSlug = tagSlug(rawSlug);
 		const newId = tagId(newSlug);
@@ -150,9 +167,10 @@ class Tag {
 		const results = await bulkPerSource(
 			'bulk_rename_tag',
 			{ oldSlug: tag.slug, newSlug },
-			{ silent: true }
+			{ silent: true, own: true }
 		);
 		Tag.toastSkippedSources(results, `rename ${mark('tag', tag.slug)}`);
+		await Tag.toastKeptOnShared(tag);
 		await remapIdsInSavedViews(tag.id, newId);
 		return newId;
 	}
@@ -160,8 +178,13 @@ class Tag {
 	static async delete(tag: Tag): Promise<void> {
 		if (isBuiltinUnit(tag.id)) return;
 		await flushAll();
-		const results = await bulkPerSource('bulk_remove_tag', { slug: tag.slug }, { silent: true });
+		const results = await bulkPerSource(
+			'bulk_remove_tag',
+			{ slug: tag.slug },
+			{ silent: true, own: true }
+		);
 		Tag.toastSkippedSources(results, `remove ${mark('tag', tag.slug)}`);
+		await Tag.toastKeptOnShared(tag);
 		const view = (await listSavedViewJSON()).find((v) => v.unit === tag.id);
 		if (view) await deleteSavedView(view.id);
 	}

@@ -63,6 +63,7 @@ import {
 	type Source
 } from '#lib/models/Source.js';
 import { execute, select } from '#lib/services/db.js';
+import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 import { toasts } from '#lib/overlays.svelte.js';
 import { resolveRelativeDate, wallClockToMs } from '#lib/views/dateFormat.js';
 import { appSettings, foldersHidden } from '#lib/models/Settings.svelte.js';
@@ -1900,9 +1901,9 @@ export function describeBulkFailure(r: BulkResult): string {
 export async function bulkPerSource(
 	cmd: string,
 	args: Record<string, unknown>,
-	opts: { silent?: boolean } = {}
+	opts: { silent?: boolean; own?: boolean } = {}
 ): Promise<{ source: Source; result: BulkResult }[]> {
-	const sources = await listSources();
+	const sources = (await listSources()).filter((s) => !opts.own || !cloudStatus.guest(s.id));
 	const results: { source: Source; result: BulkResult }[] = [];
 	for (const s of sources) {
 		results.push({ source: s, result: await invoke<BulkResult>(cmd, { sourceId: s.id, ...args }) });
