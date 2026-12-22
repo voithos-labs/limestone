@@ -131,6 +131,41 @@
 	const picking = $derived(activeFace?.type === 'doc' ? docPicker : undefined);
 
 	let searchChipEl: HTMLElement | null = $state(null);
+	let barEl: HTMLDivElement | null = $state(null);
+	let searchBalance = $state(0);
+
+	function balanceSearch() {
+		const bar = barEl;
+		const chip = searchChipEl;
+		const spacer = chip?.nextElementSibling;
+		if (!bar || !chip || !spacer) return;
+		const box = bar.getBoundingClientRect();
+		const before = chip.previousElementSibling?.getBoundingClientRect().right ?? box.left;
+		const after = spacer.nextElementSibling?.getBoundingClientRect().left ?? box.right;
+		searchBalance = Math.max(0, Math.round(before - box.left - (box.right - after)));
+	}
+
+	$effect(() => {
+		const bar = barEl;
+		if (!bar || !searchChipEl) return;
+		const sizes = new ResizeObserver(balanceSearch);
+		const watch = () => {
+			sizes.disconnect();
+			sizes.observe(bar);
+			for (const child of bar.children) {
+				if (child !== searchChipEl && !child.classList.contains('search-balance')) {
+					sizes.observe(child);
+				}
+			}
+		};
+		const kids = new MutationObserver(watch);
+		kids.observe(bar, { childList: true });
+		watch();
+		return () => {
+			sizes.disconnect();
+			kids.disconnect();
+		};
+	});
 	$effect(() => {
 		if (picking) picking.anchor = searchChipEl;
 	});
@@ -627,7 +662,7 @@
 
 <EmojiPicker bind:open={emojiOpen} anchor={emojiAnchor} onPick={setEmoji} />
 
-<div class="filter-bar" class:covered={hasCover} bind:clientWidth={barW}>
+<div class="filter-bar" class:covered={hasCover} bind:this={barEl} bind:clientWidth={barW}>
 	{#if nav}
 		<button
 			class="nav-arrow"
@@ -868,6 +903,7 @@
 				</button>
 			{/if}
 		</label>
+		<span class="search-balance" style:flex-basis="{searchBalance}px"></span>
 	{/if}
 
 	{#if !hasCover && (!view.temporary || view.unit) && !view.builtin}
@@ -1466,10 +1502,9 @@
 		gap: 7px;
 		height: 32px;
 		padding: 0 13px;
-		flex: 1;
+		flex: 0 999 800px;
 		min-width: 80px;
-		max-width: 720px;
-		margin-left: auto;
+		margin: 0 auto;
 		background: var(--chip-bg);
 		border-radius: 999px;
 		color: var(--color-ui-muted);
@@ -1480,6 +1515,12 @@
 			background-color 120ms ease,
 			color 120ms ease;
 		cursor: text;
+	}
+
+	.search-balance {
+		flex: 0 999999 0px;
+		min-width: 0;
+		margin-left: -8px;
 	}
 
 	.search-chip:hover {

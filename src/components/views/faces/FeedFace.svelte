@@ -167,20 +167,22 @@
 {/if}
 
 <div class="feed-face" onkeydown={onKey} role="presentation">
-	<div class="composer">
-		<textarea
-			bind:this={draftEl}
-			bind:value={draft}
-			placeholder={makesTodo ? 'Write a todo…' : 'Write something…'}
-			readonly={saving}
-			oninput={fitDraft}
-			onkeydown={onDraftKey}></textarea>
-		<div class="draft-foot" class:on={!!draft.trim()} inert={!draft.trim()}>
-			<span class="hint">Ctrl+Enter to save</span>
-			<button class="quiet" type="button" onclick={discardDraft}>Discard</button>
-			<button class="save" type="button" disabled={saving} onclick={saveDraft}>Save</button>
+	{#if !rows.query || draft.trim()}
+		<div class="composer">
+			<textarea
+				bind:this={draftEl}
+				bind:value={draft}
+				placeholder={makesTodo ? 'Write a todo…' : 'Write something…'}
+				readonly={saving}
+				oninput={fitDraft}
+				onkeydown={onDraftKey}></textarea>
+			<div class="draft-foot" class:on={!!draft.trim()} inert={!draft.trim()}>
+				<span class="hint">Ctrl+Enter to save</span>
+				<button class="quiet" type="button" onclick={discardDraft}>Discard</button>
+				<button class="save" type="button" disabled={saving} onclick={saveDraft}>Save</button>
+			</div>
 		</div>
-	</div>
+	{/if}
 
 	{#each cards as row, i (row.id)}
 		<FeedCard
