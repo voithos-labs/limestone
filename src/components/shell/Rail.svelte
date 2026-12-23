@@ -233,21 +233,21 @@
 		</button>
 		<button
 			class="item"
-			class:active={editor.isTabFocused({ kind: 'sources' })}
-			title="Sources"
-			tabindex="-1"
-			{...press(() => openPage('sources'))}
-		>
-			<FolderInput size={16} />
-		</button>
-		<button
-			class="item"
 			class:active={shown === 'shared'}
 			title="Shared"
 			tabindex="-1"
 			{...press(() => show(TabState.forShared()))}
 		>
 			<Users size={16} />
+		</button>
+		<button
+			class="item"
+			class:active={editor.isTabFocused({ kind: 'sources' })}
+			title="Sources"
+			tabindex="-1"
+			{...press(() => openPage('sources'))}
+		>
+			<FolderInput size={16} />
 		</button>
 		<div class="rule"></div>
 		{#each pinned as v, i (v.id)}

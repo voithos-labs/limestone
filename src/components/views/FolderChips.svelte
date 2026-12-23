@@ -30,6 +30,7 @@
 	import { hashColor } from '#lib/views/fieldValue.js';
 	import { portal } from '#lib/util/dom.js';
 	import MoveDialog from '../dialogs/MoveDialog.svelte';
+	import SharedMark from '../ui/SharedMark.svelte';
 	import type { Snippet } from 'svelte';
 	import { revealItemInDir } from '@tauri-apps/plugin-opener';
 	import {
@@ -57,6 +58,7 @@
 		onHidden,
 		selected = $bindable(null),
 		owner,
+		within,
 		cards = false,
 		list = false,
 		detail
@@ -73,6 +75,7 @@
 		onHidden?: (n: number) => void; // how many chips the cap is hiding
 		selected?: string | null;
 		owner?: string;
+		within?: string | null;
 		cards?: boolean;
 		list?: boolean;
 		detail?: Snippet<[F]>;
@@ -83,6 +86,17 @@
 	function isRoot(id: string): boolean {
 		const path = folderIdPath(id);
 		return path === '' || cloudStatus.shareRoot(folderIdSource(id), path);
+	}
+
+	function sharingOf(f: F) {
+		const sourceId = folderIdSource(f.id);
+		const inside = within?.startsWith('folder:') && folderIdSource(within) === sourceId;
+		return cloudStatus.sharing(
+			sourceId,
+			`${folderIdPath(f.id)}/`,
+			undefined,
+			inside ? folderIdPath(within!) : null
+		);
 	}
 
 	function onWindowPointerDown(e: PointerEvent) {
@@ -404,6 +418,7 @@
 							{where}
 						</span>{/if}
 				</span>
+				<SharedMark sharing={sharingOf(f)} />
 			{/if}
 			{#if !root}
 				<button

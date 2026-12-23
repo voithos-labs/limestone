@@ -83,7 +83,7 @@
 			{:else if tab.content.type === 'home'}
 				<HomePage {editor} settings={session.settings} {onAddSource} />
 			{:else if tab.content.type === 'shared'}
-				<SharedPage {editor} />
+				<SharedPage {editor} settings={session.settings} />
 			{:else if tab.content.type === 'licenses'}
 				<LicensesPage {tab} />
 			{/if}

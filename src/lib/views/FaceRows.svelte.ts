@@ -63,7 +63,7 @@ import { tagId } from '#lib/models/Tag.js';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { SvelteSet } from 'svelte/reactivity';
 import { resolveRelativeDate, wallClockToMs } from '#lib/views/dateFormat.js';
-import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
+import { cloudStatus, type Sharing } from '#lib/services/cloudStatus.svelte.js';
 import { readTextFile } from '@tauri-apps/plugin-fs';
 import { cubicOut } from 'svelte/easing';
 import type { TransitionConfig } from 'svelte/transition';
@@ -143,6 +143,15 @@ export class FaceRows {
 		private readonly scope: () => FilterNode | null = () => null,
 		private readonly limit: () => number | undefined = () => undefined
 	) {}
+
+	sharing(row: MemberRow): Sharing | null {
+		const unit = this.view().subfolder ?? this.view().unit;
+		const within =
+			unit?.startsWith('folder:') && folderIdSource(unit) === row.source_id
+				? folderIdPath(unit)
+				: null;
+		return cloudStatus.sharing(row.source_id, row.rel_path, row.id, within);
+	}
 
 	get query(): string {
 		return ((this.view().state.search as string | undefined) ?? '').trim();

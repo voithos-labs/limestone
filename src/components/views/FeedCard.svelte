@@ -42,6 +42,8 @@
 	} from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
+	import SharedMark from '../ui/SharedMark.svelte';
+	import type { Sharing } from '#lib/services/cloudStatus.svelte.js';
 	import catAwake from '#assets/art/cat-awake.txt?raw';
 	import { flushAll } from '#lib/services/platform.js';
 	import { startMove, endMove } from '#lib/views/move.svelte.js';
@@ -56,6 +58,7 @@
 		tint = '',
 		place = null,
 		tags = [],
+		sharing = null,
 		date,
 		done = null,
 		onToggle,
@@ -76,6 +79,7 @@
 		tint?: string;
 		place?: Place | null;
 		tags?: string[];
+		sharing?: Sharing | null;
 		date: string | number;
 		done?: boolean | null;
 		onToggle?: () => void;
@@ -220,7 +224,7 @@
 
 	async function lift() {
 		if (ghost) await contentReady();
-		const page = el?.closest('.view-page, .folder-page, .home');
+		const page = el?.closest('.view-page, .folder-page, .home, .shared-page');
 		if (!page || !el || !layerEl || !cardEl || lifted || !active) return;
 		const source = ghost && !ghost.instant ? ghost.origin() : null;
 		const from = rest ?? (source ?? cardEl).getBoundingClientRect();
@@ -255,9 +259,21 @@
 		if (!active) return;
 		formatBar = !at || at.anchor === at.head;
 		await tick();
-		if (at) await docEditor?.select(at);
-		else if (ghost) await docEditor?.select({ anchor: 0, head: 0 });
-		else docEditor?.focusEnd();
+		const long = !!bodyEl && bodyEl.scrollHeight > bodyEl.clientHeight;
+		if (!at && !ghost && !long) return docEditor?.focusEnd();
+		await docEditor?.select(at ?? { anchor: 0, head: 0 });
+		showTitle();
+	}
+
+	function showTitle() {
+		const caret = getSelection();
+		if (!bodyEl?.scrollTop || !caret?.rangeCount) return;
+		const range = caret.getRangeAt(0);
+		const line =
+			range.getClientRects()[0] ?? range.startContainer.parentElement?.getBoundingClientRect();
+		if (!line || !bodyEl.contains(range.startContainer)) return;
+		const below = line.bottom - bodyEl.getBoundingClientRect().top + bodyEl.scrollTop;
+		if (below < bodyEl.clientHeight) bodyEl.scrollTop = 0;
 	}
 
 	async function drop() {
@@ -565,7 +581,7 @@
 								<span>
 									{#if place.emoji}<span class="rest-emoji">
 											{place.emoji}
-										</span>{/if}{place.label}{#if place.synced}
+										</span>{/if}{place.label}{#if place.synced && !sharing}
 										<span class="cloud" title={`Synced in ${place.synced}`}>
 											<Cloud size={12} />
 										</span>
@@ -581,6 +597,7 @@
 								</span>
 							{/each}
 						</span>
+						{#if sharing}<SharedMark {sharing} />{/if}
 						<span>{formatDateCompact(date)}</span>
 					</div>
 					<div class="foot-meta" bind:this={footEl}></div>

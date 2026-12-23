@@ -40,7 +40,8 @@
 	import View, { listSavedViewJSON, sanitizeName } from '#lib/models/View.svelte.js';
 	import { actions, type Action } from '#lib/shortcuts.js';
 	import { highlightTitle, highlightSnippet } from '#lib/util/dom.js';
-	import { palette } from '#lib/overlays.svelte.js';
+	import { palette, type ShareTarget } from '#lib/overlays.svelte.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import {
 		applyProjectTemplate,
 		groupProjects,
@@ -92,15 +93,16 @@
 
 	const trimmed = $derived(query.trim());
 	const projectMode = $derived(palette.mode === 'projects');
+	const shareMode = $derived(palette.mode === 'share');
 	const projects = $derived(
 		allProjects
 			.filter((v) => !!v.unit)
 			.sort((a, b) => b.accessedAt.getTime() - a.accessedAt.getTime())
 			.slice(0, 4)
 	);
-	const commandMode = $derived(!projectMode && trimmed.startsWith('/'));
+	const commandMode = $derived(!projectMode && !shareMode && trimmed.startsWith('/'));
 	const commandQuery = $derived(commandMode ? trimmed.slice(1).trim().toLowerCase() : '');
-	const tagMode = $derived(!projectMode && trimmed.startsWith('#'));
+	const tagMode = $derived(!projectMode && !shareMode && trimmed.startsWith('#'));
 	const tagQuery = $derived(tagMode ? trimmed.slice(1).trim().toLowerCase() : '');
 	const hereView = $derived.by(() => {
 		const content = editor.focusedTab?.content;
@@ -331,8 +333,65 @@
 		];
 	});
 
+	function shareItem(item: Item, target: ShareTarget): Item {
+		return { ...item, project: undefined, run: () => palette.onShare?.(target) };
+	}
+
+	const shareSections = $derived.by((): Section[] => {
+		const places: Item[] = [];
+		const docs: Item[] = [];
+		if (!trimmed) {
+			const own = allProjects
+				.filter((v) => v.unit?.startsWith('folder:') && !cloudStatus.guest(folderIdSource(v.unit)))
+				.sort((a, b) => b.accessedAt.getTime() - a.accessedAt.getTime());
+			for (const v of own.slice(0, 6))
+				places.push(
+					shareItem(projectItem(v), {
+						name: v.slug,
+						sourceId: folderIdSource(v.unit!),
+						path: folderIdPath(v.unit!),
+						folderId: v.id
+					})
+				);
+			for (const d of recentDocs) {
+				if (d.document_type === 'pdf' || cloudStatus.guest(d.source_id)) continue;
+				docs.push({
+					id: d.id,
+					label: d.title,
+					hint: [srcOf(d.source_id), dirOf(d.rel_path)].filter(Boolean).join(' / '),
+					icon: TextAlignStart,
+					kind: 'doc',
+					run: () =>
+						palette.onShare?.({
+							name: d.title,
+							sourceId: d.source_id,
+							path: d.rel_path,
+							docId: d.id
+						})
+				});
+			}
+			return [
+				{ title: 'Projects', items: places },
+				{ title: 'Recent notes', items: docs }
+			];
+		}
+		for (const r of hits) {
+			if (r.kind === 'group' || r.kind === 'source' || r.deleted || r.document_type === 'pdf')
+				continue;
+			if (!r.source_id || r.rel_path === null || cloudStatus.guest(r.source_id)) continue;
+			const target = { name: r.title, sourceId: r.source_id, path: r.rel_path };
+			if (r.kind === 'view') places.push(shareItem(resultItem(r), { ...target, folderId: r.id }));
+			else docs.push(shareItem(resultItem(r), { ...target, docId: r.id }));
+		}
+		return [
+			{ title: 'Projects', items: places.slice(0, 5) },
+			{ title: 'Notes', items: docs.slice(0, 8) }
+		];
+	});
+
 	const sections = $derived.by((): Section[] => {
 		if (projectMode) return projectSections;
+		if (shareMode) return shareSections;
 		if (commandMode) {
 			const q = commandQuery;
 			const inNew = q === 'new' || q.startsWith('new ');
@@ -589,7 +648,11 @@
 			class="palette"
 			class:projects={projectMode}
 			role="dialog"
-			aria-label={projectMode ? 'Find or create a project' : 'Search and commands'}
+			aria-label={projectMode
+				? 'Find or create a project'
+				: shareMode
+					? 'Share a note or project'
+					: 'Search and commands'}
 			tabindex="-1"
 			onmousedown={(e) => e.stopPropagation()}
 			onkeydown={onKey}
@@ -606,7 +669,9 @@
 					bind:value={query}
 					placeholder={projectMode
 						? 'Find or create a project'
-						: 'Search, # for tags, / for commands'}
+						: shareMode
+							? 'Share a note or project'
+							: 'Search, # for tags, / for commands'}
 					spellcheck="false"
 					autocomplete="off"
 				/>
@@ -722,14 +787,17 @@
 
 			<div class="foot">
 				<span><kbd>↑↓</kbd> move</span>
-				<span><kbd><CornerDownLeft size={11} strokeWidth={2} /></kbd> open</span>
+				<span>
+					<kbd><CornerDownLeft size={11} strokeWidth={2} /></kbd>
+					{shareMode ? 'share' : 'open'}
+				</span>
 				{#if hereView && flat[active]?.place}
 					<span><kbd>Shift<CornerDownLeft size={11} strokeWidth={2} /></kbd> filter this view</span>
 				{/if}
 				<span class="grow"></span>
 				{#if creatable}
 					<span><kbd>tab</kbd> change type</span>
-				{:else if !projectMode}
+				{:else if !projectMode && !shareMode}
 					<span><kbd>/</kbd> commands</span>
 				{/if}
 			</div>

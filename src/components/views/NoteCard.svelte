@@ -5,7 +5,7 @@
 </script>
 
 <script lang="ts">
-	import { Check, Cloud, PanelRight } from '@lucide/svelte';
+	import { Bookmark, Check, Cloud, PanelRight } from '@lucide/svelte';
 	import { openHow } from '#lib/views/FaceRows.svelte.js';
 	import { startMove, endMove } from '#lib/views/move.svelte.js';
 	import type { MemberRow, ViewField } from '#lib/models/View.svelte.js';
@@ -18,6 +18,8 @@
 	import { highlightTitle, highlightSnippet } from '#lib/util/dom.js';
 	import RowChips from './RowChips.svelte';
 	import PdfIcon from '../ui/PdfIcon.svelte';
+	import Avatar from '../ui/Avatar.svelte';
+	import SharedMark from '../ui/SharedMark.svelte';
 	import type RowEditors from './editors/RowEditors.svelte';
 	import { isBuiltinUnit } from '#lib/models/View.svelte.js';
 	import { formatDateCompact, isStampTitle } from '#lib/views/dateFormat.js';
@@ -39,12 +41,15 @@
 		quiet = false,
 		tagged = true,
 		place = null,
+		person = null,
+		chip = '',
+		project = null,
 		date,
 		onFocus
 	}: {
 		row: MemberRow;
 		rows: FaceRows;
-		editors: RowEditors;
+		editors?: RowEditors;
 		checkField?: ViewField | null;
 		inline?: ViewField[];
 		meta?: ViewField[];
@@ -56,6 +61,9 @@
 		quiet?: boolean;
 		tagged?: boolean;
 		place?: { label: string; emoji?: string; synced?: string } | null;
+		person?: { seed: string; name: string } | null;
+		chip?: string;
+		project?: { emoji?: string } | null;
 		date?: string | number;
 		onFocus?: () => void;
 	} = $props();
@@ -90,6 +98,15 @@
 			!!(preview?.text || preview?.image)
 	);
 
+	const sharing = $derived(quiet && !person && !project ? rows.sharing(row) : null);
+	const footed = $derived(
+		!!place ||
+			!!person ||
+			quietTags.length > 0 ||
+			date !== undefined ||
+			row.document_type === 'pdf' ||
+			(!!sharing && untitled)
+	);
 	const imgOk = $derived(!!preview?.image && !failedImages.has(preview.image));
 </script>
 
@@ -98,6 +115,7 @@
 	class:done
 	class:quiet
 	class:untitled
+	class:project={!!project}
 	class:editable={editMode}
 	role="listitem"
 	data-id={row.id}
@@ -111,7 +129,7 @@
 	onauxclick={(e) => {
 		if (e.button === 1) onOpen?.(row.id, true);
 	}}
-	oncontextmenu={(e) => editors.menu(e, row.id)}
+	oncontextmenu={(e) => editors?.menu(e, row.id)}
 	onfocus={onFocus}
 >
 	<div class="head">
@@ -125,7 +143,7 @@
 				title={sv}
 				onclick={(e) => {
 					e.stopPropagation();
-					editors.edit(row, checkField, e.currentTarget as HTMLElement);
+					editors?.edit(row, checkField, e.currentTarget as HTMLElement);
 				}}
 			>
 				<StatusIcon
@@ -158,6 +176,11 @@
 				<span class="box"></span>
 			</span>
 		{/if}
+		{#if project}
+			<span class="project-icon">
+				{#if project.emoji}{project.emoji}{:else}<Bookmark size={15} strokeWidth={1.75} />{/if}
+			</span>
+		{/if}
 		<span class="name">
 			{#if !untitled}
 				<span class="name-text">
@@ -165,19 +188,22 @@
 				</span>
 			{/if}
 		</span>
-		<button
-			class="card-btn"
-			type="button"
-			tabindex="-1"
-			aria-label="Open to the side"
-			title="Open to the side"
-			onclick={(e) => {
-				e.stopPropagation();
-				onOpen?.(row.id, 'side');
-			}}
-		>
-			<PanelRight size={14} strokeWidth={1.75} />
-		</button>
+		{#if sharing && !footed}
+			<span class="head-shared"><SharedMark {sharing} /></span>
+		{/if}
+		{#if !project}<button
+				class="card-btn"
+				type="button"
+				tabindex="-1"
+				aria-label="Open to the side"
+				title="Open to the side"
+				onclick={(e) => {
+					e.stopPropagation();
+					onOpen?.(row.id, 'side');
+				}}
+			>
+				<PanelRight size={14} strokeWidth={1.75} />
+			</button>{/if}
 	</div>
 
 	{#if body === 'fixed' || (body !== 'none' && (snippet || preview?.text || (preview?.image && imgOk)))}
@@ -212,8 +238,8 @@
 				{editMode}
 				compact
 				pick="empty"
-				onEdit={(r, f, a) => editors.edit(r, f, a)}
-				onTags={(r, a) => editors.tags(r, a)}
+				onEdit={(r, f, a) => editors?.edit(r, f, a)}
+				onTags={(r, a) => editors?.tags(r, a)}
 			/>
 		</div>
 	{/if}
@@ -227,29 +253,33 @@
 				{editMode}
 				compact
 				pick="filled"
-				onEdit={(r, f, a) => editors.edit(r, f, a)}
-				onTags={(r, a) => editors.tags(r, a)}
+				onEdit={(r, f, a) => editors?.edit(r, f, a)}
+				onTags={(r, a) => editors?.tags(r, a)}
 			/>
 		</div>
 	{/if}
 
-	{#if quiet && (place || quietTags.length || date !== undefined || row.document_type === 'pdf')}
+	{#if quiet && footed}
 		<div class="quiet-foot">
 			{#if row.document_type === 'pdf'}
 				<span class="quiet-pdf" title="PDF"><PdfIcon size={14} /></span>
 			{/if}
+			{#if person}<Avatar seed={person.seed} name={person.name} size={18} />{/if}
 			<span class="quiet-where">
+				{#if person}<span>{person.name}</span>{/if}
 				{#if place}
 					<span>
 						{#if place.emoji}<span class="quiet-emoji">
 								{place.emoji}
-							</span>{/if}{place.label}{#if place.synced}
+							</span>{/if}{place.label}{#if place.synced && !sharing}
 							<span class="cloud" title={`Synced in ${place.synced}`}><Cloud size={12} /></span>
 						{/if}
 					</span>
 				{/if}
 				{#each quietTags as t (t.id)}<span># {t.slug}</span>{/each}
 			</span>
+			{#if sharing}<SharedMark {sharing} />{/if}
+			{#if chip}<span class="quiet-chip">{chip}</span>{/if}
 			{#if date !== undefined}<span class="quiet-date">{formatDateCompact(date)}</span>{/if}
 		</div>
 	{:else if !quiet && (fields.length || row.document_type === 'pdf')}
@@ -262,8 +292,8 @@
 					{editMode}
 					compact
 					pick="filled"
-					onEdit={(r, f, a) => editors.edit(r, f, a)}
-					onTags={(r, a) => editors.tags(r, a)}
+					onEdit={(r, f, a) => editors?.edit(r, f, a)}
+					onTags={(r, a) => editors?.tags(r, a)}
 				/>
 			</div>
 			{#if row.document_type === 'pdf'}
@@ -313,6 +343,37 @@
 		background: linear-gradient(var(--chip-bg), var(--chip-bg)), var(--quiet-card-bg, transparent);
 	}
 
+	.card.quiet.project {
+		background: var(--chip-bg);
+		box-shadow: none;
+	}
+
+	.card.quiet.project:hover,
+	.card.quiet.project:focus-visible {
+		background: var(--chip-bg-hover);
+	}
+
+	.card.quiet.project .text {
+		color: var(--color-ui-muted);
+	}
+
+	.project-icon {
+		display: inline-flex;
+		align-items: center;
+		flex-shrink: 0;
+		height: 20px;
+		font-size: 14px;
+		color: var(--color-ui-muted);
+	}
+
+	.quiet-chip {
+		flex-shrink: 0;
+		padding: 1px 8px;
+		border-radius: 999px;
+		background: var(--chip-bg-hover);
+		font-size: 11.5px;
+	}
+
 	.quiet .head {
 		min-height: 0;
 	}
@@ -335,7 +396,7 @@
 		display: block;
 	}
 
-	.quiet:not(.done) .name-text::first-letter {
+	.quiet:not(.done, .project) .name-text::first-letter {
 		text-decoration: underline;
 		text-decoration-thickness: 1px;
 		text-underline-offset: 3px;
@@ -502,6 +563,13 @@
 		background: var(--search-mark-bg, rgba(255, 200, 0, 0.35));
 		color: inherit;
 		border-radius: 2px;
+	}
+
+	.head-shared {
+		display: inline-flex;
+		align-items: center;
+		flex-shrink: 0;
+		height: 20px;
 	}
 
 	.card-btn {

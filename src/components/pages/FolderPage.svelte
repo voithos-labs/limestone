@@ -574,6 +574,7 @@
 									onChanged={loadFolders}
 									bind:selected={selectedFolder}
 									owner={view.id}
+									within={unitId}
 								/>
 							</div>
 						{/if}
@@ -611,6 +612,7 @@
 									bind:showAll={foldersShowAll}
 									onHidden={(n) => (foldersHidden = n)}
 									owner={view.id}
+									within={unitId}
 								/>
 							</div>
 						{/if}

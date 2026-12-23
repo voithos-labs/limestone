@@ -267,10 +267,19 @@ export function ctxMenu(node: HTMLElement, getItems: () => CtxEntry[] | null | u
 
 // The command palette: one popup for finding things and for doing things. Anything can raise
 // it, optionally with a starting query
+export interface ShareTarget {
+	name: string;
+	sourceId: string;
+	path: string;
+	docId?: string;
+	folderId?: string;
+}
+
 class PaletteController {
 	open = $state(false);
 	initial = $state('');
-	mode: 'all' | 'projects' = $state('all');
+	mode: 'all' | 'projects' | 'share' = $state('all');
+	onShare: ((target: ShareTarget) => void) | null = null;
 	parent = $state('');
 
 	show(initial = '') {
@@ -283,6 +292,13 @@ class PaletteController {
 		this.parent = parent;
 		this.initial = '';
 		this.mode = 'projects';
+		this.open = true;
+	}
+
+	showShare(onShare: (target: ShareTarget) => void) {
+		this.onShare = onShare;
+		this.initial = '';
+		this.mode = 'share';
 		this.open = true;
 	}
 

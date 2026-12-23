@@ -1065,6 +1065,12 @@
 		if (instance) void instance.select(instance.doc.text.length);
 	}
 
+	function onClickBelow(e: MouseEvent) {
+		if (mode === 'reading' || !scrollEl || e.target !== scrollEl || instance?.selection) return;
+		const tail = scrollEl.querySelector(':scope > .editor-tail');
+		if (tail && e.clientY > tail.getBoundingClientRect().bottom) focusEnd();
+	}
+
 	/* -------------------------------------------------------------------------- */
 	/*                              Links and images                              */
 	/* -------------------------------------------------------------------------- */
@@ -1331,6 +1337,7 @@
 	{@attach followLinks(() => editor, onActivate)}
 	style="--editor-font-size: {zoom}px; --font-editor: {font}; --font-code: var(--font-mono)"
 	onkeydowncapture={onKeydown}
+	onclick={onClickBelow}
 	role="presentation"
 >
 	{#if flow && handle}

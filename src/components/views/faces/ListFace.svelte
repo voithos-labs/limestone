@@ -41,6 +41,7 @@
 	} from '@lucide/svelte';
 	import { openHow } from '#lib/views/FaceRows.svelte.js';
 	import { onMount, tick } from 'svelte';
+	import SharedMark from '../../ui/SharedMark.svelte';
 	import { startMove, endMove } from '#lib/views/move.svelte.js';
 	import { nameGuard } from '#lib/util/paths.js';
 	import { selectionIn, restoreSelection } from '#lib/util/dom.js';
@@ -1231,6 +1232,7 @@
 									)}
 								</span>
 							{/if}
+							<SharedMark sharing={rows.sharing(row)} />
 							<span
 								class="inline"
 								role="presentation"

@@ -538,6 +538,7 @@
 							onMakeProject={onMakeProject && ((f) => onMakeProject(f.id, f.slug))}
 							onChanged={loadFolders}
 							owner={view.id}
+							within={view.subfolder ?? view.unit}
 						/>
 					{/if}
 				{:else if sec.id === 'todo'}

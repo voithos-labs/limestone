@@ -130,6 +130,7 @@
 			onOpen={(f) => onOpenUnit?.(f.id, f.slug, true)}
 			onChanged={load}
 			owner={view.id}
+			within={view.subfolder ?? view.unit}
 		/>
 	{/if}
 	{#if loaded && !foldersHidden() && (plain.length > 0 || (onNewFolder && !query))}
@@ -150,6 +151,7 @@
 			onMakeProject={onMakeProject && ((f) => onMakeProject(f.id, f.slug))}
 			onChanged={load}
 			owner={view.id}
+			within={view.subfolder ?? view.unit}
 		/>
 	{/if}
 	<header class="files"><span>Files</span></header>

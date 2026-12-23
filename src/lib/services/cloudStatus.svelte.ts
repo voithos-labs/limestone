@@ -67,6 +67,11 @@ export interface Share {
 	roots: ShareRoot[];
 }
 
+export interface Sharing {
+	owner?: Person;
+	people: Grant[];
+}
+
 export function covers(
 	root: Pick<ShareRoot, 'document_id' | 'path'>,
 	relPath: string,
@@ -124,6 +129,21 @@ class CloudStatus {
 	people(sourceId: string, relPath: string, docId?: string): Grant[] {
 		const grants = this.shares.get(sourceId)?.grants ?? [];
 		return grants.filter((g) => covers(g, relPath, docId));
+	}
+
+	sharing(
+		sourceId: string,
+		relPath: string,
+		docId?: string,
+		within?: string | null
+	): Sharing | null {
+		const share = this.shares.get(sourceId);
+		if (!share?.active) return null;
+		const here = (root: ShareRoot) =>
+			covers(root, relPath, docId) && !(within != null && covers(root, `${within}/`));
+		if (!share.mine) return share.roots.some(here) ? { owner: share.owner, people: [] } : null;
+		const people = share.grants.filter(here);
+		return people.length ? { people } : null;
 	}
 
 	denied(sourceId: string, relPath: string, docId: string): boolean {
