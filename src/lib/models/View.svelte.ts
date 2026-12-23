@@ -96,7 +96,7 @@ const FACE_TYPE_LABEL: Record<ViewFaceType, string> = {
 	masonry: 'Masonry',
 	feed: 'Feed',
 	dashboard: 'Dashboard',
-	projects: 'Projects',
+	projects: 'Overview',
 	doc: 'Document',
 	kanban: 'Board',
 	calendar: 'Calendar',
@@ -121,7 +121,7 @@ export class ViewFace {
 	constructor(json: ViewFaceJSON) {
 		this.id = json.id;
 		this.type = json.type;
-		this.name = json.name ?? '';
+		this.name = json.type === 'projects' && json.name === 'Projects' ? '' : (json.name ?? '');
 		this.display_field_ids = json.display_field_ids;
 		this.additive_filter = json.additive_filter;
 		this.sort = json.sort;
@@ -702,6 +702,51 @@ export async function removeViewKey(
 	const result = await invoke<BulkResult>('bulk_remove_view_key', { sourceId, key, docIds });
 	toastBulkFailures([result]);
 	return result.failed === 0 && !result.source_unreachable;
+}
+
+export type KeptValue = { key: string; field: string; value: unknown; docIds: string[] };
+
+export async function readViewKeys(
+	sourceId: string,
+	folderId: string,
+	keys: string[]
+): Promise<KeptValue[]> {
+	const kept = new Map<string, KeptValue>();
+	for (const key of keys) {
+		const ids = new Set(await docIdsWithKey(sourceId, folderId, key));
+		if (ids.size === 0) continue;
+		const rows = await select<{ id: string; props: string }>(
+			`SELECT id, json_extract(properties, ?2) AS props FROM documents
+			 WHERE source_id = ?1 AND deleted_at IS NULL AND json_type(properties, ?2) = 'object'`,
+			[sourceId, `$.views."${pathSeg(key, 'unit key')}"`]
+		);
+		for (const row of rows) {
+			if (!ids.has(row.id)) continue;
+			for (const [field, value] of Object.entries(JSON.parse(row.props))) {
+				if (value === null) continue;
+				const at = JSON.stringify([key, field, value]);
+				const same = kept.get(at);
+				if (same) same.docIds.push(row.id);
+				else kept.set(at, { key, field, value, docIds: [row.id] });
+			}
+		}
+	}
+	return [...kept.values()];
+}
+
+export async function writeViewKeys(sourceId: string, kept: KeptValue[]): Promise<void> {
+	const results: BulkResult[] = [];
+	for (const k of kept)
+		results.push(
+			await invoke<BulkResult>('bulk_set_view_field', {
+				sourceId,
+				viewSlug: k.key,
+				fieldName: k.field,
+				value: k.value,
+				docIds: k.docIds
+			})
+		);
+	toastBulkFailures(results);
 }
 
 export async function seenOptionValues(field: ViewField): Promise<string[]> {

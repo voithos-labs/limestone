@@ -4,6 +4,7 @@
 		ChevronDown,
 		ChevronRight,
 		FileText,
+		Folder as FolderIcon,
 		FolderInput,
 		FolderPlus,
 		Search,
@@ -27,6 +28,7 @@
 		name,
 		shared = true,
 		copy = false,
+		folder,
 		onMove
 	}: {
 		open: boolean;
@@ -34,6 +36,7 @@
 		name: string;
 		shared?: boolean;
 		copy?: boolean;
+		folder?: string;
 		onMove: (folderId: string) => Promise<void> | void;
 	} = $props();
 
@@ -196,6 +199,8 @@
 		const source = folderIdSource(value);
 		return all.filter((f) => {
 			const id = folderIdSource(f.id);
+			if (folder && (id !== source || f.id === folder || f.id.startsWith(`${folder}/`)))
+				return false;
 			const open = inShare ? id === source : (shared && !copy) || !cloudStatus.guest(id);
 			return open && canPlace(f.id);
 		});
@@ -211,7 +216,9 @@
 		guestNames = new Map(
 			ss.filter((s) => cloudStatus.guest(s.id)).map((s) => [s.id, sourceName(s)])
 		);
-		sources = inShare ? [] : ss.filter((s) => !cloudStatus.guest(s.id));
+		sources = inShare
+			? []
+			: ss.filter((s) => !cloudStatus.guest(s.id) && (!folder || s.id === folderIdSource(folder)));
 		projects = new Map(
 			saved
 				.filter((v) => v.unit?.startsWith('folder:'))
@@ -300,7 +307,13 @@
 				<h3 class="title-h">
 					{verb}
 					<span class="title-chip">
-						<span class="title-icon"><FileText size={14} strokeWidth={1.75} /></span>
+						<span class="title-icon">
+							{#if folder}
+								<FolderIcon size={14} strokeWidth={1.75} />
+							{:else}
+								<FileText size={14} strokeWidth={1.75} />
+							{/if}
+						</span>
 						<span class="title-name">{name}</span>
 					</span>
 				</h3>

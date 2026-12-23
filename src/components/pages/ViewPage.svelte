@@ -18,8 +18,9 @@
 	import Tag, { tagId } from '#lib/models/Tag.js';
 	import { DELETED, isAssignedUnit, isBuiltinUnit } from '#lib/models/View.svelte.js';
 	import NewFolderDialog from '../dialogs/NewFolderDialog.svelte';
-	import { openProjectSetup, settingUp } from '#lib/views/project.svelte.js';
-	import TemplateBar from '../views/TemplateBar.svelte';
+	import { openProjectSetup } from '#lib/views/project.svelte.js';
+	// import { settingUp } from '#lib/views/project.svelte.js';
+	// import TemplateBar from '../views/TemplateBar.svelte';
 	import { revealItemInDir } from '@tauri-apps/plugin-opener';
 	import { mark } from '#lib/overlays.svelte.js';
 	import { addSourceRequest } from '#lib/overlays.svelte.js';
@@ -814,7 +815,7 @@
 		saveTimer = null;
 		try {
 			await view.unsave();
-			settingUp.delete(view.id);
+			// settingUp.delete(view.id);
 			const plain = await View.forPlace(view.unit, view.slug);
 			if (tab) editor.replaceViewInTab(tab, plain);
 			else editor.openView(plain);
@@ -1012,9 +1013,16 @@
 					<ProjectsFace
 						bind:this={faceView}
 						{view}
+						face={activeFace}
+						scope={quickScope}
 						canAdd={canAdd && unitKind === 'folder'}
 						{onOpenRow}
 						{onOpenUnit}
+						onNew={canNote ? newIn : undefined}
+						onNewFolder={canAdd && fabItems.some((i) => i.value === 'new-folder')
+							? () => (newFolderOpen = true)
+							: undefined}
+						onMakeProject={(id, name) => openProjectSetup(editor, { id, name }, tab)}
 					/>
 				{:else if activeFace}
 					<ListFace
@@ -1052,9 +1060,9 @@
 
 		<ScrollThumb scroller={bodyEl} top={covered ? COVER_BOTTOM + 8 : 63} />
 
-		{#if settingUp.has(view.id)}
+		<!-- {#if settingUp.has(view.id)}
 			<TemplateBar {view} onCancel={() => void unproject()} />
-		{/if}
+		{/if} -->
 	{/if}
 </div>
 
@@ -1251,26 +1259,27 @@
 		padding-top: 6px;
 	}
 
-	.view-inner > :global(:is(.list-face, .masonry-face, .grid)) {
+	.view-body :global(:is(.view-inner, .projects-face) > :is(.list-face, .masonry-face, .grid)) {
 		margin-inline: 0;
 	}
 
 	@container (max-width: 1040px) {
-		.view-inner > :global(.list-face) {
+		.view-body :global(:is(.view-inner, .projects-face) > .list-face) {
 			margin-right: 14px;
 		}
 
-		.view-inner > :global(.list-face .row:is(.row, :hover, :focus)) {
+		.view-body
+			:global(:is(.view-inner, .projects-face) > .list-face .row:is(.row, :hover, :focus)) {
 			margin-right: -24px;
 			padding-right: 24px;
 			border-radius: 8px;
 		}
 
-		.view-inner > :global(.list-face .row::before) {
+		.view-body :global(:is(.view-inner, .projects-face) > .list-face .row::before) {
 			display: none;
 		}
 
-		.view-inner > :global(.list-face .row-btn) {
+		.view-body :global(:is(.view-inner, .projects-face) > .list-face .row-btn) {
 			left: calc(100% - 24px);
 			width: 24px;
 		}

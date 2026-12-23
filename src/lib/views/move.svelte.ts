@@ -2,8 +2,16 @@ import { tick } from 'svelte';
 
 import MarkdownHandle from '#lib/models/MarkdownHandle.js';
 import Doc, { type AnyDoc } from '#lib/models/Doc.js';
-import Folder, { folderIdPath, folderIdSource } from '#lib/models/Folder.js';
-import { mark, errorKind, toasts } from '#lib/overlays.svelte.js';
+import Folder, { folderId, folderIdPath, folderIdSource } from '#lib/models/Folder.js';
+import {
+	dirOf,
+	leftProjectKeys,
+	readViewKeys,
+	writeViewKeys,
+	type KeptValue
+} from '#lib/models/View.svelte.js';
+import { history } from '#lib/views/FaceRows.svelte.js';
+import { mark, errorKind, toasts, undoHint } from '#lib/overlays.svelte.js';
 import { getSource, sourceName, type Source } from '#lib/models/Source.js';
 import { flushAll } from '#lib/services/platform.js';
 import { copyIntoShare, describeShareError, dropCopy, sendShareCopy } from '#lib/services/cloud.js';
@@ -140,7 +148,8 @@ export async function moveAllInto(targetId: string, items: MovePayload[]): Promi
 export async function moveInto(
 	targetId: string,
 	p: MovePayload,
-	batch = new MoveBatch()
+	batch = new MoveBatch(),
+	undo: MoveUndo = {}
 ): Promise<boolean> {
 	const sourceId = folderIdSource(targetId);
 	const targetPath = folderIdPath(targetId);
@@ -160,7 +169,7 @@ export async function moveInto(
 		const fp = folderIdPath(p.id);
 		const name = fp.split('/').pop() ?? fp;
 		const dest = targetPath ? `${targetPath}/${name}` : name;
-		return (await moveFolder(sourceId, fp, dest, batch)) !== null;
+		return (await moveFolder(sourceId, fp, dest, batch, undo)) !== null;
 	} catch (e) {
 		Folder.reportOpError(e, `${subject} couldn't be moved.`);
 		return false;
@@ -374,13 +383,54 @@ export async function moveNote(
 	return true;
 }
 
+export type MoveUndo = { owner?: string; onChanged?: () => unknown };
+
+async function propsLeftBehind(sourceId: string, from: string, to: string): Promise<KeptValue[]> {
+	await flushAll();
+	const keys = await leftProjectKeys({ sourceId, dir: dirOf(from) }, { sourceId, dir: dirOf(to) });
+	return readViewKeys(sourceId, folderId(sourceId, from), keys);
+}
+
+export async function moveFolderWithUndo(
+	sourceId: string,
+	from: string,
+	to: string,
+	{ owner, onChanged }: MoveUndo = {}
+): Promise<string> {
+	let kept = await propsLeftBehind(sourceId, from, to);
+	const id = await Folder.move(sourceId, from, to);
+	const subject = mark('folder', from.split('/').pop() ?? from);
+	const back = async () => {
+		try {
+			await Folder.move(sourceId, to, from);
+			await writeViewKeys(sourceId, kept);
+		} catch (e) {
+			Folder.reportOpError(e, `${subject} couldn't be moved back.`);
+		}
+		onChanged?.();
+	};
+	const forward = async () => {
+		try {
+			kept = await propsLeftBehind(sourceId, from, to);
+			await Folder.move(sourceId, from, to);
+		} catch (e) {
+			Folder.reportOpError(e, `${subject} couldn't be moved.`);
+		}
+		onChanged?.();
+	};
+	if (owner) history.push(owner, { back, forward, label: 'Folder moved' });
+	else undoHint.show('Folder moved', back);
+	return id;
+}
+
 export async function moveFolder(
 	sourceId: string,
 	fromPath: string,
 	toPath: string,
-	batch = new MoveBatch()
+	batch = new MoveBatch(),
+	undo: MoveUndo = {}
 ): Promise<string | null> {
-	const go = (rel: string) => Folder.move(sourceId, fromPath, rel);
+	const go = (rel: string) => moveFolderWithUndo(sourceId, fromPath, rel, undo);
 	try {
 		return await go(toPath);
 	} catch (e) {

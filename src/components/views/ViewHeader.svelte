@@ -158,11 +158,7 @@
 
 	// ── Fields (columns shown in the active face; a journal's body is the face) ───
 	const fieldTarget = $derived(
-		activeFace?.type === 'journal'
-			? (activeFace.body ?? activeFace)
-			: activeFace?.type === 'projects'
-				? undefined
-				: activeFace
+		activeFace?.type === 'journal' ? (activeFace.body ?? activeFace) : activeFace
 	);
 	let fieldsEl: HTMLButtonElement | null = $state(null);
 	let fieldsOpen = $state(false);
@@ -345,11 +341,7 @@
 
 	// ── Sort: lives with the filters, it's the same question (what rows, in what order) ──
 	const sortTarget = $derived(
-		activeFace?.type === 'journal'
-			? (activeFace.body ?? null)
-			: activeFace?.type === 'projects'
-				? null
-				: (activeFace ?? null)
+		activeFace?.type === 'journal' ? (activeFace.body ?? null) : (activeFace ?? null)
 	);
 	const sortKeys = $derived(sortTarget?.sort ?? []);
 	let sortEl: HTMLButtonElement | null = $state(null);
@@ -528,7 +520,10 @@
 		const p = isMove(e) ? readMove(e) : null;
 		if (!p || !canMoveInto(id, p)) return;
 		e.preventDefault();
-		void moveInto(id, p).then((moved) => moved && place?.onMoved?.());
+		const onChanged = () => place?.onMoved?.();
+		void moveInto(id, p, undefined, { owner: view.id, onChanged }).then(
+			(moved) => moved && onChanged()
+		);
 	}
 
 	const slugEmpty = $derived(!sanitizeName(slugDraft));
@@ -1115,7 +1110,7 @@
 					options={faceOptions}
 				>
 					{#snippet middle()}
-						{#if quickField && !['journal', 'doc', 'projects'].includes(activeFace?.type ?? '')}
+						{#if quickField && !['journal', 'doc'].includes(activeFace?.type ?? '')}
 							<QuickFilterBar bind:this={quickBar} {view} face={activeFace} field={quickField} />
 						{/if}
 					{/snippet}
@@ -1185,7 +1180,7 @@
 			>
 				<SlidersHorizontal size={16} strokeWidth={1.75} />
 			</button>
-			{#if activeFace?.type !== 'projects'}{@render funnel()}{/if}
+			{@render funnel()}
 		{/if}
 	</div>
 </div>

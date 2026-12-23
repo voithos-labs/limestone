@@ -271,6 +271,7 @@ class PaletteController {
 	open = $state(false);
 	initial = $state('');
 	mode: 'all' | 'projects' = $state('all');
+	parent = $state('');
 
 	show(initial = '') {
 		this.initial = initial;
@@ -278,7 +279,8 @@ class PaletteController {
 		this.open = true;
 	}
 
-	showProjects() {
+	showProjects(parent = '') {
+		this.parent = parent;
 		this.initial = '';
 		this.mode = 'projects';
 		this.open = true;

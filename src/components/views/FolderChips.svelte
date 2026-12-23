@@ -14,15 +14,22 @@
 		Trash2,
 		SquareArrowOutUpRight
 	} from '@lucide/svelte';
-	import Folder, { folderIdPath, folderIdSource } from '#lib/models/Folder.js';
+	import Folder, { folderId, folderIdPath, folderIdSource } from '#lib/models/Folder.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import { getSource } from '#lib/models/Source.js';
-	import View, { listSavedViewJSON, saveViewJSON, type CoverArt } from '#lib/models/View.svelte.js';
+	import View, {
+		dirOf,
+		listSavedViewJSON,
+		saveViewJSON,
+		type CoverArt
+	} from '#lib/models/View.svelte.js';
 	import { history } from '#lib/views/FaceRows.svelte.js';
 	import { contextMenu, ctxMenu, type CtxEntry } from '#lib/overlays.svelte.js';
 	import { folderNameProblem, nameGuard } from '#lib/util/paths.js';
 	import { mark } from '#lib/overlays.svelte.js';
 	import { hashColor } from '#lib/views/fieldValue.js';
+	import { portal } from '#lib/util/dom.js';
+	import MoveDialog from '../dialogs/MoveDialog.svelte';
 	import type { Snippet } from 'svelte';
 	import { revealItemInDir } from '@tauri-apps/plugin-opener';
 	import {
@@ -114,9 +121,23 @@
 		e.preventDefault();
 		const p = readMove(e);
 		if (p && canMoveInto(f.id, p))
-			moveInto(f.id, p).then((moved) => {
+			moveInto(f.id, p, undefined, { owner, onChanged }).then((moved) => {
 				if (moved) onChanged?.();
 			});
+	}
+
+	let rootEl: HTMLElement | null = $state(null);
+	let moving: F | null = $state(null);
+	let moveOpen = $state(false);
+
+	function parentOf(id: string): string {
+		return folderId(folderIdSource(id), dirOf(folderIdPath(id)));
+	}
+
+	async function moveTo(target: string) {
+		if (!moving) return;
+		const p = { kind: 'folder' as const, id: moving.id };
+		if (await moveInto(target, p, undefined, { owner, onChanged })) onChanged?.();
 	}
 
 	let renamingId: string | null = $state(null);
@@ -243,6 +264,18 @@
 				: []),
 			{ divider: true },
 			{ label: 'Rename', icon: Pencil, action: () => startRename(f) },
+			...(owner
+				? [
+						{
+							label: 'Move to…',
+							icon: FolderInput,
+							action: () => {
+								moving = f;
+								moveOpen = true;
+							}
+						}
+					]
+				: []),
 			{ label: 'Reveal in file manager', icon: ExternalLink, action: () => reveal(f) },
 			{ divider: true },
 			...(isProject
@@ -295,7 +328,7 @@
 
 <svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeyDown} />
 
-<div class="folders" class:list class:tall={!!detail} bind:clientWidth={width}>
+<div class="folders" class:list class:tall={!!detail} bind:clientWidth={width} bind:this={rootEl}>
 	{#each shown as f (f.id)}
 		{@const emoji = projects.get(f.id)?.emoji}
 		{@const cover = cards || detail ? projects.get(f.id)?.cover : undefined}
@@ -391,6 +424,18 @@
 	{/each}
 </div>
 
+{#if moving}
+	<div use:portal={rootEl?.closest<HTMLElement>('.content-area')}>
+		<MoveDialog
+			bind:open={moveOpen}
+			value={parentOf(moving.id)}
+			name={moving.slug}
+			folder={moving.id}
+			onMove={moveTo}
+		/>
+	</div>
+{/if}
+
 <style>
 	.folders {
 		display: grid;
@@ -461,14 +506,35 @@
 
 	@container (max-width: 860px) {
 		.folders.list {
-			flex-flow: row wrap;
-			gap: 6px;
+			display: grid;
+			grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+			gap: 8px;
 		}
 
 		.list .folder {
-			max-width: 100%;
-			border-radius: 99px;
+			height: 36px;
+			padding: 0 5px 0 11px;
+			border-radius: 8px;
 			background: var(--chip-bg);
+		}
+
+		.list .folder:is(:hover, :focus-visible, .over) {
+			background: var(--chip-bg-hover);
+		}
+
+		.list .name {
+			display: block;
+		}
+
+		.list .count,
+		.list .folder:is(:hover, :focus-within) .count {
+			margin-left: 6px;
+			font-size: 11px;
+			opacity: 1;
+		}
+
+		.list .more {
+			position: static;
 		}
 	}
 
@@ -501,8 +567,8 @@
 	}
 
 	.folders.tall {
-		grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
-		gap: 14px;
+		grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+		gap: 12px;
 	}
 
 	.tall .folder {
@@ -513,8 +579,8 @@
 		gap: 0;
 		box-sizing: border-box;
 		height: auto;
-		min-height: 206px;
-		padding: 106px 16px 14px;
+		min-height: 172px;
+		padding: 80px 14px 12px;
 		overflow: hidden;
 		border-radius: 10px;
 		background: transparent;
@@ -531,7 +597,7 @@
 
 	.tall .cover {
 		inset: 0 0 auto;
-		height: 84px;
+		height: 62px;
 		-webkit-mask-image: none;
 		mask-image: none;
 	}
@@ -544,26 +610,26 @@
 	.tall .emoji,
 	.tall .folder > :global(svg) {
 		position: absolute;
-		top: 66px;
-		left: 13px;
+		top: 46px;
+		left: 11px;
 		box-sizing: border-box;
-		width: 34px;
-		height: 34px;
+		width: 30px;
+		height: 30px;
 		border-radius: 999px;
 		background: var(--color-surface);
-		font-size: 17px;
-		line-height: 34px;
+		font-size: 15px;
+		line-height: 30px;
 	}
 
 	.tall .folder > :global(svg) {
-		padding: 9px;
+		padding: 7px;
 	}
 
 	.tall .name,
 	.tall .rename {
 		flex: none;
-		margin-bottom: 8px;
-		font-size: 15px;
+		margin-bottom: 4px;
+		font-size: 14px;
 		font-weight: 600;
 		line-height: 20px;
 	}

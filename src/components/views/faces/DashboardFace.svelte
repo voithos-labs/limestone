@@ -323,6 +323,8 @@
 		if (hide) return pool.filter(underBase).sort((a, b) => a.slug.localeCompare(b.slug));
 		return pool.filter((f) => f.parentId === folderBase);
 	});
+	const subprojects = $derived(subfolders.filter((f) => projects.has(f.id)));
+	const plainFolders = $derived(subfolders.filter((f) => !projects.has(f.id)));
 	const relDir = (f: Folder) => {
 		const base = folderBase ? folderIdPath(folderBase) : '';
 		const p = folderIdPath(f.id);
@@ -371,7 +373,9 @@
 	const visible = $derived(
 		sections.filter((s) => {
 			if (s.hidden) return false;
-			if (s.id === 'folders') return subfolders.length > 0 || (!!onNewFolder && !query);
+			if (s.id === 'projects') return subprojects.length > 0;
+			if (s.id === 'folders')
+				return !foldersHiddenSetting() && (plainFolders.length > 0 || (!!onNewFolder && !query));
 			if (s.id === 'about') return !!about && !query;
 			return true;
 		})
@@ -380,7 +384,8 @@
 		visible.some((s) => s.id !== 'todo') || (visible.length > 0 && todoTotal !== 0)
 	);
 	const moveable = $derived(
-		!!view.subfolder || (subfolders.length > 0 && visible.some((s) => s.id === 'folders'))
+		!!view.subfolder ||
+			visible.some((s) => s.id === 'projects' || (s.id === 'folders' && plainFolders.length > 0))
 	);
 
 	function move(id: string, dir: -1 | 1) {
@@ -478,9 +483,7 @@
 			>
 				<header>
 					<span>
-						{sec.id === 'folders' && foldersHiddenSetting()
-							? 'Projects'
-							: DASH_SECTION_LABEL[sec.id]}
+						{DASH_SECTION_LABEL[sec.id]}
 					</span>
 					{#if sec.id === 'folders' && onNewFolder && !query}
 						<button
@@ -520,11 +523,12 @@
 						</button>
 					{/if}
 				</header>
-				{#if sec.id === 'folders'}
-					{#if subfolders.length > 0}
+				{#if sec.id === 'projects' || sec.id === 'folders'}
+					{@const shown = sec.id === 'projects' ? subprojects : plainFolders}
+					{#if shown.length > 0}
 						<FolderChips
 							list
-							folders={subfolders}
+							folders={shown}
 							{projects}
 							rows={99}
 							whereOf={(f) => (query ? relDir(f) : '')}
@@ -762,8 +766,7 @@
 			display: none;
 		}
 
-		.side .about,
-		.folders header {
+		.side .about {
 			display: none;
 		}
 	}

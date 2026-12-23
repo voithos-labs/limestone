@@ -5,31 +5,46 @@
 		coverArt,
 		enclosingProject,
 		listSavedViewJSON,
-		type CoverArt
+		type CoverArt,
+		type FilterNode,
+		type ViewFace,
+		type ViewField
 	} from '#lib/models/View.svelte.js';
 	import Folder, { folderIdPath, folderIdSource } from '#lib/models/Folder.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
-	import { applyProjectTemplate } from '#lib/views/project.svelte.js';
-	import { folderNameProblem, nameGuard } from '#lib/util/paths.js';
-	import { mark } from '#lib/overlays.svelte.js';
+	import { palette } from '#lib/overlays.svelte.js';
+	import { foldersHidden } from '#lib/models/Settings.svelte.js';
 	import FolderChips from '../FolderChips.svelte';
+	import ListFace from './ListFace.svelte';
 	import ProjectDue from '../ProjectDue.svelte';
 
 	let {
 		view,
+		face,
+		scope = null,
 		canAdd = false,
 		onOpenRow,
-		onOpenUnit
+		onOpenUnit,
+		onNew,
+		onNewFolder,
+		onMakeProject
 	}: {
 		view: View;
+		face: ViewFace;
+		scope?: FilterNode | null;
 		canAdd?: boolean;
 		onOpenRow?: (rowId: string, newTab?: boolean | 'side') => void;
 		onOpenUnit?: (id: string, name: string, newTab?: boolean) => void;
+		onNew?: (field?: ViewField, value?: unknown) => void;
+		onNewFolder?: () => void;
+		onMakeProject?: (id: string, name: string) => void;
 	} = $props();
 
 	let folders: Folder[] = $state([]);
 	let projects: Map<string, { emoji: string; cover?: CoverArt }> = $state(new Map());
+	let saved: Set<string> = $state(new Set());
 	let loaded = $state(false);
+	let list: ListFace | null = $state(null);
 
 	const base = $derived(view.subfolder ?? view.unit ?? '');
 	const basePath = $derived(folderIdPath(base));
@@ -37,9 +52,9 @@
 	async function load() {
 		if (!view.unit?.startsWith('folder:')) return void (loaded = true);
 		try {
-			const [all, saved] = await Promise.all([Folder.list(), listSavedViewJSON()]);
-			const inside = saved.filter(
-				(v) => v.unit?.startsWith('folder:') && enclosingProject(v.unit, saved)?.unit === view.unit
+			const [all, views] = await Promise.all([Folder.list(), listSavedViewJSON()]);
+			const inside = views.filter(
+				(v) => v.unit?.startsWith('folder:') && enclosingProject(v.unit, views)?.unit === view.unit
 			);
 			const next = await Promise.all(
 				inside.map(async (v) => {
@@ -48,6 +63,7 @@
 				})
 			);
 			projects = new Map(next);
+			saved = new Set(views.map((v) => v.unit ?? ''));
 			folders = all;
 		} catch (e) {
 			console.error('load subprojects failed', e);
@@ -60,52 +76,30 @@
 	$effect(() => onSourceReconciled(() => void load()));
 
 	const query = $derived(((view.state.search as string | undefined) ?? '').trim().toLowerCase());
-	const here = $derived(
+	const under = $derived(
 		folders.filter(
 			(f) =>
-				projects.has(f.id) &&
+				folderIdSource(f.id) === folderIdSource(base) &&
 				f.id !== base &&
-				folderIdPath(f.id).startsWith(basePath ? `${basePath}/` : '')
+				folderIdPath(f.id).startsWith(basePath ? `${basePath}/` : '') &&
+				f.slug.toLowerCase().includes(query)
 		)
 	);
-	const shown = $derived(here.filter((f) => f.slug.toLowerCase().includes(query)));
-
-	let draft = $state('');
-	let creating = $state(false);
-	const problem = $derived(
-		draft.trim()
-			? folderNameProblem(
-					draft.trim(),
-					folders.some(
-						(f) => f.parentId === base && f.slug.toLowerCase() === draft.trim().toLowerCase()
-					)
-				)
-			: null
+	const shown = $derived(under.filter((f) => projects.has(f.id)));
+	const plain = $derived(
+		foldersHidden() ? [] : under.filter((f) => !saved.has(f.id) && (query || f.parentId === base))
 	);
+	const addable = $derived(canAdd && !query);
 
-	async function create(name = draft.trim()) {
-		if (!name || problem || creating) return;
-		creating = true;
-		try {
-			const made = await Folder.create(
-				name,
-				folderIdSource(base),
-				basePath ? { id: base, path: basePath } : undefined
-			);
-			const next = await View.forUnit(made.id, made.slug);
-			applyProjectTemplate(next, 'project');
-			await next.save();
-			draft = '';
-			await load();
-		} catch (e) {
-			Folder.reportOpError(e, `${mark('project', name)} couldn't be created.`, () => create(name));
-		} finally {
-			creating = false;
-		}
+	function relDir(f: Folder): string {
+		const path = folderIdPath(f.id);
+		const rel = basePath ? path.slice(basePath.length + 1) : path;
+		return rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
 	}
 
 	export function reload() {
 		void load();
+		void list?.reload();
 	}
 </script>
 
@@ -114,95 +108,94 @@
 {/snippet}
 
 <div class="projects-face">
-	<FolderChips
-		folders={shown}
-		{projects}
-		rows={Infinity}
-		detail={due}
-		onOpen={(f) => onOpenUnit?.(f.id, f.slug, true)}
-		onChanged={load}
-		owner={view.id}
-	/>
-	{#if loaded && query && shown.length === 0}
-		<p class="none">No projects match</p>
-	{:else if loaded && !query && canAdd}
-		<label class="new" class:first={here.length === 0}>
-			<Plus size={16} strokeWidth={1.75} />
-			<input
-				type="text"
-				placeholder={here.length ? 'New project' : 'Name the first project in here'}
-				class:invalid={!!problem}
-				title={problem ?? undefined}
-				bind:value={draft}
-				use:nameGuard
-				onkeydown={(e) => {
-					if (e.key === 'Enter') void create();
-					else if (e.key === 'Escape') {
-						draft = '';
-						e.currentTarget.blur();
-					}
-				}}
-			/>
-		</label>
-	{:else if loaded && !query && here.length === 0}
-		<p class="none">No projects in here yet</p>
+	{#if loaded && (shown.length > 0 || addable)}
+		<header>
+			<span>Projects</span>
+			{#if addable}
+				<button
+					type="button"
+					title="New project"
+					aria-label="New project"
+					onclick={() => palette.showProjects(base)}
+				>
+					<Plus size={14} strokeWidth={2} />
+				</button>
+			{/if}
+		</header>
+		<FolderChips
+			folders={shown}
+			{projects}
+			rows={Infinity}
+			detail={due}
+			onOpen={(f) => onOpenUnit?.(f.id, f.slug, true)}
+			onChanged={load}
+			owner={view.id}
+		/>
 	{/if}
+	{#if loaded && !foldersHidden() && (plain.length > 0 || (onNewFolder && !query))}
+		<header>
+			<span>Folders</span>
+			{#if onNewFolder && !query}
+				<button type="button" title="New folder" aria-label="New folder" onclick={onNewFolder}>
+					<Plus size={14} strokeWidth={2} />
+				</button>
+			{/if}
+		</header>
+		<FolderChips
+			folders={plain}
+			rows={Infinity}
+			whereOf={(f) => (query ? relDir(f) : '')}
+			onOpen={(f) => (view.state.folder = f.id)}
+			onOpenNewTab={(f) => onOpenUnit?.(f.id, f.slug, true)}
+			onMakeProject={onMakeProject && ((f) => onMakeProject(f.id, f.slug))}
+			onChanged={load}
+			owner={view.id}
+		/>
+	{/if}
+	<header class="files"><span>Files</span></header>
+	<ListFace bind:this={list} {view} {face} {scope} {onOpenRow} {onNew} autoFocus={false} moveable />
 </div>
 
 <style>
 	.projects-face {
-		padding-top: 6px;
 		font-family: var(--font-ui);
 	}
 
-	.new {
+	header {
 		display: flex;
 		align-items: center;
-		gap: 10px;
-		height: 44px;
-		margin-top: 14px;
-		padding: 0 16px;
-		border: 1px dashed var(--color-border);
-		border-radius: 10px;
+		justify-content: space-between;
+		height: 24px;
+		margin: 26px 0 8px;
+		font-size: 12px;
+		font-weight: 500;
 		color: var(--color-ui-muted);
-		cursor: text;
 	}
 
-	.new.first {
+	header:first-child {
 		margin-top: 0;
 	}
 
-	.new:hover,
-	.new:focus-within {
-		background: var(--chip-bg);
+	header.files {
+		margin-bottom: 0;
 	}
 
-	.new input {
-		flex: 1;
-		min-width: 0;
+	header button {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 24px;
+		height: 24px;
 		padding: 0;
 		border: none;
+		border-radius: 5px;
 		background: transparent;
-		font: inherit;
-		font-size: 14px;
+		color: inherit;
+		cursor: pointer;
+	}
+
+	header button:hover {
+		background: var(--chip-bg);
 		color: var(--color-text-primary);
-		outline: none;
-	}
-
-	.new input::placeholder {
-		color: var(--color-ui-muted);
-	}
-
-	.new input.invalid {
-		text-decoration: underline;
-		text-decoration-color: var(--error-fg);
-		text-underline-offset: 3px;
-	}
-
-	.none {
-		margin: 40px 0;
-		text-align: center;
-		font-size: 13px;
-		color: var(--color-ui-muted);
 	}
 </style>

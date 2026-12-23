@@ -103,14 +103,9 @@
 		white-space: nowrap;
 	}
 
-	/* a built-in tag is the app's, not the user's: inverted, in the accent */
-	.tag.builtin {
-		background: var(--color-accent);
-		color: #fff;
-	}
-
 	.tag.builtin :global(svg) {
-		opacity: 0.85;
+		color: var(--color-accent);
+		opacity: 1;
 	}
 
 	.tag :global(svg) {

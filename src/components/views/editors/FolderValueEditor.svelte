@@ -17,6 +17,7 @@
 		X
 	} from '@lucide/svelte';
 	import Folder, { folderId, folderIdSource, isSourceRoot } from '#lib/models/Folder.js';
+	import { moveFolderWithUndo } from '#lib/views/move.svelte.js';
 	import { listSources, sourceName } from '#lib/models/Source.js';
 	import { listSavedViewJSON } from '#lib/models/View.svelte.js';
 	import { contextMenu, ctxMenu, type CtxEntry } from '#lib/overlays.svelte.js';
@@ -389,7 +390,7 @@
 		const newPath = destDir ? `${destDir}/${f.slug}` : f.slug;
 		movingBusy = true;
 		try {
-			const newId = await Folder.move(src, oldPath, newPath);
+			const newId = await moveFolderWithUndo(src, oldPath, newPath, { onChanged: loadData });
 			await loadData();
 			return newId;
 		} catch (e) {

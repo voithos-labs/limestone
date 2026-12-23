@@ -31,13 +31,14 @@ import type { SearchResult } from '#lib/services/search.js';
 
 // The project face's sections: which are shown and in what order. Kept on the
 // face so a project remembers how it was left
-export type DashSectionId = 'folders' | 'todo' | 'about';
+export type DashSectionId = 'projects' | 'folders' | 'todo' | 'about';
 export interface DashSection {
 	id: DashSectionId;
 	hidden?: boolean;
 }
 
 export const DASH_SECTION_LABEL: Record<DashSectionId, string> = {
+	projects: 'Projects',
 	folders: 'Folders',
 	todo: 'Upcoming',
 	about: 'About'
@@ -50,7 +51,12 @@ export function dashboardNotes(face: ViewFace): DashNotes {
 	return v === 'masonry' || v === 'list' ? v : 'feed';
 }
 
-const DEFAULT: DashSection[] = [{ id: 'about' }, { id: 'folders' }, { id: 'todo' }];
+const DEFAULT: DashSection[] = [
+	{ id: 'about' },
+	{ id: 'projects' },
+	{ id: 'folders' },
+	{ id: 'todo' }
+];
 
 export function dashboardSections(face: ViewFace): DashSection[] {
 	const saved = face.config.sections as DashSection[] | undefined;
@@ -65,7 +71,9 @@ export function dashboardSections(face: ViewFace): DashSection[] {
 	}
 	// a section added since the face was saved slots in at its default position
 	DEFAULT.forEach((d, i) => {
-		if (!seen.has(d.id)) out.splice(Math.min(i, out.length), 0, d);
+		if (seen.has(d.id)) return;
+		const next = DEFAULT.slice(i + 1).find((n) => out.some((s) => s.id === n.id));
+		out.splice(next ? out.findIndex((s) => s.id === next.id) : out.length, 0, d);
 	});
 	return out;
 }
@@ -124,6 +132,9 @@ export function applyProjectTemplate(view: View, id: string) {
 			view.faces = [dash, tasks, board, docs];
 			break;
 		}
+		case 'overview':
+			view.faces = [ViewFace.create('projects', keep([title, of('folder'), tags, updated]))];
+			break;
 		case 'todo':
 			view.faces = [todoList()];
 			break;
@@ -171,9 +182,9 @@ export async function openProjectSetup(editor: EditorState, unit?: SetupUnit, in
 	try {
 		const view = await View.forUnit(unit.id, unit.name);
 		if (view.temporary) {
-			applyProjectTemplate(view, PROJECT_TEMPLATES[0].id);
+			applyProjectTemplate(view, 'overview');
 			await view.save();
-			settingUp.set(view.id, PROJECT_TEMPLATES[0].id);
+			// settingUp.set(view.id, PROJECT_TEMPLATES[0].id);
 		}
 		const shown = inTab?.content.type === 'view' ? inTab.content.view.unit : null;
 		if (!inTab) editor.openView(view);

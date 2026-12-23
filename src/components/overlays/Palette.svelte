@@ -244,15 +244,21 @@
 	}
 
 	const slug = $derived(projectMode ? sanitizeName(trimmed) : '');
-	const target = $derived(slug && sourceId ? folderId(sourceId, slug).toLowerCase() : '');
+	const parentPath = $derived(palette.parent ? folderIdPath(palette.parent) : '');
+	const target = $derived(
+		slug && sourceId
+			? folderId(sourceId, parentPath ? `${parentPath}/${slug}` : slug).toLowerCase()
+			: ''
+	);
 	const folder = $derived(folders.find((f) => f.id.toLowerCase() === target));
 	const creatable = $derived(
 		!!target && !allProjects.some((v) => v.unit?.toLowerCase() === target)
 	);
 
 	async function createProject(name: string, existing: Folder | undefined, kind: string) {
+		const parent = parentPath ? { id: palette.parent, path: parentPath } : undefined;
 		try {
-			const made = existing ?? (await Folder.create(name, sourceId));
+			const made = existing ?? (await Folder.create(name, sourceId, parent));
 			const view = await View.forUnit(made.id, made.slug);
 			applyProjectTemplate(view, kind);
 			await view.save();
@@ -468,9 +474,11 @@
 			.catch((e) => console.error('palette sources failed', e));
 		void loadProjects();
 		if (projectMode) {
-			getDefaultSourceId()
-				.then(async (id) => (sourceId = id ?? (await listSources())[0]?.id ?? ''))
-				.catch((e) => console.error('palette default source failed', e));
+			if (palette.parent) sourceId = folderIdSource(palette.parent);
+			else
+				getDefaultSourceId()
+					.then(async (id) => (sourceId = id ?? (await listSources())[0]?.id ?? ''))
+					.catch((e) => console.error('palette default source failed', e));
 			Folder.list()
 				.then((list) => (folders = list))
 				.catch((e) => console.error('palette folders failed', e));
@@ -694,16 +702,19 @@
 							<Icon size={13} strokeWidth={1.75} />{t.label}
 						</button>
 					{/each}
-					{#if sources.length > 1}
+					{#if parentPath || sources.length > 1}
 						<button
 							class="kind where"
 							type="button"
 							tabindex="-1"
 							title="Where it's created"
 							onmousedown={(e) => e.preventDefault()}
+							disabled={!!palette.parent}
 							onclick={nextSource}
 						>
-							<FolderInput size={13} strokeWidth={1.75} /><span>{srcOf(sourceId)}</span>
+							<FolderInput size={13} strokeWidth={1.75} /><span>
+								{parentPath.split('/').pop() || srcOf(sourceId)}
+							</span>
 						</button>
 					{/if}
 				</div>
@@ -952,6 +963,10 @@
 	.where {
 		max-width: 150px;
 		margin-left: auto;
+	}
+
+	.where:disabled {
+		cursor: default;
 	}
 
 	.where span {

@@ -144,7 +144,7 @@
 		display: flex;
 		align-items: center;
 		gap: 9px;
-		height: 27px;
+		height: 25px;
 		min-width: 0;
 	}
 
