@@ -17,7 +17,7 @@
 		tagClass
 	} from '#lib/views/fieldValue.js';
 	import Doc, { type AnyDoc } from '#lib/models/Doc.js';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 
 	let {
 		view,
@@ -83,7 +83,6 @@
 	}
 
 	let activeId: string | null = $state(null);
-	let faceEl: HTMLElement | null = $state(null);
 
 	const WARM = 6;
 	const warm = new Map<string, Promise<AnyDoc>>();
@@ -98,6 +97,20 @@
 		return p;
 	}
 
+	const REVEAL_MS = 400;
+	let ready = $state(false);
+	const settled = new Set<string>();
+	function settle(id: string) {
+		if (ready) return;
+		settled.add(id);
+		if (cards.slice(0, WARM).every((r) => settled.has(r.id))) ready = true;
+	}
+	$effect(() => {
+		if (ready || !cards.length) return;
+		const timer = setTimeout(() => (ready = true), REVEAL_MS);
+		return () => clearTimeout(timer);
+	});
+
 	let order: string[] = [];
 	let cards: MemberRow[] = $state([]);
 	let pinTop: string | null = $state(null);
@@ -106,6 +119,8 @@
 		const loaded = rows.rows;
 		const pin = pinTop;
 		const byId = new Map(loaded.map((r) => [r.id, r]));
+		const editing = untrack(() => cards.find((r) => r.id === activeId));
+		if (editing && !byId.has(editing.id)) byId.set(editing.id, editing);
 		let next = order.filter((id) => byId.has(id));
 		const placed = new Set(next);
 		let after = -1;
@@ -157,7 +172,6 @@
 	let draftTitle = $state('');
 	const drafting = $derived(!!draft.trim() || !!draftTitle.trim());
 	let draftEl: HTMLTextAreaElement | null = $state(null);
-	let fresh: string | null = $state(null);
 
 	function fitDraft() {
 		if (!draftEl) return;
@@ -183,9 +197,7 @@
 			draftTitle = '';
 			requestAnimationFrame(fitDraft);
 			if (!rows.rows.some((r) => r.id === id)) return;
-			fresh = id;
 			pinTop = id;
-			activeId = id;
 		} finally {
 			saving = false;
 		}
@@ -208,32 +220,6 @@
 		} else if (e.key === 'Escape') (e.currentTarget as HTMLElement).blur();
 	}
 
-	function onKey(e: KeyboardEvent) {
-		if (e.key === 'Escape' && activeId) activeId = null;
-	}
-
-	const FLOATING =
-		'[popover], dialog, [role="dialog"], [role="menu"], .menu, .pop, .find-bar-anchor';
-
-	function onPressAway(e: PointerEvent) {
-		const id = activeId;
-		const target = e.target as Element;
-		if (!id || target.closest(FLOATING)) return;
-		const card = faceEl?.querySelector('.feed-card.active');
-		if (!card || card.contains(target)) return;
-		const release = () => {
-			window.removeEventListener('pointerup', release);
-			window.removeEventListener('pointercancel', release);
-			setTimeout(() => {
-				if (activeId !== id) return;
-				activeId = null;
-				if (card.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
-			}, 0);
-		};
-		window.addEventListener('pointerup', release);
-		window.addEventListener('pointercancel', release);
-	}
-
 	export function reload() {
 		void rows.load(true);
 	}
@@ -243,9 +229,7 @@
 	<p class="error">{rows.error}</p>
 {/if}
 
-<svelte:window onpointerdowncapture={onPressAway} />
-
-<div class="feed-face" bind:this={faceEl} onkeydown={onKey} role="presentation">
+<div class="feed-face" class:waiting={!ready && cards.length > 0}>
 	{#if composer && (!rows.query || drafting)}
 		<div class="composer">
 			<input
@@ -288,8 +272,9 @@
 			{editor}
 			{settings}
 			active={activeId === row.id}
-			autofocus={fresh === row.id && activeId === row.id ? 'title' : false}
 			onActivate={() => (activeId = row.id)}
+			onClose={() => (activeId = null)}
+			onSettled={() => settle(row.id)}
 			onOpen={onOpenRow}
 		/>
 	{/each}
@@ -311,6 +296,10 @@
 		flex-direction: column;
 		gap: 12px;
 		padding-top: 20px;
+	}
+
+	.waiting > :global(.slot) {
+		opacity: 0;
 	}
 
 	.composer {

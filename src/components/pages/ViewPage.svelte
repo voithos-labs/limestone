@@ -1064,6 +1064,7 @@
 						<FeedFace
 							bind:this={faceView}
 							composer={!canNote}
+							moveable
 							{view}
 							face={activeFace}
 							scope={quickScope}

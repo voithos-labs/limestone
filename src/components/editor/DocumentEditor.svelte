@@ -103,6 +103,7 @@
 		metaHost,
 		titleMarks,
 		findBar = true,
+		formatBar = true,
 		onDeleted,
 		onRestored
 	}: {
@@ -123,6 +124,7 @@
 		metaHost?: HTMLElement | null;
 		titleMarks?: number[];
 		findBar?: boolean;
+		formatBar?: boolean;
 		onDeleted?: () => void;
 		onRestored?: (doc: MarkdownHandle) => void;
 	} = $props();
@@ -1047,6 +1049,12 @@
 		restored = true;
 	}
 
+	export const selected = () => savedSelection();
+
+	export async function select(at: SavedSelection): Promise<void> {
+		await instance?.select(at);
+	}
+
 	/** puts the caret at the end of the note. DocFace uses it for clicks below the last line */
 	export function focusEnd(): void {
 		if (instance) void instance.select(instance.doc.text.length);
@@ -1367,7 +1375,7 @@
 			theme={currentThemeType()}
 			presentationMode={mode}
 			linkClick="plain"
-			selectionToolbar={mode === 'live'}
+			selectionToolbar={formatBar && mode === 'live'}
 			searchBar={findBar}
 			blockDragHandles={true}
 			searchBarAnchor={flow ? findBarAnchor : undefined}

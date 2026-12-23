@@ -37,13 +37,13 @@
 		CircleCheckBig,
 		Cloud,
 		GripVertical,
-		PanelRight,
-		SquareArrowOutUpRight,
-		TextCursor
+		PanelRight
 	} from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
+	import ScrollThumb from '../ui/ScrollThumb.svelte';
+	import catAwake from '#assets/art/cat-awake.txt?raw';
 	import { startMove, endMove } from '#lib/views/move.svelte.js';
-	import type { Place } from '#lib/views/FaceRows.svelte.js';
+	import { openHow, type Place } from '#lib/views/FaceRows.svelte.js';
 	import { formatDateCompact, isStampTitle } from '#lib/views/dateFormat.js';
 	import type { SearchResult } from '#lib/services/search.js';
 	import { SNIPPET_MARK_START, SNIPPET_MARK_END } from '#lib/util/dom.js';
@@ -61,9 +61,10 @@
 		editor,
 		settings,
 		active,
-		autofocus = false,
 		warm,
 		onActivate,
+		onClose,
+		onSettled,
 		onOpen
 	}: {
 		row: MemberRow;
@@ -78,9 +79,10 @@
 		editor: EditorState;
 		settings: SettingsState;
 		active: boolean;
-		autofocus?: boolean | 'title';
 		warm?: Promise<AnyDoc>;
 		onActivate: () => void;
+		onClose: () => void;
+		onSettled?: () => void;
 		onOpen?: (rowId: string, newTab?: boolean | 'side') => void;
 	} = $props();
 
@@ -129,6 +131,179 @@
 
 	const mounted = $derived(near || active);
 
+	const ROOM = 40;
+	const WIDER = 28;
+	const TALLEST = 0.6;
+	const LIFT_MS = 190;
+	const DROP_MS = 150;
+	const EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
+	let layerEl: HTMLElement | null = $state(null);
+	let cardEl: HTMLElement | null = $state(null);
+	let docEditor: DocumentEditor | null = $state(null);
+	let lifted = $state(false);
+	let carrying = $state(false);
+	const up = $derived(lifted && active);
+	let held = $state(0);
+	let frame = $state({ top: 0, left: 0, width: 0, max: 0 });
+	let landing: { anchor: number; head: number } | 'title' | null = null;
+	let moving: Animation | null = null;
+	let rest: DOMRect | null = null;
+	let dialog: DOMRect | null = null;
+	let formatBar = $state(true);
+
+	const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+	function slideTo(from: DOMRect, to: DOMRect, back: boolean) {
+		const away = {
+			transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)`,
+			width: `${from.width}px`,
+			height: `${from.height}px`,
+			borderRadius: '8px',
+			overflow: 'hidden'
+		};
+		const home = {
+			transform: 'none',
+			width: `${to.width}px`,
+			height: `${to.height}px`,
+			borderRadius: '20px',
+			overflow: 'hidden'
+		};
+		moving?.cancel();
+		moving = cardEl!.animate(back ? [home, away] : [away, home], {
+			duration: still() ? 0 : back ? DROP_MS : LIFT_MS,
+			easing: EASE,
+			fill: back ? 'forwards' : 'none'
+		});
+		return moving.finished.catch(() => {});
+	}
+
+	async function lift() {
+		const page = el?.closest('.view-page');
+		if (!page || !layerEl || !cardEl || lifted) return;
+		const from = rest ?? cardEl.getBoundingClientRect();
+		rest = null;
+		const area = page.getBoundingClientRect();
+		const width = Math.min(from.width + WIDER, area.width - 32);
+		held = from.height;
+		const max = Math.min(Math.max(area.height * TALLEST, 320), area.height - ROOM * 2);
+		frame = { top: ROOM, left: (area.width - width) / 2, width, max };
+		lifted = true;
+		page.appendChild(layerEl);
+		await tick();
+		if (!cardEl || !active) return;
+		const tallness = cardEl.offsetHeight;
+		const top = Math.max(ROOM, Math.min((area.height - tallness) / 2, area.height * 0.2));
+		frame = { ...frame, top };
+		await tick();
+		if (!cardEl || !active) return;
+		void slideTo(from, cardEl.getBoundingClientRect(), false);
+		void land();
+	}
+
+	async function land() {
+		const at = landing;
+		landing = null;
+		if (at === 'title') {
+			cardEl?.querySelector<HTMLInputElement>('.title-input')?.focus();
+			return;
+		}
+		for (let tries = 0; tries < 20 && active; tries++) {
+			if (bodyEl?.querySelector('.block-host [contenteditable="true"]')) break;
+			await new Promise(requestAnimationFrame);
+		}
+		if (!active) return;
+		formatBar = !at || at.anchor === at.head;
+		await tick();
+		if (at) await docEditor?.select(at);
+		else docEditor?.focusEnd();
+	}
+
+	async function drop() {
+		if (!lifted || !el || !cardEl || !layerEl) return;
+		if (layerEl.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+		getSelection()?.removeAllRanges();
+		if (bodyEl) bodyEl.scrollTop = 0;
+		const from = dialog ?? cardEl.getBoundingClientRect();
+		await tick();
+		if (active || !el || !cardEl) return;
+		const slot = el.getBoundingClientRect();
+		const height = cardEl.getBoundingClientRect().height;
+		if (Math.abs(height - slot.height) >= 1 && !still()) {
+			el.animate([{ height: `${slot.height}px` }, { height: `${height}px` }], {
+				duration: DROP_MS,
+				easing: EASE
+			});
+		}
+		held = height;
+		await slideTo(new DOMRect(slot.x, slot.y, slot.width, height), from, true);
+		if (active || !el || !layerEl) return;
+		el.appendChild(layerEl);
+		lifted = false;
+		held = 0;
+		moving?.cancel();
+		moving = null;
+	}
+
+	function close() {
+		dialog = cardEl?.getBoundingClientRect() ?? null;
+		onClose();
+	}
+
+	$effect(() => {
+		if (active) untrack(() => void lift());
+		else untrack(() => void drop());
+	});
+
+	$effect(() => {
+		const layer = layerEl;
+		return () => layer?.remove();
+	});
+
+	async function onCardClick(e: MouseEvent) {
+		const target = e.target as Element;
+		if (active || lifted || !isNote || e.defaultPrevented) return;
+		if (target.closest('button, a, [role="button"], [data-wikilink], .grip')) return;
+		const how = openHow(e);
+		if (how) return onOpen?.(row.id, how);
+		if (target.closest('.title-input, .title-left')) landing = 'title';
+		else landing = target.closest('.block-list') ? await spot(e.clientX, e.clientY) : null;
+		rest = cardEl?.getBoundingClientRect() ?? null;
+		onActivate();
+	}
+
+	async function spot(x: number, y: number): Promise<{ anchor: number; head: number } | null> {
+		const range = docEditor?.selected();
+		if (range && range.anchor !== range.head) return range;
+		const native = getSelection();
+		const under = document.caretRangeFromPoint(x, y);
+		if (!native || !under) return null;
+		native.collapse(under.startContainer, under.startOffset);
+		native.modify('extend', 'forward', 'character');
+		await new Promise(requestAnimationFrame);
+		const at = docEditor?.selected()?.anchor;
+		return at === undefined ? null : { anchor: at, head: at };
+	}
+
+	const menuOpen = () => !!document.querySelector('.menu, .pop');
+
+	function onCardKey(e: KeyboardEvent) {
+		if (e.key !== 'Escape' || !active || e.defaultPrevented || e.isComposing || menuOpen()) return;
+		e.preventDefault();
+		e.stopPropagation();
+		close();
+	}
+
+	function onScrim(e: PointerEvent) {
+		if (e.button !== 0 || menuOpen()) return;
+		e.preventDefault();
+		close();
+	}
+
+	function openFull(how?: boolean | 'side') {
+		if (active) close();
+		onOpen?.(row.id, how);
+	}
+
 	$effect(() => {
 		if (!mounted || tab || failed) return;
 		let cancelled = false;
@@ -176,7 +351,7 @@
 	let footEl: HTMLElement | null = $state(null);
 	let blank = $state(false);
 	const untitled = $derived(
-		done === null && !blank && !autofocus && !hit?.match_indices?.length && isStampTitle(row.title)
+		done === null && !blank && !up && !hit?.match_indices?.length && isStampTitle(row.title)
 	);
 	$effect(() => {
 		void innerH;
@@ -186,6 +361,9 @@
 			!!list &&
 			!(list.textContent ?? '').replace(/\u200b/g, '').trim() &&
 			!list.querySelector('img, video, audio, canvas, table, hr, input, iframe, pre');
+		if (!list && !failed && (!tab || isNote)) return;
+		const frame = requestAnimationFrame(() => onSettled?.());
+		return () => cancelAnimationFrame(frame);
 	});
 
 	$effect(() => {
@@ -213,150 +391,217 @@
 	});
 </script>
 
-<article
-	class="feed-card {tint}"
-	class:tinted={!!tint}
-	class:pending={!mounted || (!tab && !failed)}
-	class:active
-	class:untitled
-	class:checked={done !== null}
-	class:done={done === true}
-	bind:this={el}
-	onpointerdowncapture={(e) => {
-		if (active || !isNote || (e.target as HTMLElement).closest('.toggle, .actions, .check')) return;
-		void setExpanded(true);
-		onActivate();
-	}}
->
-	{#if mounted && tab && isNote}
-		{#if done !== null}
-			<button
-				class="check"
-				type="button"
-				role="checkbox"
-				aria-checked={done}
-				aria-label={done ? 'Mark not done' : 'Mark done'}
-				onclick={onToggle}
-			>
-				<span class="box"><Check size={11} strokeWidth={3} /></span>
-			</button>
+<article class="slot" class:held={lifted} style:height={lifted ? `${held}px` : null} bind:this={el}>
+	{#if lifted}<pre class="cat" class:leaving={!active} aria-hidden="true">{catAwake}</pre>{/if}
+	<div class="layer" class:lifted class:carrying bind:this={layerEl}>
+		{#if lifted}
+			<div class="scrim" class:leaving={!active} role="presentation" onpointerdown={onScrim}></div>
 		{/if}
 		<div
-			class="body"
-			bind:this={bodyEl}
-			class:clamped={tall && !expanded}
-			class:blank={blank && !active}
-			style:max-height={tall && !expanded ? `${CLAMP}px` : null}
+			class="feed-card {tint}"
+			class:lifted
+			class:up
+			class:tinted={!!tint}
+			class:pending={!mounted || (!tab && !failed)}
+			class:active
+			class:untitled
+			class:checked={done !== null}
+			class:done={done === true}
+			bind:this={cardEl}
+			role={lifted ? 'dialog' : 'presentation'}
+			aria-modal={lifted ? 'true' : undefined}
+			aria-label={lifted ? row.title : undefined}
+			style:top={lifted ? `${frame.top}px` : null}
+			style:left={lifted ? `${frame.left}px` : null}
+			style:width={lifted ? `${frame.width}px` : null}
+			style:max-height={up ? `${frame.max}px` : null}
+			onclick={onCardClick}
+			onkeydown={onCardKey}
+			onkeyup={() => (formatBar = true)}
+			onpointerup={() => (formatBar = true)}
 		>
-			<div bind:clientHeight={innerH}>
-				<DocumentEditor
-					{tab}
-					{editor}
-					{settings}
-					flow
-					barHeader
-					metaHost={footEl}
-					titleMarks={active ? undefined : hit?.match_indices}
-					findBar={false}
-					{autofocus}
-					readOnly={!active}
-					showOpenFolder={false}
-				/>
-			</div>
-		</div>
-		{#if tall}
-			<button class="toggle" type="button" onclick={() => setExpanded(!expanded)}>
-				{expanded ? 'Collapse' : 'Expand'}
-			</button>
-		{/if}
-		<div class="foot">
-			<div class="rest">
-				<span class="rest-where">
-					{#if place}
-						<span>
-							{#if place.emoji}<span class="rest-emoji">
-									{place.emoji}
-								</span>{/if}{place.label}{#if place.synced}
-								<span class="cloud" title={`Synced in ${place.synced}`}><Cloud size={12} /></span>
-							{/if}
-						</span>
-					{/if}
-					{#each tags as t (t)}
-						<span>
-							{#if `tag:${t}` === TODO}<span class="rest-todo">
-									<CircleCheckBig size={13} strokeWidth={1.75} />
-								</span>{:else}#{/if}
-							{t}
-						</span>
-					{/each}
-				</span>
-				<span>{formatDateCompact(date)}</span>
-			</div>
-			<div class="foot-meta" bind:this={footEl}></div>
-			<div class="actions">
-				{#if moveable}
-					<span
-						class="grip"
-						role="presentation"
-						title="Drag into a folder"
-						draggable="true"
-						ondragstart={(e) =>
-							startMove(e, { kind: 'doc', id: row.id }, untitled ? 'Note' : row.title)}
-						ondragend={endMove}
+			{#if mounted && tab && isNote}
+				{#if done !== null}
+					<button
+						class="check"
+						type="button"
+						role="checkbox"
+						aria-checked={done}
+						aria-label={done ? 'Mark not done' : 'Mark done'}
+						onclick={onToggle}
 					>
-						<GripVertical size={14} strokeWidth={1.75} />
-					</span>
+						<span class="box"><Check size={11} strokeWidth={3} /></span>
+					</button>
 				{/if}
-				<button
-					type="button"
-					title="Open to the side"
-					aria-label="Open to the side"
-					onclick={() => onOpen?.(row.id, 'side')}
+				<div
+					class="body"
+					bind:this={bodyEl}
+					class:clamped={tall && !expanded && !up}
+					class:blank={blank && !active}
+					style:max-height={tall && !expanded && !up ? `${CLAMP}px` : null}
 				>
-					<PanelRight size={14} strokeWidth={1.75} />
+					<div bind:clientHeight={innerH}>
+						<DocumentEditor
+							bind:this={docEditor}
+							{tab}
+							{editor}
+							{settings}
+							flow
+							barHeader
+							metaHost={footEl}
+							titleMarks={active ? undefined : hit?.match_indices}
+							findBar={false}
+							{formatBar}
+							readOnly={!active}
+							showOpenFolder={false}
+						/>
+					</div>
+				</div>
+				{#if tall && !up}
+					<button class="toggle" type="button" onclick={() => setExpanded(!expanded)}>
+						{expanded ? 'Collapse' : 'Expand'}
+					</button>
+				{/if}
+				<div class="foot">
+					<div class="rest">
+						<span class="rest-where">
+							{#if place}
+								<span>
+									{#if place.emoji}<span class="rest-emoji">
+											{place.emoji}
+										</span>{/if}{place.label}{#if place.synced}
+										<span class="cloud" title={`Synced in ${place.synced}`}>
+											<Cloud size={12} />
+										</span>
+									{/if}
+								</span>
+							{/if}
+							{#each tags as t (t)}
+								<span>
+									{#if `tag:${t}` === TODO}<span class="rest-todo">
+											<CircleCheckBig size={13} strokeWidth={1.75} />
+										</span>{:else}#{/if}
+									{t}
+								</span>
+							{/each}
+						</span>
+						<span>{formatDateCompact(date)}</span>
+					</div>
+					<div class="foot-meta" bind:this={footEl}></div>
+					<div class="actions">
+						<button
+							type="button"
+							title="Open to the side"
+							aria-label="Open to the side"
+							onclick={() => openFull('side')}
+						>
+							<PanelRight size={14} strokeWidth={1.75} />
+						</button>
+						{#if moveable}
+							<span
+								class="grip"
+								role="presentation"
+								title="Drag into a folder"
+								draggable="true"
+								ondragstart={(e) => {
+									startMove(e, { kind: 'doc', id: row.id }, untitled ? 'Note' : row.title);
+									requestAnimationFrame(() => (carrying = true));
+								}}
+								ondragend={() => {
+									carrying = false;
+									endMove();
+								}}
+							>
+								<GripVertical size={14} strokeWidth={1.75} />
+							</span>
+						{/if}
+					</div>
+				</div>
+			{:else if mounted && (tab || failed)}
+				<button class="plain" type="button" onclick={(e) => onOpen?.(row.id, openHow(e))}>
+					<span class="plain-title">{row.title}</span>
+					<ArrowUpRight size={14} strokeWidth={1.75} />
 				</button>
-				<button
-					type="button"
-					title="Open in new tab"
-					aria-label="Open in new tab"
-					onclick={() => onOpen?.(row.id, true)}
-				>
-					<SquareArrowOutUpRight size={14} strokeWidth={1.75} />
-				</button>
-				<button
-					type="button"
-					title="Open here"
-					aria-label="Open here"
-					onclick={() => onOpen?.(row.id)}
-				>
-					<TextCursor size={14} strokeWidth={1.75} />
-				</button>
-			</div>
+			{/if}
+			{#if up}<ScrollThumb scroller={bodyEl} top={24} />{/if}
 		</div>
-	{:else if mounted && (tab || failed)}
-		<button class="plain" type="button" onclick={() => onOpen?.(row.id)}>
-			<span class="plain-title">{row.title}</span>
-			<ArrowUpRight size={14} strokeWidth={1.75} />
-		</button>
-	{/if}
+	</div>
 </article>
 
 <style>
+	.slot {
+		position: relative;
+		flex-shrink: 0;
+		width: 100%;
+		max-width: var(--row-width);
+		margin: 0 auto;
+	}
+
+	.cat {
+		position: absolute;
+		inset: 0;
+		display: grid;
+		place-content: center;
+		margin: 0;
+		overflow: hidden;
+		font-family: var(--font-mono);
+		font-size: 11px;
+		line-height: 1.15;
+		color: var(--color-ui-muted);
+		user-select: none;
+		animation: dim 160ms ease;
+	}
+
+	.cat.leaving {
+		opacity: 0;
+		transition: opacity 100ms ease;
+	}
+
+	.layer.lifted {
+		position: absolute;
+		inset: 0;
+		z-index: 20;
+	}
+
+	.layer {
+		transition: opacity 110ms ease;
+	}
+
+	.layer.lifted.carrying {
+		opacity: 0.15;
+		pointer-events: none;
+	}
+
+	.scrim {
+		position: absolute;
+		inset: 0;
+		background: rgba(0, 0, 0, 0.45);
+		animation: dim 160ms ease;
+	}
+
+	.scrim.leaving {
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity 150ms ease;
+	}
+
+	@keyframes dim {
+		from {
+			opacity: 0;
+		}
+	}
+
 	.feed-card {
 		position: relative;
 		box-sizing: border-box;
 		width: 100%;
-		max-width: var(--row-width);
-		margin: 0 auto;
 		border-radius: 8px;
 		background: transparent;
 		box-shadow: inset 0 0 0 1px var(--color-border);
 		transition: background 110ms ease;
 	}
 
-	.feed-card:not(.tinted):hover,
-	.feed-card:not(.tinted):focus-within,
-	.feed-card.active:not(.tinted) {
+	.feed-card:not(.tinted, .lifted):hover {
 		background: var(--chip-bg);
 	}
 
@@ -460,6 +705,7 @@
 		justify-content: center;
 		width: 24px;
 		height: 24px;
+		margin-right: -5px;
 		color: var(--color-ui-muted);
 		cursor: grab;
 	}
@@ -697,5 +943,93 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.feed-card.lifted {
+		position: absolute;
+		isolation: isolate;
+		background: var(--color-surface);
+	}
+
+	.feed-card.up {
+		display: flex;
+		flex-direction: column;
+		border-radius: 20px;
+		box-shadow: none;
+	}
+
+	.feed-card.lifted::before,
+	.feed-card.lifted::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		border-radius: inherit;
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity 150ms ease;
+	}
+
+	.feed-card.lifted:not(.tinted)::before {
+		background: var(--chip-bg-hover);
+	}
+
+	.feed-card.lifted::after {
+		box-shadow: var(--menu-shadow);
+	}
+
+	.feed-card.up::before,
+	.feed-card.up::after {
+		opacity: 1;
+		animation: dim 150ms ease;
+	}
+
+	.feed-card.up .body {
+		padding-top: 24px;
+		flex: 0 1 auto;
+		min-height: 110px;
+		overflow-y: auto;
+		scrollbar-width: none;
+		cursor: text;
+	}
+
+	.feed-card.lifted.tinted {
+		background: linear-gradient(
+				hsl(var(--tag-h, 0) var(--tag-s, 0%) var(--tag-bg-l, 90%) / var(--area-alpha, 0.4)),
+				hsl(var(--tag-h, 0) var(--tag-s, 0%) var(--tag-bg-l, 90%) / var(--area-alpha, 0.4))
+			)
+			var(--color-surface);
+	}
+
+	.feed-card.up .foot {
+		flex-shrink: 0;
+		height: 52px;
+		padding: 0 24px 22px 30px;
+	}
+
+	.up .body :global(.doc-editor) {
+		--editor-font-size: 15px !important;
+	}
+
+	.up .body :global(.doc-editor.flow > .editor) {
+		color: var(--color-text-primary);
+	}
+
+	.up .body :global(.doc-editor.flow > .editor > .block-list) {
+		padding-inline: 30px;
+	}
+
+	.up .body :global(.doc-editor.flow .hero-inner) {
+		padding-inline: 30px 24px;
+	}
+
+	.up .body :global(.doc-editor.flow .title-ghost),
+	.up .body :global(.doc-editor.flow .title-input) {
+		font-size: 18px;
+		line-height: 25px;
+	}
+
+	.feed-card.up .check {
+		top: 29px;
+		left: 30px;
 	}
 </style>

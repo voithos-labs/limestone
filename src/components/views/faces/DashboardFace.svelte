@@ -9,7 +9,7 @@
 	import { foldersHidden as foldersHiddenSetting } from '#lib/models/Settings.svelte.js';
 	import { fieldLabel, fieldSections } from '#lib/views/fieldValue.js';
 	import { getFieldIcon } from '#lib/views/filterDisplay.js';
-	import { stripMd } from '#lib/views/FaceRows.svelte.js';
+	import { openHow, stripMd } from '#lib/views/FaceRows.svelte.js';
 	import { getSource, onSourceReconciled } from '#lib/models/Source.js';
 	import Folder, { folderIdPath, folderIdSource } from '#lib/models/Folder.js';
 	import MarkdownHandle from '#lib/models/MarkdownHandle.js';
@@ -511,7 +511,7 @@
 							type="button"
 							title="Edit index.md"
 							aria-label="Edit index.md"
-							onclick={() => about && onOpenRow?.(about.id)}
+							onclick={(e) => about && onOpenRow?.(about.id, openHow(e))}
 						>
 							<Pencil size={13} strokeWidth={1.75} />
 						</button>
