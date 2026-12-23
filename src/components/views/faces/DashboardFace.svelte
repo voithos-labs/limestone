@@ -617,7 +617,7 @@
 	}
 
 	:global(.view-body:has(.one-cover)) .side {
-		top: 252px;
+		top: calc(254px - var(--cover-gap));
 		max-height: calc(100vh - 319px);
 	}
 

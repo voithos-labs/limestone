@@ -1,3 +1,7 @@
+<script lang="ts" module>
+	const tints = new Map<string, { ink: string; toolInk: string; dim: number }>();
+</script>
+
 <script lang="ts">
 	import SyncMark from '../ui/SyncMark.svelte';
 	import { reportError, toasts } from '#lib/overlays.svelte.js';
@@ -19,6 +23,7 @@
 	import { addSourceRequest } from '#lib/overlays.svelte.js';
 	import { folderNameProblem } from '#lib/util/paths.js';
 	import { onMount, onDestroy, tick, untrack } from 'svelte';
+	import ProjectsFace from '../views/faces/ProjectsFace.svelte';
 	import { backPlace, forwardPlace } from '../editor/tabPlaces.js';
 	import { isoDay, parseDay, startOfDay } from '#lib/views/journalDays.svelte.js';
 	import { v4 as uuidv4 } from 'uuid';
@@ -56,8 +61,8 @@
 	import DocumentEditor from '../editor/DocumentEditor.svelte';
 	import FeedFace from '../views/faces/FeedFace.svelte';
 	import { Crop, FilePlus, FolderPlus, ImageUp, Settings, SquareCheck, X } from '@lucide/svelte';
+	import { globalCoverUrl } from '#lib/services/assets.js';
 	import { readInk } from '#lib/util/coverInk.js';
-	import { appDataDir } from '@tauri-apps/api/path';
 	import { fabContextMenu } from '../views/NewFab.svelte';
 	import { createInView } from '#lib/views/FaceRows.svelte.js';
 
@@ -72,7 +77,13 @@
 		view.faces.find((f) => f.id === view.state.active_face_id) ?? view.faces[0]
 	);
 
-	type Step = { face: string; day: string | null; doc?: string | null; title?: string };
+	type Step = {
+		face: string;
+		day: string | null;
+		folder?: string | null;
+		doc?: string | null;
+		title?: string;
+	};
 
 	let openDocId: string | null = $state(
 		untrack(() => (tab?.state.open_doc as string | undefined) ?? null)
@@ -145,12 +156,18 @@
 		return {
 			face: activeFace?.id ?? '',
 			day: day && day !== todayIso() ? day : null,
+			folder: view.subfolder,
 			doc: openDocId
 		};
 	});
 
 	function sameStep(a: Step, b: Step): boolean {
-		return a.face === b.face && a.day === b.day && (a.doc ?? null) === (b.doc ?? null);
+		return (
+			a.face === b.face &&
+			a.day === b.day &&
+			(a.folder ?? null) === (b.folder ?? null) &&
+			(a.doc ?? null) === (b.doc ?? null)
+		);
 	}
 
 	const savedSteps = untrack(() => tab?.state.steps) as
@@ -189,6 +206,7 @@
 		stepping = !sameStep(step, place);
 		view.state.active_face_id = face.id;
 		if (face.type === 'journal') face.config.selected_day = step.day ?? todayIso();
+		view.state.folder = step.folder ?? undefined;
 		openDocId = step.doc ?? null;
 	}
 
@@ -218,7 +236,8 @@
 		const face = view.faces.find((f) => f.id === step.face);
 		if (!face) return 'the previous face';
 		if (step.doc && step.doc !== place.doc) return step.title || 'the note';
-		if (!step.doc && place.doc) return view.slug;
+		if ((!step.doc && place.doc) || (step.folder ?? null) !== (place.folder ?? null))
+			return step.folder ? folderIdPath(step.folder).split('/').pop()! : view.slug;
 		if (face.type !== 'journal' || step.face !== place.face) return face.label;
 		const day = step.day ? parseDay(step.day) : null;
 		return day
@@ -568,7 +587,7 @@
 	);
 
 	async function coverUrlFor(ref: string): Promise<string> {
-		if (!coverSourceId) return convertFileSrc(ref, 'appasset');
+		if (!coverSourceId) return globalCoverUrl(ref);
 		const source = await getSource(coverSourceId);
 		return convertFileSrc(`${source.path}/${ref}`);
 	}
@@ -700,36 +719,21 @@
 	let dim = $state(0);
 
 	$effect(() => {
-		const ref = covered && coverGeo.ref;
-		const url = coverUrl;
-		probe = null;
-		if (!ref) return;
-		let stale = false;
-		const src = coverSourceId
-			? Promise.resolve(url)
-			: appDataDir().then((dir) => convertFileSrc(`${dir}/assets/${ref}`));
-		void src
-			.then(async (s) => {
-				const img = new Image();
-				img.crossOrigin = 'anonymous';
-				img.src = s;
-				await img.decode();
-				if (!stale) probe = img;
-			})
-			.catch((e) => console.error('cover brightness unread', e));
-		return () => (stale = true);
-	});
-
-	$effect(() => {
 		const { x, y, z } = coverGeo;
 		const img = probe;
+		const surface = bodyEl ? getComputedStyle(bodyEl).getPropertyValue('--color-surface') : '';
+		const key = [coverUrl, x, y, z, surface].join(' ');
+		const known = tints.get(key);
+		if (known) {
+			({ ink, toolInk, dim } = known);
+			return;
+		}
 		if (!img || !bodyEl) {
 			ink = '';
 			toolInk = '';
 			dim = 0;
 			return;
 		}
-		const surface = getComputedStyle(bodyEl).getPropertyValue('--color-surface');
 		const reads = [1000, 600, 1600, 2400].map((w) =>
 			readInk(img, new DOMRect(0, 0, w, 198), new DOMRect(0, 0, w, 55), x, y, z, 4.5, surface)
 		);
@@ -738,6 +742,7 @@
 		toolInk = dim
 			? ink
 			: readInk(img, new DOMRect(0, 0, 1000, 198), corner, x, y, z, 3, surface).best;
+		tints.set(key, { ink, toolInk, dim });
 	});
 
 	async function newDoc(todo: boolean) {
@@ -945,6 +950,7 @@
 							x={coverGeo.x}
 							y={coverGeo.y}
 							z={coverGeo.z}
+							bind:loaded={probe}
 							bind:adjusting
 							onSave={(x, y, z) => (view.cover = buildCover(coverGeo.ref, x, y, z))}
 						/>
@@ -1085,6 +1091,14 @@
 								: undefined}
 							onMakeProject={(id, name) => openProjectSetup(editor, { id, name }, tab)}
 						/>
+					{:else if activeFace?.type === 'projects'}
+						<ProjectsFace
+							bind:this={faceView}
+							{view}
+							canAdd={canAdd && unitKind === 'folder'}
+							{onOpenRow}
+							{onOpenUnit}
+						/>
 					{:else if activeFace}
 						<ListFace
 							bind:this={faceView}
@@ -1182,7 +1196,8 @@
 	}
 
 	.view-body.covered {
-		margin: 2px;
+		--cover-gap: 4px;
+		margin: var(--cover-gap);
 		border-radius: 6px;
 	}
 
@@ -1257,7 +1272,7 @@
 		top: 0;
 		z-index: 9;
 		flex-shrink: 0;
-		height: 198px;
+		height: calc(200px - var(--cover-gap));
 		margin-bottom: -200px;
 		border-radius: 6px;
 		overflow: hidden;
@@ -1277,7 +1292,7 @@
 		}
 
 		.one-cover {
-			--corner: clamp(8px, (126px - (100cqw - var(--page-width)) / 2) * 1000, 28px);
+			--corner: clamp(8px, (126px - (100cqw - var(--row-width)) / 2) * 1000, 28px);
 		}
 	}
 

@@ -17,9 +17,6 @@
 	} from '@lucide/svelte';
 	import { onMount } from 'svelte';
 
-	import { convertFileSrc } from '@tauri-apps/api/core';
-	import { appDataDir } from '@tauri-apps/api/path';
-
 	import type EditorState from '#lib/models/EditorState.svelte.js';
 	import { TabState } from '#lib/models/EditorState.svelte.js';
 	import type { SettingsState } from '#lib/models/Settings.svelte.js';
@@ -36,6 +33,7 @@
 
 	import { getViewIcon } from '#lib/views/filterDisplay.js';
 	import { openProjectSetup } from '#lib/views/project.svelte.js';
+	import { globalCoverUrl } from '#lib/services/assets.js';
 	import { readInk } from '#lib/util/coverInk.js';
 	import NoteBar from '../views/NoteBar.svelte';
 	import MasonryFace from '../views/faces/MasonryFace.svelte';
@@ -60,7 +58,7 @@
 	const cover = $derived(parseCover(coverRef));
 	let coverBroken = $state('');
 	const coverUrl = $derived(
-		cover.ref && cover.ref !== coverBroken ? convertFileSrc(cover.ref, 'appasset') : ''
+		cover.ref && cover.ref !== coverBroken ? globalCoverUrl(cover.ref) : ''
 	);
 	const coverFull = $derived(!!coverUrl && (settings.get<boolean>('home.cover_full') ?? false));
 	let adjusting = $state(false);
@@ -74,26 +72,6 @@
 	let nearTop = $state(false);
 
 	$effect(() => {
-		const ref = coverUrl && cover.ref;
-		probe = null;
-		ink = '';
-		dim = 0;
-		toolInk = '';
-		if (!ref) return;
-		let stale = false;
-		void appDataDir()
-			.then(async (dir) => {
-				const img = new Image();
-				img.crossOrigin = 'anonymous';
-				img.src = convertFileSrc(`${dir}/assets/${ref}`);
-				await img.decode();
-				if (!stale) probe = img;
-			})
-			.catch((e) => console.error('cover brightness unread', e));
-		return () => (stale = true);
-	});
-
-	$effect(() => {
 		void [homeWidth, homeHeight, coverFull, header];
 		const { x, y, z } = cover;
 		const box = homeEl?.querySelector('.banner')?.getBoundingClientRect();
@@ -101,7 +79,13 @@
 			.map((el) => el.getBoundingClientRect())
 			.filter((b) => b.width);
 		const tools = homeEl?.querySelector('.tools')?.getBoundingClientRect();
-		if (!probe || !box || !tools) return;
+		if (!probe) {
+			ink = '';
+			dim = 0;
+			toolInk = '';
+			return;
+		}
+		if (!box || !tools) return;
 		const surface = getComputedStyle(homeEl!).getPropertyValue('--color-surface');
 		const corner = readInk(probe, box, tools, x, y, z, 3, surface).best;
 		if (!parts.length) {
@@ -203,6 +187,7 @@
 			y={cover.y}
 			z={cover.z}
 			bind:adjusting
+			bind:loaded={probe}
 			onSave={(x, y, z) => setHome('cover', buildCover(cover.ref, x, y, z))}
 			onError={() => (coverBroken = cover.ref)}
 		/>
@@ -344,12 +329,13 @@
 <style>
 	.home {
 		--box: 52px;
-		--box-top: 172px;
+		--cover-gap: 4px;
+		--box-top: calc(174px - var(--cover-gap));
 		--find: calc(var(--box) + 10px);
 		--bar: min(662px, 100%);
 		position: relative;
-		height: calc(100% - 4px);
-		margin: 2px;
+		height: calc(100% - 2 * var(--cover-gap));
+		margin: var(--cover-gap);
 		border-radius: 6px;
 		overflow: hidden;
 		font-family: var(--font-ui);
@@ -399,8 +385,8 @@
 
 	.tools {
 		position: absolute;
-		top: 11px;
-		right: 14px;
+		top: calc(13px - var(--cover-gap));
+		right: calc(16px - var(--cover-gap));
 		z-index: 1;
 		display: flex;
 	}
@@ -479,7 +465,7 @@
 
 	.inner.covered .masthead {
 		flex-shrink: 0;
-		height: calc(var(--box-top) - 64px);
+		height: 108px;
 	}
 
 	.cat {
@@ -509,7 +495,7 @@
 		gap: 12px;
 		max-width: var(--view-max-width, 1000px);
 		margin: 0 auto;
-		padding: 64px 24px 48px;
+		padding: calc(66px - var(--cover-gap)) 24px 48px;
 	}
 
 	.notes {

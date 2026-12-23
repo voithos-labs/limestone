@@ -29,6 +29,34 @@ export function formatDateCompact(input: string | number | Date | null | undefin
 	return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+export function dayHeading(iso: string): { label: string; sub: string } {
+	const [y, m, d] = iso.split('-').map(Number);
+	const date = new Date(y, m - 1, d);
+	const now = new Date();
+	const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+	const away = Math.round((date.getTime() - today.getTime()) / 86400000);
+	const plain = date.toLocaleDateString(undefined, {
+		month: 'short',
+		day: 'numeric',
+		year: y === now.getFullYear() ? undefined : 'numeric'
+	});
+	const relative = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+	if (Math.abs(away) <= 1) {
+		const word = relative.format(away, 'day');
+		return { label: word.charAt(0).toUpperCase() + word.slice(1), sub: plain };
+	}
+	if (away > 1 && away < 7)
+		return { label: date.toLocaleDateString(undefined, { weekday: 'long' }), sub: plain };
+	const weeks = Math.round(away / 7);
+	const sub =
+		away < 0 && away > -7
+			? relative.format(away, 'day')
+			: Math.abs(weeks) <= 4
+				? relative.format(weeks, 'week')
+				: '';
+	return { label: plain, sub };
+}
+
 export function stampTitle(d = new Date()): string {
 	const two = (n: number) => String(n).padStart(2, '0');
 	return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}`;

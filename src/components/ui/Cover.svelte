@@ -1,3 +1,7 @@
+<script lang="ts" module>
+	const seen = new Set<string>();
+</script>
+
 <script lang="ts">
 	import { Check, RotateCcw, X } from '@lucide/svelte';
 	import { untrack } from 'svelte';
@@ -11,7 +15,7 @@
 		y,
 		z,
 		adjusting = $bindable(false),
-		ready = $bindable(false),
+		loaded = $bindable(null),
 		onSave,
 		onError
 	}: {
@@ -20,10 +24,16 @@
 		y: number;
 		z: number;
 		adjusting?: boolean;
-		ready?: boolean;
+		loaded?: HTMLImageElement | null;
 		onSave: (x: number, y: number, z: number) => void;
 		onError?: () => void;
 	} = $props();
+
+	const fade = $derived(!seen.has(url));
+	$effect(() => {
+		const shownUrl = url;
+		if (loaded) return () => seen.add(shownUrl);
+	});
 
 	let frameEl: HTMLElement | null = $state(null);
 	let imgEl: HTMLImageElement | null = $state(null);
@@ -42,12 +52,19 @@
 		});
 	});
 
+	async function settle(img: HTMLImageElement) {
+		const from = url;
+		await img.decode().catch(() => {});
+		if (from === url && img.isConnected && img.naturalWidth > 0) loaded = img;
+	}
+
 	let lastUrl = '';
 	$effect(() => {
 		if (url === lastUrl) return;
 		if (lastUrl) adjusting = false;
 		lastUrl = url;
-		ready = !!imgEl?.complete && imgEl.naturalWidth > 0;
+		loaded = null;
+		if (imgEl?.complete && imgEl.naturalWidth > 0) void settle(imgEl);
 	});
 
 	const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -151,14 +168,16 @@
 
 <div class="frame" bind:this={frameEl}>
 	<img
-		class:ready
+		class:ready={!!loaded}
+		class:fade
+		crossorigin="anonymous"
 		src={url}
 		alt=""
 		draggable="false"
 		bind:this={imgEl}
-		onload={() => (ready = true)}
+		onload={(e) => settle(e.currentTarget as HTMLImageElement)}
 		onerror={() => {
-			ready = false;
+			loaded = null;
 			adjusting = false;
 			onError?.();
 		}}
@@ -221,8 +240,11 @@
 		height: 100%;
 		object-fit: cover;
 		opacity: 0;
-		transition: opacity 160ms ease;
 		user-select: none;
+	}
+
+	img.fade {
+		transition: opacity 160ms ease;
 	}
 
 	img.ready {

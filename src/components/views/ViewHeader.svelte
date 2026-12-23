@@ -42,6 +42,7 @@
 		ArrowUpAZ,
 		ArrowDownAZ,
 		GripVertical,
+		GitBranch,
 		Globe,
 		ChevronRight,
 		SquareArrowOutUpRight,
@@ -76,6 +77,7 @@
 		canNote = false,
 		noteScope = null,
 		dayBox = $bindable(null),
+		place,
 		onFiled
 	}: {
 		view: View;
@@ -94,8 +96,17 @@
 		canNote?: boolean;
 		noteScope?: FilterNode | null;
 		dayBox?: HTMLElement | null;
+		place?: HeaderPlace;
 		onFiled?: () => unknown;
 	} = $props();
+
+	type HeaderPlace = {
+		icon: typeof Funnel;
+		trail: { id: string; slug: string; repo?: boolean }[];
+		toggle?: { label: string; icon: typeof Funnel; on: boolean; run: () => void };
+		tools: { label: string; icon: typeof Funnel; run: (anchor: HTMLElement) => void }[];
+		onMoved?: () => unknown;
+	};
 
 	type NavStep = { label: string; go: () => void };
 	const navBack = $derived(nav?.back);
@@ -150,7 +161,11 @@
 
 	// ── Fields (columns shown in the active face; a journal's body is the face) ───
 	const fieldTarget = $derived(
-		activeFace?.type === 'journal' ? (activeFace.body ?? activeFace) : activeFace
+		activeFace?.type === 'journal'
+			? (activeFace.body ?? activeFace)
+			: activeFace?.type === 'projects'
+				? undefined
+				: activeFace
 	);
 	let fieldsEl: HTMLButtonElement | null = $state(null);
 	let fieldsOpen = $state(false);
@@ -235,7 +250,7 @@
 		const kinds: ViewFieldType[] =
 			groupTarget?.type === 'kanban'
 				? ['select', 'boolean']
-				: ['select', 'multiselect', 'boolean', 'folder'];
+				: ['select', 'multiselect', 'boolean', 'folder', 'date', 'created_at', 'updated_at'];
 		const fields = fieldMenuEntries(view.fields.filter((f: ViewField) => kinds.includes(f.type)));
 		return groupTarget?.type === 'kanban'
 			? fields
@@ -289,7 +304,11 @@
 
 	// ── Sort: lives with the filters, it's the same question (what rows, in what order) ──
 	const sortTarget = $derived(
-		activeFace?.type === 'journal' ? (activeFace.body ?? null) : (activeFace ?? null)
+		activeFace?.type === 'journal'
+			? (activeFace.body ?? null)
+			: activeFace?.type === 'projects'
+				? null
+				: (activeFace ?? null)
 	);
 	const sortKeys = $derived(sortTarget?.sort ?? []);
 	let sortEl: HTMLButtonElement | null = $state(null);
@@ -465,7 +484,7 @@
 		const p = isMove(e) ? readMove(e) : null;
 		if (!p || !canMoveInto(id, p)) return;
 		e.preventDefault();
-		void moveInto(id, p);
+		void moveInto(id, p).then((moved) => moved && place?.onMoved?.());
 	}
 
 	const slugEmpty = $derived(!sanitizeName(slugDraft));
@@ -544,8 +563,38 @@
 	const syncSource = $derived(view.unit?.startsWith('folder:') ? folderIdSource(view.unit) : null);
 </script>
 
+{#snippet placeTrail(p: HeaderPlace)}
+	{@const PlaceIcon = p.icon}
+	<span class="place-icon"><PlaceIcon size={16} strokeWidth={1.75} /></span>
+	{#if p.trail.length > 1}
+		<span class="crumbs above">
+			{#each p.trail.slice(0, -1) as c (c.id)}
+				<button
+					class="crumb"
+					class:over={overCrumb === c.id}
+					type="button"
+					onclick={() => onOpenUnit?.(c.id, c.slug)}
+					use:ctxMenu={crumbMenu(c.id, c.slug)}
+					ondragover={(e) => onCrumbDragOver(e, c.id)}
+					ondragleave={() => overCrumb === c.id && (overCrumb = null)}
+					ondrop={(e) => onCrumbDrop(e, c.id)}
+				>
+					{c.slug}
+				</button>
+				<ChevronRight size={15} strokeWidth={2} class="crumb-sep" />
+			{/each}
+		</span>
+	{/if}
+	{#each p.trail.slice(-1) as c (c.id)}
+		{#if c.repo}<GitBranch size={14} strokeWidth={1.75} class="crumb-sep" />{/if}
+		<span class="crumb current">{c.slug}</span>
+	{/each}
+{/snippet}
+
 {#snippet titleBlock()}
-	{#if view.builtin}
+	{#if place}
+		{@render placeTrail(place)}
+	{:else if view.builtin}
 		{@const UnitIcon = getUnitIcon(view.unit ?? '')}
 		<span class="title-chip"><UnitIcon size={15} strokeWidth={2} />{view.slug}</span>
 	{:else}
@@ -1000,21 +1049,38 @@
 		</div>
 		{#if docTitle === undefined}
 			<div class="one-faces">
-				<FaceSwitcher
-					bind:this={switcher}
-					{optionsEl}
-					{view}
-					face={activeFace}
-					room={rowW}
-					title={view.slug}
-					options={faceOptions}
-				>
-					{#snippet middle()}
-						{#if quickField && activeFace?.type !== 'journal' && activeFace?.type !== 'doc'}
-							<QuickFilterBar bind:this={quickBar} {view} face={activeFace} field={quickField} />
-						{/if}
-					{/snippet}
-				</FaceSwitcher>
+				{#if place}
+					{#if place.toggle}
+						{@const t = place.toggle}
+						<button
+							class="place-tab"
+							class:on={t.on}
+							type="button"
+							title={t.label}
+							aria-label="Include subfolders"
+							aria-pressed={t.on}
+							onclick={t.run}
+						>
+							<t.icon size={16} strokeWidth={1.75} />
+						</button>
+					{/if}
+				{:else}
+					<FaceSwitcher
+						bind:this={switcher}
+						{optionsEl}
+						{view}
+						face={activeFace}
+						room={rowW}
+						title={view.slug}
+						options={faceOptions}
+					>
+						{#snippet middle()}
+							{#if quickField && !['journal', 'doc', 'projects'].includes(activeFace?.type ?? '')}
+								<QuickFilterBar bind:this={quickBar} {view} face={activeFace} field={quickField} />
+							{/if}
+						{/snippet}
+					</FaceSwitcher>
+				{/if}
 			</div>
 		{/if}
 	</div>
@@ -1050,17 +1116,31 @@
 			{/if}
 		</div>
 		<div class="layout-pill" class:solid={covered || lifted}>
-			<button
-				class="funnel"
-				type="button"
-				title="Layout options"
-				aria-label="Layout options"
-				bind:this={optionsEl}
-				onclick={() => switcher?.toggleOptions()}
-			>
-				<SlidersHorizontal size={16} strokeWidth={1.75} />
-			</button>
-			{@render funnel()}
+			{#if place}
+				{#each place.tools as t (t.label)}
+					<button
+						class="funnel"
+						type="button"
+						title={t.label}
+						aria-label={t.label}
+						onclick={(e) => t.run(e.currentTarget)}
+					>
+						<t.icon size={16} strokeWidth={1.75} />
+					</button>
+				{/each}
+			{:else}
+				<button
+					class="funnel"
+					type="button"
+					title="Layout options"
+					aria-label="Layout options"
+					bind:this={optionsEl}
+					onclick={() => switcher?.toggleOptions()}
+				>
+					<SlidersHorizontal size={16} strokeWidth={1.75} />
+				</button>
+				{#if activeFace?.type !== 'projects'}{@render funnel()}{/if}
+			{/if}
 		</div>
 	</div>
 	{@render filtersPanel()}
@@ -1106,7 +1186,7 @@
 	}
 
 	.one.covered:not(.docked) {
-		top: -2px;
+		top: calc(-1 * var(--cover-gap));
 		background: transparent;
 		border-color: transparent;
 	}
@@ -1124,11 +1204,15 @@
 	}
 
 	.covered > .side {
-		padding-left: 22px;
+		padding-left: calc(24px - var(--cover-gap));
 	}
 
 	.covered > .side.end {
-		padding: 0 12px 0 0;
+		padding: 0 calc(14px - var(--cover-gap)) 0 0;
+	}
+
+	.one > .side:not(.end) {
+		padding-right: 14px;
 	}
 
 	.one-row {
@@ -1196,7 +1280,7 @@
 	}
 
 	.one-note.covered {
-		top: 176px;
+		top: calc(178px - var(--cover-gap));
 		margin-top: 123px;
 	}
 
@@ -1280,6 +1364,40 @@
 		gap: 10px;
 		min-width: 0;
 	}
+	.place-icon {
+		display: inline-flex;
+		flex-shrink: 0;
+		margin-right: 3px;
+		color: var(--color-ui-muted);
+	}
+
+	.place-tab {
+		display: grid;
+		place-items: center;
+		flex-shrink: 0;
+		width: 40px;
+		height: 28px;
+		padding: 0;
+		border: none;
+		border-radius: 999px;
+		background: transparent;
+		color: var(--color-ui-muted);
+		cursor: pointer;
+	}
+
+	.place-tab:hover,
+	.place-tab.on {
+		color: var(--color-text-primary);
+	}
+
+	.place-tab.on {
+		background: var(--chip-bg-hover);
+	}
+
+	.one-faces:has(> .place-tab) {
+		flex-shrink: 0;
+	}
+
 	.one-faces:has(> :global(.face-switch)) {
 		flex-shrink: 0;
 	}

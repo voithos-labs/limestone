@@ -117,6 +117,7 @@ pub fn run() {
                 .status(200)
                 .header("Content-Type", mime)
                 .header("Cache-Control", "public, max-age=31536000, immutable")
+                .header("Access-Control-Allow-Origin", "*")
                 .body(bytes)
                 .unwrap()
         })

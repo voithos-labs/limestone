@@ -69,7 +69,16 @@ import { resolveRelativeDate, wallClockToMs } from '#lib/views/dateFormat.js';
 import { appSettings, foldersHidden } from '#lib/models/Settings.svelte.js';
 
 export type ViewFaceType =
-	'list' | 'masonry' | 'feed' | 'dashboard' | 'doc' | 'kanban' | 'calendar' | 'pinned' | 'journal';
+	| 'list'
+	| 'masonry'
+	| 'feed'
+	| 'dashboard'
+	| 'projects'
+	| 'doc'
+	| 'kanban'
+	| 'calendar'
+	| 'pinned'
+	| 'journal';
 
 interface ViewFaceJSON {
 	id: string;
@@ -87,6 +96,7 @@ const FACE_TYPE_LABEL: Record<ViewFaceType, string> = {
 	masonry: 'Masonry',
 	feed: 'Feed',
 	dashboard: 'Dashboard',
+	projects: 'Projects',
 	doc: 'Document',
 	kanban: 'Board',
 	calendar: 'Calendar',
@@ -962,6 +972,17 @@ function compileFilter(filter: FilterNode | null, fields: ViewField[]): Compiled
 	return compileNode(filter, fieldsById);
 }
 
+export function dateGroupSort(face: ViewFace, fields: ViewField[]): SortKey | null {
+	const f = fields.find((x) => x.id === face.config.group_by);
+	if (!f || !['date', 'created_at', 'updated_at'].includes(f.type)) return null;
+	const set = face.sort.find((k) => k.field_id === f.id)?.direction;
+	return {
+		field_id: f.id,
+		direction: set ?? (f.type === 'date' ? 'asc' : 'desc'),
+		nulls: 'last'
+	};
+}
+
 function compileSort(sort: SortKey[], fields: ViewField[]): string {
 	const fieldsById = new Map(fields.map((f) => [f.id, f]));
 	const terms: string[] = [];
@@ -1747,7 +1768,9 @@ class View {
 			params.push(...idsIn);
 		}
 
-		const sort = opts?.face?.sort ?? [];
+		const lead = opts?.face && dateGroupSort(opts.face, this.fields);
+		const rest = opts?.face?.sort ?? [];
+		const sort = lead ? [lead, ...rest.filter((k) => k.field_id !== lead.field_id)] : rest;
 		const orderBy = sort.length ? compileSort(sort, this.fields) : '';
 
 		let sql = `SELECT d.id, d.title, d.rel_path, d.created_at, d.updated_at, d.deleted_at, d.properties, d.source_id,

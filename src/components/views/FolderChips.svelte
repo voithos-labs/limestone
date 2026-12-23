@@ -22,6 +22,8 @@
 	import { contextMenu, ctxMenu, type CtxEntry } from '#lib/overlays.svelte.js';
 	import { folderNameProblem, nameGuard } from '#lib/util/paths.js';
 	import { mark } from '#lib/overlays.svelte.js';
+	import { hashColor } from '#lib/views/fieldValue.js';
+	import type { Snippet } from 'svelte';
 	import { revealItemInDir } from '@tauri-apps/plugin-opener';
 	import {
 		startMove,
@@ -49,7 +51,8 @@
 		selected = $bindable(null),
 		owner,
 		cards = false,
-		list = false
+		list = false,
+		detail
 	}: {
 		folders: F[];
 		projects?: Map<string, { emoji: string; cover?: CoverArt }>;
@@ -65,7 +68,10 @@
 		owner?: string;
 		cards?: boolean;
 		list?: boolean;
+		detail?: Snippet<[F]>;
 	} = $props();
+
+	const oneClick = $derived(list || !!detail);
 
 	function isRoot(id: string): boolean {
 		const path = folderIdPath(id);
@@ -289,10 +295,10 @@
 
 <svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeyDown} />
 
-<div class="folders" class:list bind:clientWidth={width}>
+<div class="folders" class:list class:tall={!!detail} bind:clientWidth={width}>
 	{#each shown as f (f.id)}
 		{@const emoji = projects.get(f.id)?.emoji}
-		{@const cover = cards ? projects.get(f.id)?.cover : undefined}
+		{@const cover = cards || detail ? projects.get(f.id)?.cover : undefined}
 		{@const where = whereOf?.(f) ?? ''}
 		{@const root = isRoot(f.id)}
 		<div
@@ -302,7 +308,7 @@
 			class:over={overId === f.id}
 			class:selected={selected === f.id}
 			role="button"
-			tabindex={list ? 0 : -1}
+			tabindex={oneClick ? 0 : -1}
 			draggable={!root && renamingId !== f.id}
 			use:ctxMenu={() => entries(f)}
 			ondragstart={(e) => startMove(e, { kind: 'folder', id: f.id })}
@@ -313,14 +319,17 @@
 			}}
 			ondrop={(e) => onDragDrop(e, f)}
 			onclick={() => {
-				if (!list) selected = f.id;
+				if (!oneClick) selected = f.id;
 				else if (renamingId !== f.id) onOpen(f);
 			}}
-			ondblclick={() => !list && renamingId !== f.id && onOpen(f)}
+			ondblclick={() => !oneClick && renamingId !== f.id && onOpen(f)}
 			onkeydown={(e) => {
-				if (e.key === 'Enter') onOpen(f);
+				if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(f);
 			}}
 		>
+			{#if detail && !cover}
+				<span class="cover plain tag-c{hashColor(f.slug)}"></span>
+			{/if}
 			{#if cover}
 				<span
 					class="cover"
@@ -377,6 +386,7 @@
 					<EllipsisVertical size={14} strokeWidth={1.75} />
 				</button>
 			{/if}
+			{@render detail?.(f)}
 		</div>
 	{/each}
 </div>
@@ -488,6 +498,85 @@
 			rgba(0, 0, 0, 0.65) 70%,
 			#000 100%
 		);
+	}
+
+	.folders.tall {
+		grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
+		gap: 14px;
+	}
+
+	.tall .folder {
+		position: relative;
+		isolation: isolate;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 0;
+		box-sizing: border-box;
+		height: auto;
+		min-height: 206px;
+		padding: 106px 16px 14px;
+		overflow: hidden;
+		border-radius: 10px;
+		background: transparent;
+		box-shadow: inset 0 0 0 1px var(--color-border);
+	}
+
+	.tall .folder:is(:hover, :focus-visible) {
+		background: var(--chip-bg);
+	}
+
+	.tall .folder.over {
+		box-shadow: inset 0 0 0 2px var(--color-accent);
+	}
+
+	.tall .cover {
+		inset: 0 0 auto;
+		height: 84px;
+		-webkit-mask-image: none;
+		mask-image: none;
+	}
+
+	.tall .cover.plain {
+		background: hsl(var(--tag-h) var(--tag-s) var(--tag-bg-l));
+		opacity: 0.55;
+	}
+
+	.tall .emoji,
+	.tall .folder > :global(svg) {
+		position: absolute;
+		top: 66px;
+		left: 13px;
+		box-sizing: border-box;
+		width: 34px;
+		height: 34px;
+		border-radius: 999px;
+		background: var(--color-surface);
+		font-size: 17px;
+		line-height: 34px;
+	}
+
+	.tall .folder > :global(svg) {
+		padding: 9px;
+	}
+
+	.tall .name,
+	.tall .rename {
+		flex: none;
+		margin-bottom: 8px;
+		font-size: 15px;
+		font-weight: 600;
+		line-height: 20px;
+	}
+
+	.tall .count {
+		display: none;
+	}
+
+	.tall .more {
+		position: absolute;
+		top: 8px;
+		right: 8px;
+		background: var(--color-surface);
 	}
 
 	.folder.covered .count {

@@ -70,7 +70,6 @@
 	let dragFrom = $state(0);
 	let dragTo = $state(0);
 	let dragY = $state(0);
-	let justDragged = false;
 	let stopDrag: (() => void) | null = null;
 
 	function armDrag(e: PointerEvent, v: View) {
@@ -93,8 +92,6 @@
 			const to = dragTo;
 			stop();
 			if (!moved) return;
-			justDragged = true;
-			setTimeout(() => (justDragged = false), 0);
 			if (to !== from) void movePin(moved, to);
 		};
 		const key = (ev: KeyboardEvent) => {
@@ -171,6 +168,20 @@
 			.catch(() => (account = null));
 	});
 
+	function press(run: () => void, arm?: (e: PointerEvent) => void) {
+		return {
+			onpointerdown: (e: PointerEvent) => {
+				if (e.button !== 0) return;
+				arm?.(e);
+				run();
+			},
+			onmousedown: (e: MouseEvent) => e.preventDefault(),
+			onclick: (e: MouseEvent) => {
+				if (e.detail === 0) run();
+			}
+		};
+	}
+
 	function show(tab: TabState) {
 		session.activate(editor, true);
 		editor.showPlace(tab);
@@ -197,11 +208,8 @@
 		style:transform={i >= 0 ? shift(v, i) : undefined}
 		title={v.slug}
 		tabindex="-1"
-		onpointerdown={i >= 0 ? (e) => armDrag(e, v) : undefined}
 		use:ctxMenu={() => projectMenu(v)}
-		onclick={() => {
-			if (!justDragged) show(TabState.forView(v));
-		}}
+		{...press(() => show(TabState.forView(v)), i >= 0 ? (e) => armDrag(e, v) : undefined)}
 	>
 		{#if v.emoji}<span class="emoji">{v.emoji}</span>{:else}<Icon size={16} />{/if}
 	</button>
@@ -218,7 +226,7 @@
 			class:active={shown === 'home'}
 			title="Home"
 			tabindex="-1"
-			onclick={() => show(TabState.forHome())}
+			{...press(() => show(TabState.forHome()))}
 		>
 			<LayoutGridCircles size={16} />
 			{#if shown === 'home'}<span class="notch"></span>{/if}
@@ -228,7 +236,7 @@
 			class:active={shown === 'shared'}
 			title="Shared"
 			tabindex="-1"
-			onclick={() => show(TabState.forShared())}
+			{...press(() => show(TabState.forShared()))}
 		>
 			<Users size={16} />
 		</button>
@@ -255,7 +263,7 @@
 			class:active={editor.isTabFocused({ kind: 'account' })}
 			title={account ? name || account.email : 'Account'}
 			tabindex="-1"
-			onclick={() => openPage('account')}
+			{...press(() => openPage('account'))}
 		>
 			{#if account}
 				<Avatar seed={account.id} name={name || account.email} size={22} />
@@ -268,7 +276,7 @@
 			class:active={editor.isTabFocused({ kind: 'sources' })}
 			title="Sources"
 			tabindex="-1"
-			onclick={() => openPage('sources')}
+			{...press(() => openPage('sources'))}
 		>
 			<FolderInput size={16} />
 		</button>
@@ -277,7 +285,7 @@
 			class:active={editor.isTabFocused({ kind: 'settings' })}
 			title="Settings"
 			tabindex="-1"
-			onclick={() => openPage('settings')}
+			{...press(() => openPage('settings'))}
 		>
 			<Settings size={16} />
 		</button>
@@ -410,14 +418,14 @@
 		height: 64px;
 		background: var(--color-surface);
 		clip-path: path(
-			'M0 11.67 H2 A5 5 0 0 0 4.5 16 A5 5 0 0 1 7 20.33 V43.67 A5 5 0 0 1 4.5 48 A5 5 0 0 0 2 52.33 H0 Z'
+			'M0 11.67 H4 A5 5 0 0 0 6.5 16 A5 5 0 0 1 9 20.33 V43.67 A5 5 0 0 1 6.5 48 A5 5 0 0 0 4 52.33 H0 Z'
 		);
 		pointer-events: none;
 	}
 
-	:global(.app-layout:has(.content-area:first-of-type .home .banner)) .notch {
+	/* :global(.app-layout:has(.content-area:first-of-type .home .banner)) .notch {
 		display: block;
-	}
+	} */
 
 	.item.add {
 		color: var(--color-ui-dulled);

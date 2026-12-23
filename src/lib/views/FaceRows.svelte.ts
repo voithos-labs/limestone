@@ -12,6 +12,7 @@ import View, {
 	type MemberRow,
 	type SortKey,
 	type ViewField,
+	dateGroupSort,
 	describeBulkFailure,
 	isBuiltinUnit,
 	isLeafActive,
@@ -159,6 +160,7 @@ export class FaceRows {
 			nodeSig(face.additive_filter),
 			scope ? nodeSig(scope) : '',
 			sortSig(face.sort),
+			dateGroupSort(face, view.fields)?.field_id ?? '',
 			((face.config.order as string[] | undefined) ?? []).join(','),
 			this.query
 		].join('#');
@@ -375,7 +377,12 @@ export class FaceRows {
 	// a field the view filters or sorts on changes membership or order, so reload after
 	fieldAffectsView(fieldId: string): boolean {
 		const ids = this.readers(fieldId);
-		return this.fieldFiltersView(fieldId) || this.face().sort.some((s) => ids.includes(s.field_id));
+		const face = this.face();
+		return (
+			this.fieldFiltersView(fieldId) ||
+			face.sort.some((s) => ids.includes(s.field_id)) ||
+			dateGroupSort(face, this.view().fields)?.field_id === fieldId
+		);
 	}
 
 	// the rows as the reader dragged them; the face's owner persists the order
@@ -1175,7 +1182,7 @@ class History {
 	}
 }
 
-export type Place = { label: string; emoji?: string; synced?: string };
+export type Place = { label: string; emoji?: string; synced?: string; project?: boolean };
 
 export class RowPlaces {
 	private projects: Map<string, Place> = $state(new Map());
@@ -1192,7 +1199,10 @@ export class RowPlaces {
 					this.projects = new Map(
 						all
 							.filter((v) => v.unit?.startsWith('folder:'))
-							.map((v) => [v.unit as string, { label: v.slug, emoji: v.emoji || undefined }])
+							.map((v) => [
+								v.unit as string,
+								{ label: v.slug, emoji: v.emoji || undefined, project: true }
+							])
 					);
 				})
 				.catch((e) => console.error('projects unread', e));

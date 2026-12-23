@@ -18,6 +18,7 @@
 		GalleryVertical,
 		GalleryHorizontalEnd,
 		LayoutGrid,
+		Layers,
 		LayoutPanelTop,
 		CalendarClock,
 		ScanLine,
@@ -185,8 +186,11 @@
 	let addFaceEl: HTMLElement | null = $state(null);
 	let plusOpen = $state(false);
 	let plusEl: HTMLElement | null = $state(null);
-	const ADD_FACE_ITEMS = [
+	const ADD_FACE_ITEMS = $derived([
 		{ value: 'dashboard', label: 'Dashboard', icon: LayoutPanelTop },
+		...(view.unit?.startsWith('folder:')
+			? [{ value: 'projects', label: 'Projects', icon: Layers }]
+			: []),
 		{ value: 'list', label: 'List', icon: List },
 		{ value: 'grid', label: 'Grid', icon: LayoutGrid },
 		{ value: 'masonry', label: 'Masonry', icon: LayoutDashboard },
@@ -194,7 +198,7 @@
 		{ value: 'kanban', label: 'Board', icon: Columns3 },
 		{ value: 'doc', label: 'Document', icon: FileText },
 		{ value: 'journal', label: 'Journal', icon: NotebookText }
-	];
+	]);
 
 	// a grid is a list face that starts in cards; a board starts on the first select field,
 	// else the done checkbox
@@ -423,7 +427,10 @@
 	];
 
 	const quickMenu = (): CtxEntry[] | null =>
-		target.type === 'journal' || target.type === 'doc' || face.type === 'journal'
+		target.type === 'journal' ||
+		target.type === 'doc' ||
+		target.type === 'projects' ||
+		face.type === 'journal'
 			? null
 			: [
 					{ divider: true, label: 'Quick filter' },
@@ -788,7 +795,7 @@
 				</button>
 			{/if}
 
-			{#if target.type !== 'journal' && target.type !== 'doc'}
+			{#if !['journal', 'doc', 'projects'].includes(target.type)}
 				<button
 					class="action group-toggle"
 					type="button"
@@ -868,7 +875,7 @@
 		/>
 	{/if}
 
-	{#if target.type !== 'journal' && target.type !== 'doc'}
+	{#if !['journal', 'doc', 'projects'].includes(target.type)}
 		<Menu
 			bind:open={quickOpen}
 			anchor={quickEl}

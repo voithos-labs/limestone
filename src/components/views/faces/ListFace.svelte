@@ -11,7 +11,15 @@
 	import { FaceRows, PastedImages, RowPlaces, cardDate } from '#lib/views/FaceRows.svelte.js';
 	import { PreviewCache, type Preview } from '#lib/views/FaceRows.svelte.js';
 	import { rawStatefulValue, valueFor, fieldLabel } from '#lib/views/fieldValue.js';
-	import { isStatusField, isManualSort, saveStatuses } from '#lib/models/View.svelte.js';
+	import {
+		dateGroupSort,
+		isStatusField,
+		isManualSort,
+		saveStatuses
+	} from '#lib/models/View.svelte.js';
+	import { dayHeading } from '#lib/views/dateFormat.js';
+	import { isoDay } from '#lib/views/journalDays.svelte.js';
+	import { dueState } from '#lib/views/fieldValue.js';
 	import { checkDone, statusOf, statusKind, statusColor } from '#lib/views/fieldValue.js';
 	import StatusIcon from '../StatusIcon.svelte';
 	import PdfIcon from '../../ui/PdfIcon.svelte';
@@ -81,6 +89,25 @@
 		return id ? (view.fields.find((f) => f.id === id) ?? null) : null;
 	});
 	const TODO_DONE = 'tag:todo/done';
+	const dateSort = $derived(dateGroupSort(face, view.fields));
+	const dated = $derived(!!dateSort && face.config.layout !== 'grid');
+
+	function dayOf(row: MemberRow): string {
+		const f = groupField!;
+		if (f.type === 'created_at') return isoDay(new Date(row.created_at));
+		if (f.type === 'updated_at') return isoDay(new Date(row.updated_at));
+		return String(rawStatefulValue(row, f) ?? '').match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? '';
+	}
+
+	function besideDay(fields: ViewField[], row: MemberRow): ViewField[] {
+		if (!dated) return fields;
+		const timed = /[T ]\d{2}:/.test(String(rawStatefulValue(row, groupField!) ?? ''));
+		return dayOf(row) && !timed ? fields.filter((f) => f.id !== groupField!.id) : fields;
+	}
+
+	function dayState(items: MemberRow[]) {
+		return items.map((r) => dueState(r, groupField!)).find(Boolean) ?? null;
+	}
 	const collapsedGroups = $derived(new Set((face.config.collapsed_groups ?? []) as string[]));
 
 	function boolGroup(f: ViewField, on: boolean): { key: string; label: string } {
@@ -93,6 +120,10 @@
 	function groupOf(row: MemberRow): { key: string; label: string } {
 		const f = groupField!;
 		if (f.type === 'boolean') return boolGroup(f, rawStatefulValue(row, f) === true);
+		if (dateSort) {
+			const day = dayOf(row);
+			return { key: day, label: day ? dayHeading(day).label : 'No date' };
+		}
 		const v = isStatusField(f) ? statusOf(row, f) : valueFor(f, row);
 		return v ? { key: v, label: v } : { key: '', label: `No ${fieldLabel(f).toLowerCase()}` };
 	}
@@ -105,6 +136,12 @@
 		for (const row of rows.rows) {
 			const g = groupOf(row);
 			(map.get(g.key) ?? map.set(g.key, { ...g, items: [] }).get(g.key)!).items.push(row);
+		}
+		if (dateSort) {
+			const way = dateSort.direction === 'desc' ? -1 : 1;
+			return [...map.values()].sort(
+				(a, b) => Number(a.key === '') - Number(b.key === '') || way * a.key.localeCompare(b.key)
+			);
 		}
 		const options = ((f.config?.options ?? []) as { value: string }[]).map((o) => o.value);
 		const rank = (key: string) => {
@@ -433,7 +470,7 @@
 	let downAt: { x: number; y: number } | null = null;
 
 	function armReorder(e: PointerEvent, row: MemberRow) {
-		if (!reorderable || moveable || dragId || e.button !== 0 || layout === 'grid') return;
+		if (!reorderable || dated || moveable || dragId || e.button !== 0 || layout === 'grid') return;
 		if ((e.target as HTMLElement).closest('button, input, a, .value, .rename-wrap')) return;
 		press = {
 			row,
@@ -1018,6 +1055,7 @@
 {:else}
 	<div
 		class="list-face"
+		class:dated
 		class:reordering={!!dragId}
 		class:grouping={!!groupDragKey}
 		bind:this={listEl}
@@ -1029,14 +1067,20 @@
 		onpointerdowncapture={onListPointerDown}
 	>
 		{#each groups as g (g.key)}
-			{@const open = !collapsedGroups.has(g.key)}
+			{@const open = dated || !collapsedGroups.has(g.key)}
 			<div
 				class="group"
 				class:slotted={open && selectGroups && openSlot !== g.key}
 				class:dragging={groupDragKey === g.key}
 				data-group={g.key}
 			>
-				{#if groupField}
+				{#if dated}
+					{@const head = g.key ? dayHeading(g.key) : { label: g.label, sub: '' }}
+					<div class="day-head" class:hot={!!dayState(g.items)}>
+						<span>{head.label}</span>
+						{#if head.sub}<small>{head.sub}</small>{/if}
+					</div>
+				{:else if groupField}
 					<div class="group-head" data-group={g.key}>
 						<SectionHead
 							title={g.label}
@@ -1176,7 +1220,7 @@
 							>
 								<RowChips
 									{row}
-									fields={lanes.inline}
+									fields={besideDay(lanes.inline, row)}
 									{rows}
 									{editMode}
 									onEdit={(r, f, a) => editors.edit(r, f, a)}
@@ -1192,13 +1236,21 @@
 							>
 								<RowChips
 									{row}
-									fields={lanes.meta}
+									fields={besideDay(lanes.meta, row)}
 									{rows}
 									{editMode}
 									onEdit={(r, f, a) => editors.edit(r, f, a)}
 									onTags={(r, a) => editors.tags(r, a)}
 								/>
 							</span>
+							{#if dated && !shows('folder')}
+								{@const place = places.of(row)}
+								{#if place?.project}
+									<span class="in-project">
+										{#if place.emoji}<span>{place.emoji}</span>{/if}{place.label}
+									</span>
+								{/if}
+							{/if}
 							<button
 								class="row-btn"
 								type="button"
@@ -1321,6 +1373,75 @@
 		border-radius: 8px;
 		cursor: pointer;
 		transition: background-color 80ms ease;
+	}
+
+	.dated {
+		--day: 92px;
+	}
+
+	.dated .group {
+		position: relative;
+		padding: 8px 0 8px calc(var(--day) + 22px);
+	}
+
+	.dated .group + .group {
+		border-top: 1px solid var(--color-border);
+	}
+
+	.day-head {
+		position: absolute;
+		top: 16px;
+		left: 0;
+		width: var(--day);
+		font-size: 13px;
+		font-weight: 600;
+		line-height: 20px;
+		color: var(--color-text-primary);
+	}
+
+	.day-head small {
+		display: block;
+		font-size: 12px;
+		font-weight: 400;
+		line-height: 16px;
+		color: var(--color-ui-muted);
+	}
+
+	.day-head.hot span {
+		color: var(--error-fg);
+	}
+
+	.dated .group:has(small) {
+		min-height: 63px;
+		box-sizing: border-box;
+	}
+
+	.dated > .row.new {
+		margin-left: calc(var(--day) + 12px);
+	}
+
+	.in-project {
+		display: inline-flex;
+		flex-shrink: 0;
+		align-items: center;
+		gap: 6px;
+		margin-left: 10px;
+		font-size: 12px;
+		color: var(--color-ui-muted);
+	}
+
+	@media (max-width: 640px) {
+		.dated {
+			--day: 74px;
+		}
+
+		.dated .group {
+			padding-left: calc(var(--day) + 14px);
+		}
+
+		.dated > .row.new {
+			margin-left: calc(var(--day) + 4px);
+		}
 	}
 
 	.group-head {
