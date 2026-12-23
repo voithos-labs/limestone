@@ -346,7 +346,7 @@
 		position: relative;
 		box-sizing: border-box;
 		width: 100%;
-		max-width: var(--feed-width);
+		max-width: var(--row-width);
 		margin: 0 auto;
 		border-radius: 8px;
 		background: transparent;

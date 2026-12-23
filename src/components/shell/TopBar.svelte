@@ -380,8 +380,6 @@
 		<Bookmark size={13} />
 	{:else if d.origin.type === 'home'}
 		<LayoutGridCircles size={13} />
-	{:else if d.origin.type === 'projects'}
-		<LayoutPanelTop size={13} />
 	{:else if d.origin.type === 'shared'}
 		<Users size={13} />
 	{:else if d.origin.type === 'licenses'}
@@ -446,8 +444,6 @@
 							{/if}
 						{:else if shownPlace?.origin.type === 'home'}
 							<LayoutGridCircles size={14} />
-						{:else if shownPlace?.origin.type === 'projects'}
-							<LayoutPanelTop size={14} />
 						{:else if shownPlace?.origin.type === 'shared'}
 							<Users size={14} />
 						{:else if shownPlace?.origin.type === 'markdown'}

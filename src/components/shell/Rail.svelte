@@ -2,7 +2,7 @@
 	import type Session from '#lib/models/Session.svelte.js';
 	import { TabState } from '#lib/models/EditorState.svelte.js';
 	import View, { onAppViewChange, onViewFileChange } from '#lib/models/View.svelte.js';
-	import { ctxMenu, mark, reportError, type CtxEntry } from '#lib/overlays.svelte.js';
+	import { ctxMenu, mark, palette, reportError, type CtxEntry } from '#lib/overlays.svelte.js';
 	import { getViewIcon } from '#lib/views/filterDisplay.js';
 	import { groupProjects, nextPin } from '#lib/views/project.svelte.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
@@ -242,10 +242,9 @@
 		{/each}
 		<button
 			class="item add"
-			class:active={shown === 'projects'}
-			title="All projects"
+			title="Find or create a project"
 			tabindex="-1"
-			onclick={() => show(TabState.forProjects())}
+			onclick={() => palette.showProjects()}
 		>
 			<Plus size={16} />
 		</button>

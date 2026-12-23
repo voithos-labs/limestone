@@ -574,7 +574,7 @@
 	}
 
 	.dash.feed.alone {
-		grid-template-columns: minmax(0, var(--feed-width));
+		grid-template-columns: minmax(0, var(--row-width));
 		justify-content: center;
 	}
 
@@ -605,23 +605,20 @@
 
 	.side {
 		position: sticky;
-		top: 69px;
-		margin-top: -76px;
+		top: 145px;
 		margin-bottom: -72px;
 		display: flex;
 		flex-direction: column;
 		gap: 24px;
 		box-sizing: border-box;
-		max-height: calc(100vh - 134px);
-		padding-top: 10px;
+		max-height: calc(100vh - 210px);
 		overflow-y: auto;
 		scrollbar-width: none;
 	}
 
 	:global(.view-body:has(.one-cover)) .side {
-		top: 212px;
-		max-height: calc(100vh - 279px);
-		margin-top: -40px;
+		top: 252px;
+		max-height: calc(100vh - 319px);
 	}
 
 	section.empty {
@@ -744,19 +741,22 @@
 	@container (max-width: 860px) {
 		.dash,
 		.dash.feed {
-			grid-template-columns: minmax(0, var(--feed-width));
+			grid-template-columns: minmax(0, var(--row-width));
 			justify-content: center;
 			gap: 20px;
 		}
 
 		.side {
 			position: static;
-			margin-top: 0 !important;
 			margin-bottom: 0;
 			order: -1;
 			gap: 16px;
 			max-height: none;
 			padding-top: 0;
+		}
+
+		.side .todo :global(.row:not(.new):nth-child(n + 4)) {
+			display: none;
 		}
 
 		.side .about,

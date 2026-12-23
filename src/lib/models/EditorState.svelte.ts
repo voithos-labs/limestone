@@ -60,7 +60,6 @@ export type TabContent =
 	| { type: 'new'; id: string }
 	| { type: 'home'; id: string }
 	| { type: 'shared'; id: string }
-	| { type: 'projects'; id: string }
 	| { type: 'licenses'; id: string };
 
 // a tab's back stack travels with it, as the same shapes the tab itself serializes
@@ -82,7 +81,6 @@ type TabJSONBase =
 	| { type: 'new'; id: string; state: Record<string, any>; pinned?: boolean }
 	| { type: 'home'; id: string; state: Record<string, any>; pinned?: boolean }
 	| { type: 'shared'; id: string; state: Record<string, any>; pinned?: boolean }
-	| { type: 'projects'; id: string; state: Record<string, any>; pinned?: boolean }
 	| { type: 'licenses'; id: string; state: Record<string, any>; pinned?: boolean };
 // 'view' inlines the full JSON
 
@@ -124,15 +122,13 @@ export class TabState {
 			case 'new':
 			case 'home':
 			case 'shared':
-			case 'projects':
 			case 'licenses':
 				return content.id;
 		}
 	}
 
 	static placeOf(content: TabContent): string | null {
-		if (content.type === 'home' || content.type === 'shared' || content.type === 'projects')
-			return content.id;
+		if (content.type === 'home' || content.type === 'shared') return content.id;
 		if (content.type !== 'view' || content.view.temporary || content.view.builtin) return null;
 		return content.view.id;
 	}
@@ -160,8 +156,6 @@ export class TabState {
 				return 'Home';
 			case 'shared':
 				return 'Shared';
-			case 'projects':
-				return 'Projects';
 			case 'licenses':
 				return 'Licenses';
 		}
@@ -203,7 +197,6 @@ export class TabState {
 			content.type === 'new' ||
 			content.type === 'home' ||
 			content.type === 'shared' ||
-			content.type === 'projects' ||
 			content.type === 'licenses'
 		) {
 			return { type: content.type, id: content.id, state, pinned };
@@ -259,10 +252,6 @@ export class TabState {
 		return new TabState({ type: 'shared', id: 'shared' });
 	}
 
-	static forProjects(): TabState {
-		return new TabState({ type: 'projects', id: 'projects' });
-	}
-
 	static forLicenses(): TabState {
 		return new TabState({ type: 'licenses', id: 'licenses' });
 	}
@@ -316,11 +305,11 @@ export class TabState {
 			const view = new View({ ...saved, slug });
 			return new TabState({ type: 'view', view }, json.state ?? {}, json.pinned ?? false);
 		}
+		if ((json.type as string) === 'projects') return TabState.forHome();
 		if (
 			json.type === 'new' ||
 			json.type === 'home' ||
 			json.type === 'shared' ||
-			json.type === 'projects' ||
 			json.type === 'licenses'
 		) {
 			return new TabState({ type: json.type, id: json.id }, json.state ?? {}, json.pinned ?? false);
@@ -640,13 +629,6 @@ class EditorState {
 	openShared() {
 		if (this.openPlace(TabState.forShared())) return;
 		const tab = this.openTab(TabState.forShared());
-		this.focusTab({ kind: 'tab', id: tab.id });
-	}
-
-	openProjects() {
-		if (this.openPlace(TabState.forProjects())) return;
-		const existing = this.strip.find((t) => t.content.type === 'projects');
-		const tab = existing ?? this.openTab(TabState.forProjects());
 		this.focusTab({ kind: 'tab', id: tab.id });
 	}
 

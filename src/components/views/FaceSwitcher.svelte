@@ -43,15 +43,19 @@
 	let {
 		view,
 		face,
-		pills = false,
+		room = 0,
+		title = '',
 		middle,
-		options
+		options,
+		optionsEl = null
 	}: {
 		view: View;
 		face: ViewFace;
-		pills?: boolean;
+		room?: number;
+		title?: string;
 		middle?: Snippet;
 		options?: Snippet<[() => void]>;
+		optionsEl?: HTMLButtonElement | null;
 	} = $props();
 
 	const faceIcon = getFaceIcon;
@@ -66,7 +70,10 @@
 	let open = $state(false);
 	let part: 'faces' | 'options' = $state('faces');
 	let switchEl: HTMLButtonElement | null = $state(null);
-	let tuneEl: HTMLButtonElement | null = $state(null);
+
+	export function toggleOptions() {
+		show('options', optionsEl);
+	}
 
 	function show(next: 'faces' | 'options', anchor: HTMLButtonElement | null) {
 		const same = open && part === next;
@@ -176,6 +183,8 @@
 
 	let addFaceOpen = $state(false);
 	let addFaceEl: HTMLElement | null = $state(null);
+	let plusOpen = $state(false);
+	let plusEl: HTMLElement | null = $state(null);
 	const ADD_FACE_ITEMS = [
 		{ value: 'dashboard', label: 'Dashboard', icon: LayoutPanelTop },
 		{ value: 'list', label: 'List', icon: List },
@@ -191,6 +200,7 @@
 	// else the done checkbox
 	function addFaceOfType(type: string) {
 		addFaceOpen = false;
+		plusOpen = false;
 		const f = view.addFace((type === 'grid' ? 'list' : type) as ViewFaceType);
 		if (type === 'grid') f.config.layout = 'grid';
 		if (type === 'kanban') {
@@ -233,7 +243,24 @@
 	}
 
 	const DRAG_PX = 4;
-	let dragArm: { id: string; x: number; y: number } | null = null;
+	let dragArm: { id: string; x: number; y: number; tabs: boolean } | null = null;
+	let pillsEl: HTMLElement | null = $state(null);
+	let pillsW = $state(0);
+	let needed = $state(0);
+	const pills = $derived(needed <= room);
+	const tabKey = $derived([title, ...view.faces.map((f) => f.label)].join('\n'));
+
+	$effect(() => {
+		void tabKey;
+		untrack(() => (needed = 0));
+	});
+
+	$effect(() => {
+		void [tabKey, pillsW];
+		if (!pillsEl || !room || renamingId) return;
+		const over = pillsEl.scrollWidth - pillsEl.clientWidth;
+		if (over > 1) needed = room + over;
+	});
 	let dragId: string | null = $state(null);
 	let dragOrder: string[] | null = $state(null);
 	let justDragged = false;
@@ -245,13 +272,14 @@
 			.filter((f): f is ViewFace => !!f);
 	});
 
-	function armDrag(e: PointerEvent, id: string) {
+	function armDrag(e: PointerEvent, id: string, tabs = false) {
 		if (e.button !== 0) return;
 		if (renamingId || confirmFor) return;
 		if ((e.target as HTMLElement).closest('.icon-btn, .confirm-btn, input')) return;
-		dragArm = { id, x: e.clientX, y: e.clientY };
+		dragArm = { id, x: e.clientX, y: e.clientY, tabs };
 		window.addEventListener('pointermove', onDragMove);
 		window.addEventListener('pointerup', onDragUp);
+		window.addEventListener('pointercancel', dragCleanup);
 		window.addEventListener('keydown', onDragKey, true);
 	}
 
@@ -263,18 +291,22 @@
 			dragOrder = view.faces.map((f) => f.id);
 		}
 		if (!dragOrder) return;
-		const rows = popEl ? Array.from(popEl.querySelectorAll<HTMLElement>('.list > .row')) : [];
+		const { tabs } = dragArm;
+		const rows = tabs
+			? Array.from(pillsEl?.children ?? [])
+			: Array.from(popEl?.querySelectorAll('.list > .row') ?? []);
+		const at = tabs ? e.clientX : e.clientY;
 		const cur = dragOrder.indexOf(dragId);
 		if (cur < 0 || rows.length !== dragOrder.length) return;
 		let next = cur;
 		for (let i = 0; i < rows.length; i++) {
 			const r = rows[i].getBoundingClientRect();
-			const mid = r.top + r.height / 2;
-			if (i < cur && e.clientY < mid) {
+			const mid = tabs ? r.left + r.width / 2 : r.top + r.height / 2;
+			if (i < cur && at < mid) {
 				next = i;
 				break;
 			}
-			if (i > cur && e.clientY > mid) next = i;
+			if (i > cur && at > mid) next = i;
 		}
 		if (next !== cur) {
 			const order = [...dragOrder];
@@ -311,6 +343,7 @@
 		dragOrder = null;
 		window.removeEventListener('pointermove', onDragMove);
 		window.removeEventListener('pointerup', onDragUp);
+		window.removeEventListener('pointercancel', dragCleanup);
 		window.removeEventListener('keydown', onDragKey, true);
 	}
 
@@ -364,7 +397,7 @@
 			icon: SlidersHorizontal,
 			action: () => {
 				view.state.active_face_id = f.id;
-				show('options', tuneEl);
+				show('options', optionsEl);
 			}
 		},
 		{ divider: true },
@@ -521,34 +554,58 @@
 </script>
 
 {#if pills}
-	<div class="face-pills">
-		{#each view.faces as f (f.id)}
-			{#if renamingId === f.id && !open}
-				<span class="face-pill on renaming">
-					<span class="ghost">{renameDraft || ' '}</span>
-					<input
-						aria-label="Layout name"
-						spellcheck="false"
-						bind:this={renameInput}
-						bind:value={renameDraft}
-						onblur={() => commitRename(f)}
-						onkeydown={(e) => onRenameKey(e, f)}
-					/>
-				</span>
-			{:else}
-				<button
-					class="face-pill"
-					class:on={f.id === face.id}
-					type="button"
-					aria-pressed={f.id === face.id}
-					onclick={() => (view.state.active_face_id = f.id)}
-					use:ctxMenu={faceMenu(f)}
-				>
-					{f.label}
-				</button>
-			{/if}
+	<div class="face-pills" bind:this={pillsEl} bind:clientWidth={pillsW}>
+		{#each displayFaces as f (f.id)}
+			<span class="tab" animate:flip={{ duration: 160 }}>
+				{#if renamingId === f.id && !open}
+					<span class="face-pill on renaming">
+						<span class="ghost">{renameDraft || ' '}</span>
+						<input
+							aria-label="Layout name"
+							spellcheck="false"
+							bind:this={renameInput}
+							bind:value={renameDraft}
+							onblur={() => commitRename(f)}
+							onkeydown={(e) => onRenameKey(e, f)}
+						/>
+					</span>
+				{:else}
+					<button
+						class="face-pill"
+						class:on={f.id === face.id}
+						type="button"
+						aria-pressed={f.id === face.id}
+						class:dragging={dragId === f.id}
+						onpointerdown={(e) => armDrag(e, f.id, true)}
+						onclick={() => {
+							if (!justDragged) view.state.active_face_id = f.id;
+						}}
+						use:ctxMenu={faceMenu(f)}
+					>
+						{f.label}
+					</button>
+				{/if}
+			</span>
 		{/each}
 	</div>
+	<button
+		class="face-pill tune plus"
+		class:on={plusOpen}
+		type="button"
+		title="New face"
+		aria-label="New face"
+		bind:this={plusEl}
+		onclick={() => (plusOpen = !plusOpen)}
+	>
+		<Plus size={15} strokeWidth={1.75} />
+	</button>
+	<Menu
+		bind:open={plusOpen}
+		anchor={plusEl}
+		items={ADD_FACE_ITEMS}
+		onSelect={addFaceOfType}
+		minWidth={150}
+	/>
 	<span class="pill-split"></span>
 	<span class="middle" use:ctxMenu={quickMenu}>{@render middle?.()}</span>
 {:else}
@@ -565,17 +622,6 @@
 	</button>
 	<span class="middle" use:ctxMenu={quickMenu}>{@render middle?.()}</span>
 {/if}
-<button
-	class="face-pill tune"
-	class:on={open && part === 'options'}
-	type="button"
-	title="Layout options"
-	aria-label="Layout options"
-	bind:this={tuneEl}
-	onclick={() => show('options', tuneEl)}
->
-	<SlidersHorizontal size={15} strokeWidth={1.75} />
-</button>
 
 {#if open}
 	<div
@@ -701,7 +747,7 @@
 					class="action group-toggle"
 					type="button"
 					data-nav
-					onclick={() => show('faces', tuneEl)}
+					onclick={() => show('faces', optionsEl)}
 				>
 					<GalleryHorizontalEnd size={14} strokeWidth={1.75} />
 					<span>View faces</span>
@@ -944,6 +990,17 @@
 		color: var(--color-text-primary);
 	}
 
+	.tab {
+		display: flex;
+		flex-shrink: 0;
+	}
+
+	.face-pill.dragging {
+		background: var(--chip-bg-hover);
+		color: var(--color-text-primary);
+		cursor: grabbing;
+	}
+
 	.face-pill.on {
 		background: var(--chip-bg-hover);
 		color: var(--color-text-primary);
@@ -961,6 +1018,10 @@
 		width: 1px;
 		height: 16px;
 		background: var(--color-border);
+	}
+
+	.pill-split:has(+ .middle:empty) {
+		display: none;
 	}
 
 	.pop {

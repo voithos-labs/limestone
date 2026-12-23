@@ -270,9 +270,17 @@ export function ctxMenu(node: HTMLElement, getItems: () => CtxEntry[] | null | u
 class PaletteController {
 	open = $state(false);
 	initial = $state('');
+	mode: 'all' | 'projects' = $state('all');
 
 	show(initial = '') {
 		this.initial = initial;
+		this.mode = 'all';
+		this.open = true;
+	}
+
+	showProjects() {
+		this.initial = '';
+		this.mode = 'projects';
 		this.open = true;
 	}
 

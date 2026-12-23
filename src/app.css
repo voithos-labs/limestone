@@ -37,9 +37,11 @@ input[type='number']::-webkit-outer-spin-button {
 
 	--font-ui: 'Inter', system-ui, sans-serif;
 	/* a project page's column until the setting lands; documents read at --page-max-width */
+	--page-max-width: 750px;
 	--view-max-width: 1000px;
 	--page-width: min(var(--view-max-width) - 48px, 100cqw - 48px);
 	--feed-width: 600px;
+	--row-width: min(var(--page-max-width) - 48px, var(--page-width));
 	--side-gap: 36px;
 	--side-width: clamp(250px, var(--page-width) - var(--feed-width) - var(--side-gap), 360px);
 	--nav-bar-height: 42px;

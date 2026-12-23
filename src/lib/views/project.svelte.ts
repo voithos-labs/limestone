@@ -1,3 +1,4 @@
+import { palette } from '#lib/overlays.svelte.js';
 import View, { ViewFace, type ViewFieldType } from '#lib/models/View.svelte.js';
 import EditorState, { TabState } from '#lib/models/EditorState.svelte.js';
 import { exists } from '@tauri-apps/plugin-fs';
@@ -148,7 +149,7 @@ export type SetupUnit = { id: string; name: string };
 // unit's own tab there, so setting a place up happens where that place was and cancelling
 // is a step back
 export function openProjectSetup(editor: EditorState, unit?: SetupUnit, inTab?: TabState) {
-	if (!unit) return editor.openProjects();
+	if (!unit) return palette.showProjects();
 	const state = { unit: unit.id, unit_name: unit.name };
 	if (inTab) {
 		editor.showSetupInTab(inTab, state);

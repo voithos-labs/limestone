@@ -29,6 +29,7 @@
 	import Menu from '../ui/Menu.svelte';
 	import {
 		Funnel,
+		SlidersHorizontal,
 		ArrowLeft,
 		ArrowRight,
 		ChevronDown,
@@ -74,6 +75,7 @@
 		lifted = false,
 		canNote = false,
 		noteScope = null,
+		dayBox = $bindable(null),
 		onFiled
 	}: {
 		view: View;
@@ -91,6 +93,7 @@
 		lifted?: boolean;
 		canNote?: boolean;
 		noteScope?: FilterNode | null;
+		dayBox?: HTMLElement | null;
 		onFiled?: () => unknown;
 	} = $props();
 
@@ -101,7 +104,9 @@
 	const activeFace = $derived(
 		view.faces.find((f) => f.id === view.state.active_face_id) ?? view.faces[0]
 	);
-	let barW = $state(0);
+	let rowW = $state(0);
+	let switcher: FaceSwitcher | null = $state(null);
+	let optionsEl: HTMLButtonElement | null = $state(null);
 
 	let searching = $state(untrack(() => !!view.state.search));
 	let quickBar: QuickFilterBar | null = $state(null);
@@ -184,7 +189,7 @@
 	const picking = $derived(activeFace?.type === 'doc' ? docPicker : undefined);
 
 	let searchChipEl: HTMLElement | null = $state(null);
-	const barHidden = $derived(activeFace?.type === 'journal' && !view.state.search);
+	const showsDays = $derived(activeFace?.type === 'journal' && !view.state.search);
 
 	$effect(() => {
 		if (picking) picking.anchor = searchChipEl;
@@ -980,11 +985,11 @@
 
 <EmojiPicker bind:open={emojiOpen} anchor={emojiAnchor} onPick={setEmoji} />
 
-<div class="one" class:covered class:docked bind:clientWidth={barW}>
+<div class="one" class:covered class:docked>
 	<div class="side">
 		{@render arrows()}
 	</div>
-	<div class="one-row">
+	<div class="one-row" bind:clientWidth={rowW}>
 		<div
 			class="title-inline"
 			role="presentation"
@@ -996,9 +1001,12 @@
 		{#if docTitle === undefined}
 			<div class="one-faces">
 				<FaceSwitcher
+					bind:this={switcher}
+					{optionsEl}
 					{view}
 					face={activeFace}
-					pills={barW === 0 || barW >= 900}
+					room={rowW}
+					title={view.slug}
 					options={faceOptions}
 				>
 					{#snippet middle()}
@@ -1007,7 +1015,6 @@
 						{/if}
 					{/snippet}
 				</FaceSwitcher>
-				{@render funnel()}
 			</div>
 		{/if}
 	</div>
@@ -1015,38 +1022,46 @@
 		{#if (!view.temporary || view.unit) && !view.builtin}{@render moreButton()}{/if}
 	</div>
 </div>
-{#if docTitle === undefined && barHidden}
-	{@render filtersPanel()}
-{:else if docTitle === undefined}
+{#if docTitle === undefined}
 	<div class="one-note" class:covered class:board={activeFace?.type === 'kanban'}>
-		{#if canNote}
-			<NoteBar
-				draftKey="note-draft-{view.id}"
-				into={noteTo}
-				float
-				covered={covered || lifted}
-				searchLabel="Search {view.slug}"
-				bind:searching
-				bind:query={
-					() => (view.state.search as string | undefined) ?? '', (v) => (view.state.search = v)
-				}
-				onFiled={() => {
-					void quickBar?.load();
-					return onFiled?.();
-				}}
-			/>
-		{:else}
-			<div class="one-search" class:covered={covered || lifted}>
-				{@render searchChip()}
-			</div>
-		{/if}
-		{#if activeFace && activeFace.type !== 'dashboard' && barW >= 900}
-			{@const FaceIcon = getFaceIcon(activeFace)}
-			<span class="layout-label" class:solid={covered || lifted}>
-				<FaceIcon size={16} strokeWidth={1.55} />
-				<span>{activeFace.label}</span>
-			</span>
-		{/if}
+		<div class="one-box">
+			{#if showsDays}
+				<div bind:this={dayBox}></div>
+			{:else if canNote}
+				<NoteBar
+					draftKey="note-draft-{view.id}"
+					into={noteTo}
+					float
+					covered={covered || lifted}
+					searchLabel="Search {view.slug}"
+					bind:searching
+					bind:query={
+						() => (view.state.search as string | undefined) ?? '', (v) => (view.state.search = v)
+					}
+					onFiled={() => {
+						void quickBar?.load();
+						return onFiled?.();
+					}}
+				/>
+			{:else}
+				<div class="one-search" class:covered={covered || lifted}>
+					{@render searchChip()}
+				</div>
+			{/if}
+		</div>
+		<div class="layout-pill" class:solid={covered || lifted}>
+			<button
+				class="funnel"
+				type="button"
+				title="Layout options"
+				aria-label="Layout options"
+				bind:this={optionsEl}
+				onclick={() => switcher?.toggleOptions()}
+			>
+				<SlidersHorizontal size={16} strokeWidth={1.75} />
+			</button>
+			{@render funnel()}
+		</div>
 	</div>
 	{@render filtersPanel()}
 {/if}
@@ -1079,7 +1094,10 @@
 		top: 0;
 		z-index: 10;
 		display: grid;
-		grid-template-columns: minmax(min-content, 1fr) minmax(0, auto) minmax(min-content, 1fr);
+		grid-template-columns: minmax(min-content, 1fr) minmax(0, var(--row-width)) minmax(
+				min-content,
+				1fr
+			);
 		align-items: center;
 		box-sizing: border-box;
 		height: 55px;
@@ -1114,19 +1132,21 @@
 	}
 
 	.one-row {
+		--solid-text: var(--color-text-primary);
+		--solid-muted: var(--color-ui-muted);
+		--solid-fill: linear-gradient(var(--chip-bg-hover), var(--chip-bg-hover)) var(--color-surface);
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 20px;
+		gap: 16px;
 		box-sizing: border-box;
 		min-width: 0;
-		max-width: 100%;
-		padding: 0 6px 0 18px;
+		padding-left: 5px;
 	}
 
 	.one-row .title-inline {
 		flex: 0 1 auto;
-		min-width: 80px;
+		min-width: 0;
 		max-width: none;
 		margin: 0;
 	}
@@ -1158,9 +1178,17 @@
 		position: sticky;
 		top: 69px;
 		z-index: 9;
-		width: min(var(--feed-width), 100% - 48px);
+		display: flex;
+		justify-content: center;
+		gap: 8px;
+		width: min(var(--row-width), 100% - 48px);
 		height: 44px;
 		margin: 14px auto 16px;
+	}
+
+	.one-box {
+		flex: 1 1 0;
+		min-width: 0;
 	}
 
 	.one-note.board {
@@ -1172,80 +1200,36 @@
 		margin-top: 123px;
 	}
 
-	@container (min-width: 861px) {
-		:global(.view-body:has(.dash:not(.alone))) .one-note {
-			width: calc(var(--page-width) - var(--side-width) - var(--side-gap));
-			margin-left: calc((100% - var(--page-width)) / 2);
-		}
-
-		:global(.view-body:has(.dash.feed:not(.alone))) .one-note {
-			width: min(var(--feed-width), var(--page-width) - var(--side-width) - var(--side-gap));
-		}
-	}
-
-	@container (min-width: 861px) and (max-width: 899px) {
-		:global(.view-body:has(.dash:not(.alone))) .one {
-			grid-template-columns: minmax(min-content, 1fr) minmax(0, auto) minmax(min-content, 1fr);
-		}
-
-		:global(.view-body:has(.dash:not(.alone))) .one-row {
-			width: var(--page-width);
-			padding: 0 0 0 5px;
-		}
-	}
-
-	@container (min-width: 900px) {
-		.one-note {
-			margin-left: calc((100% - var(--page-width)) / 2);
-		}
-
-		.one-row {
-			width: var(--page-width);
-			padding: 0 0 0 5px;
-		}
-
-		.funnel {
-			margin-right: -6px;
-		}
-	}
-
-	.layout-label {
+	.layout-pill {
 		--box-bg: var(--chip-bg);
-		position: absolute;
-		top: 0;
-		left: var(--page-width);
-		translate: -100% 0;
-		max-width: calc(var(--page-width) - var(--feed-width) - 16px);
 		display: flex;
+		flex-shrink: 0;
 		align-items: center;
-		gap: 9px;
 		box-sizing: border-box;
 		height: 44px;
-		font-family: var(--font-ui);
-		padding: 0 20px 0 17px;
+		padding: 0 7px;
 		border-radius: 999px;
 		background: var(--box-bg);
-		font-size: 15px;
-		color: var(--color-ui-muted);
 	}
 
-	.layout-label span {
-		overflow: hidden;
-		white-space: nowrap;
-		text-overflow: ellipsis;
-	}
-
-	.layout-label :global(svg) {
-		flex-shrink: 0;
-	}
-
-	:global(:root[data-theme-type='light']) .layout-label {
+	:global(:root[data-theme-type='light']) .layout-pill {
 		--box-bg: var(--chip-bg-hover);
 	}
 
-	.layout-label.solid {
+	.layout-pill.solid {
 		background: linear-gradient(var(--box-bg), var(--box-bg)) var(--color-surface);
 		box-shadow: var(--menu-shadow);
+	}
+
+	.layout-pill .funnel {
+		width: 32px;
+		height: 32px;
+		margin: 0;
+		border-radius: 999px;
+	}
+
+	.layout-pill .funnel:hover {
+		background: var(--chip-bg-hover);
 	}
 
 	.one-note :global(.search-input) {
@@ -1296,6 +1280,19 @@
 		gap: 10px;
 		min-width: 0;
 	}
+	.one-faces:has(> :global(.face-switch)) {
+		flex-shrink: 0;
+	}
+
+	.one.covered:not(.docked) .title-inline {
+		--bar-ink: var(--solid-text);
+		box-sizing: border-box;
+		height: 28px;
+		margin-left: -5px;
+		padding: 0 13px 0 10px;
+		border-radius: 999px;
+		background: var(--solid-fill);
+	}
 
 	.one.covered:not(.docked) .one-faces > :global(:not(.pop, .menu, .middle)),
 	.one.covered:not(.docked) .one-faces > :global(.middle > :not(.pop, .menu)) {
@@ -1308,20 +1305,11 @@
 		--chip-bg-hover: color-mix(in srgb, var(--bar-ink) 20%, transparent);
 		--accent-a14: color-mix(in srgb, var(--bar-ink) 20%, transparent);
 	}
-
-	@container (max-width: 899px) {
-		.one {
-			grid-template-columns: minmax(min-content, 1fr) minmax(0, var(--feed-width)) minmax(
-					min-content,
-					1fr
-				);
-		}
-
-		.one-row {
-			gap: 14px;
-			width: 100%;
-			min-width: 0;
-		}
+	.one.covered:not(.docked) .one-faces :global(:is(.face-pill.on:not(.plus), .face-switch)) {
+		--color-text-primary: var(--solid-text);
+		--color-ui-muted: var(--solid-muted);
+		background: var(--solid-fill);
+		color: var(--solid-text);
 	}
 
 	.option {

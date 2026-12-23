@@ -9,6 +9,7 @@
 	import { rawStatefulValue } from '#lib/views/fieldValue.js';
 	import { wallClockToMs } from '#lib/views/dateFormat.js';
 	import type { DocPicker } from '#lib/views/project.svelte.js';
+	import { portal } from '#lib/util/dom.js';
 	import JournalDays from '../JournalDays.svelte';
 	import DocFace from './DocFace.svelte';
 	import ListFace from './ListFace.svelte';
@@ -34,6 +35,7 @@
 		flow = false,
 		covered = false,
 		lifted = false,
+		dayBox = null,
 		onOpenRow,
 		createSignal = 0,
 		docPicker,
@@ -48,6 +50,7 @@
 		flow?: boolean;
 		covered?: boolean;
 		lifted?: boolean;
+		dayBox?: HTMLElement | null;
 		onOpenRow?: (rowId: string, newTab?: boolean | 'side') => void;
 		createSignal?: number;
 		docPicker?: DocPicker;
@@ -347,7 +350,7 @@
 			<ListFace {view} face={searchFace} onOpenRow={jumpToHit} editable={false} />
 		</div>
 	{:else}
-		<div class="day-dock" class:covered>
+		<div use:portal={dayBox}>
 			<JournalDays {face} hasEntry={(d) => entries.has(dayKey(d))} solid={covered || lifted} />
 		</div>
 		{#if showActivity}
@@ -449,19 +452,6 @@
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
-	}
-
-	.day-dock {
-		position: sticky;
-		top: 63px;
-		z-index: 9;
-		width: var(--page-width);
-		margin: -8px 0 10px calc(50% - var(--page-width) / 2);
-	}
-
-	.day-dock.covered {
-		top: 170px;
-		margin-top: 101px;
 	}
 
 	.day-nav {
@@ -625,6 +615,6 @@
 	}
 
 	.body-face.doc {
-		margin: 40px -24px 0;
+		margin-top: 0;
 	}
 </style>

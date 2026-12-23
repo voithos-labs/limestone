@@ -2204,6 +2204,7 @@
 	class:themed
 	bind:this={rootEl}
 	{@attach measurePane}
+	style:--page-max-width="var(--view-max-width)"
 	{@attach findScroller}
 	{@attach followLinks(() => editor, followFromComment)}
 >

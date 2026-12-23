@@ -257,6 +257,7 @@
 	let bodyEl: HTMLDivElement | null = $state(null);
 	let findBarAnchor: HTMLDivElement | null = $state(null);
 	let dockTarget: HTMLDivElement | null = $state(null);
+	let dayBox: HTMLElement | null = $state(null);
 
 	// the doc face draws the document, the header's search bar picks which one
 	// fyi fab=floating action button
@@ -974,6 +975,7 @@
 					{lifted}
 					{canNote}
 					noteScope={quickScope}
+					bind:dayBox
 					onFiled={() => faceView?.reload()}
 					onOpenNewTab={(id, name) => onOpenUnit(id, name, true)}
 					onOpenUnit={(id, name) => onOpenUnit(id, name)}
@@ -1013,6 +1015,7 @@
 							{createSignal}
 							{covered}
 							{lifted}
+							{dayBox}
 							{docPicker}
 							{tab}
 							{editor}
@@ -1285,11 +1288,11 @@
 		z-index: 1;
 	}
 
-	.view-body :global(:is(.one, .one-note, .day-dock)) {
+	.view-body :global(:is(.one, .one-note)) {
 		transition: opacity 140ms ease;
 	}
 
-	.adjusting :global(:is(.one, .one-note, .day-dock)) {
+	.adjusting :global(:is(.one, .one-note)) {
 		opacity: 0.35;
 		pointer-events: none;
 	}
@@ -1311,7 +1314,22 @@
 	}
 
 	@container (max-width: 1040px) {
+		.view-inner > :global(.list-face) {
+			margin-right: 14px;
+		}
+
+		.view-inner > :global(.list-face .row:is(.row, :hover, :focus)) {
+			margin-right: -24px;
+			padding-right: 24px;
+			border-radius: 8px;
+		}
+
+		.view-inner > :global(.list-face .row::before) {
+			display: none;
+		}
+
 		.view-inner > :global(.list-face .row-btn) {
+			left: calc(100% - 24px);
 			width: 24px;
 		}
 	}

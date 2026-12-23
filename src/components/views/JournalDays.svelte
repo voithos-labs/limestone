@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { ChevronDown, Undo2 } from '@lucide/svelte';
+	import { Calendar, ChevronDown, Undo2 } from '@lucide/svelte';
 	import type { ViewFace } from '#lib/models/View.svelte.js';
 	import {
 		DayClock,
@@ -20,9 +20,8 @@
 		solid = false
 	}: { face: ViewFace; hasEntry: (d: Date) => boolean; solid?: boolean } = $props();
 
-	const CELL = 48;
-	const STEP = CELL + 2;
-	const EDGE = 56;
+	const CELL = 36;
+	const EDGE = 44;
 
 	const clock = new DayClock();
 	const today = $derived(clock.today);
@@ -33,12 +32,13 @@
 
 	let stripEl: HTMLElement | null = $state(null);
 	let stripW = $state(0);
+	const step = $derived(stripW ? stripW / Math.max(1, Math.floor(stripW / 43)) : 43);
 	let scrollX = $state(0);
 
-	const presentX = $derived((daysBetween(stripStart, today) + 2) * STEP - 2 - stripW);
-	const atPresent = $derived(stripW === 0 || Math.abs(scrollX - presentX) < STEP);
+	const presentX = $derived((daysBetween(stripStart, today) + 2) * step - stripW);
+	const atPresent = $derived(stripW === 0 || Math.abs(scrollX - presentX) < step);
 	const middleDay = $derived(
-		addDays(stripStart, Math.max(0, Math.floor((scrollX + stripW / 2) / STEP)))
+		addDays(stripStart, Math.max(0, Math.floor((scrollX + stripW / 2) / step)))
 	);
 	const month = $derived.by(() => {
 		const thisYear = middleDay.getFullYear() === today.getFullYear();
@@ -70,11 +70,11 @@
 	function reveal(d: Date, smooth: boolean) {
 		const el = stripEl;
 		if (!el) return;
-		const at = daysBetween(stripStart, d) * STEP;
+		const at = daysBetween(stripStart, d) * step;
 		const fromPresent = daysBetween(d, today);
 		if (fromPresent >= -1 && at >= presentX + EDGE) return scrollTo(presentX, smooth);
-		if (at >= el.scrollLeft + EDGE && at + CELL <= el.scrollLeft + el.clientWidth - EDGE) return;
-		scrollTo(at + CELL / 2 - el.clientWidth / 2, smooth);
+		if (at >= el.scrollLeft + EDGE && at + step <= el.scrollLeft + el.clientWidth - EDGE) return;
+		scrollTo(Math.round((at + step / 2 - el.clientWidth / 2) / step) * step, smooth);
 	}
 
 	let shown = false;
@@ -92,10 +92,17 @@
 	});
 
 	let lastW = 0;
+	let lastStep = 0;
 	$effect(() => {
 		const w = stripW;
-		if (stripEl && lastW && w && w !== lastW) stripEl.scrollLeft += lastW - w;
+		const s = step;
+		if (stripEl && lastW && w && w !== lastW) {
+			const el = stripEl;
+			const end = ((el.scrollLeft + lastW) / lastStep) * s;
+			requestAnimationFrame(() => (el.scrollLeft = end - w));
+		}
 		lastW = w;
+		lastStep = s;
 	});
 
 	let lastToday: Date | null = null;
@@ -121,8 +128,8 @@
 
 	function snap() {
 		if (!stripEl) return;
-		const offset = presentX % STEP;
-		scrollTo(Math.round((stripEl.scrollLeft - offset) / STEP) * STEP + offset, true);
+		const offset = presentX % step;
+		scrollTo(Math.round((stripEl.scrollLeft - offset) / step) * step + offset, true);
 	}
 
 	let dragging = $state(false);
@@ -192,6 +199,7 @@
 		bind:this={jumpAnchor}
 		onclick={() => (jumpOpen = !jumpOpen)}
 	>
+		<Calendar size={16} strokeWidth={1.75} />
 		<span>{month}</span>
 		<ChevronDown size={13} strokeWidth={2} />
 	</button>
@@ -209,14 +217,15 @@
 		onscroll={() => (scrollX = stripEl?.scrollLeft ?? 0)}
 		onkeydown={onKey}
 	>
-		<div class="track" style:width="{WINDOW_DAYS * STEP - 2}px">
+		<div class="track" style:width="{WINDOW_DAYS * step}px">
 			{#key stripStart.getTime()}
 				<span
 					class="marker"
-					style:transform="translateX({daysBetween(stripStart, selected) * STEP}px)"
+					style:transform="translateX({daysBetween(stripStart, selected) * step +
+						(step - CELL) / 2}px)"
 				></span>
 			{/key}
-			{#each days as d (d.getTime())}
+			{#each days as d, i (d.getTime())}
 				{@const on = sameDay(d, selected)}
 				<button
 					class="day"
@@ -228,6 +237,7 @@
 					type="button"
 					tabindex={on ? 0 : -1}
 					aria-pressed={on}
+					style:left="{i * step + (step - CELL) / 2}px"
 					title={dayTitle(d)}
 					onclick={() => pick(d)}
 				>
@@ -267,9 +277,9 @@
 		align-items: center;
 		gap: 4px;
 		box-sizing: border-box;
-		height: 56px;
-		padding: 4px;
-		border-radius: 28px;
+		height: 44px;
+		padding: 2px;
+		border-radius: 22px;
 		background: var(--box-bg);
 		font-family: var(--font-ui);
 		transition: box-shadow 140ms ease;
@@ -287,14 +297,13 @@
 	.month {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
-		gap: 6px;
+		gap: 8px;
 		flex: none;
-		width: 138px;
-		height: 48px;
-		padding: 0 12px 0 18px;
+		width: 156px;
+		height: 40px;
+		padding: 0 10px 0 16px;
 		border: none;
-		border-radius: 24px;
+		border-radius: 20px;
 		background: transparent;
 		font: inherit;
 		font-size: 15px;
@@ -304,6 +313,8 @@
 	}
 
 	.month span {
+		flex: 1;
+		text-align: left;
 		overflow: hidden;
 		white-space: nowrap;
 		text-overflow: ellipsis;
@@ -322,32 +333,32 @@
 		--fade-end: 0px;
 		flex: 1;
 		min-width: 0;
-		height: 48px;
+		height: 40px;
 		overflow-x: auto;
 		overflow-y: hidden;
 		scrollbar-width: none;
-		border-radius: 0 24px 24px 0;
+		border-radius: 0 20px 20px 0;
 		outline: none;
 		touch-action: none;
 		user-select: none;
 		-webkit-mask-image: linear-gradient(
 			to right,
 			transparent,
-			#000 40px,
+			#000 8px,
 			#000 calc(100% - var(--fade-end) * 2),
 			transparent calc(100% - var(--fade-end))
 		);
 		mask-image: linear-gradient(
 			to right,
 			transparent,
-			#000 40px,
+			#000 8px,
 			#000 calc(100% - var(--fade-end) * 2),
 			transparent calc(100% - var(--fade-end))
 		);
 	}
 
 	.days.away {
-		--fade-end: 48px;
+		--fade-end: 40px;
 	}
 
 	.days::-webkit-scrollbar {
@@ -356,31 +367,29 @@
 
 	.track {
 		position: relative;
-		display: flex;
-		gap: 2px;
-		height: 48px;
+		height: 40px;
 	}
 
 	.marker {
 		position: absolute;
-		top: 0;
+		top: 2px;
 		left: 0;
-		width: 48px;
-		height: 48px;
+		width: 36px;
+		height: 36px;
 		border-radius: 50%;
 		background: var(--color-accent);
 		transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
 	}
 
 	.day {
-		position: relative;
+		position: absolute;
+		top: 2px;
 		display: flex;
-		flex: none;
 		flex-direction: column;
 		align-items: center;
-		width: 48px;
-		height: 48px;
-		padding: 7px 0 0;
+		width: 36px;
+		height: 36px;
+		padding: 5px 0 0;
 		border: none;
 		border-radius: 50%;
 		outline: none;
@@ -398,32 +407,18 @@
 	}
 
 	.weekday {
-		font-size: 10.5px;
-		line-height: 13px;
+		font-size: 9px;
+		line-height: 10px;
 		color: var(--color-ui-muted);
 		transition: color 160ms ease;
 	}
 
 	.number {
-		font-size: 15px;
-		line-height: 18px;
+		font-size: 14px;
+		line-height: 16px;
+		color: var(--color-ui-muted);
+		transition: color 160ms ease;
 		font-variant-numeric: tabular-nums;
-	}
-
-	.day::after {
-		content: '';
-		position: absolute;
-		bottom: 5px;
-		width: 4px;
-		height: 4px;
-		border-radius: 50%;
-		background: var(--color-accent);
-		opacity: 0;
-		transition: opacity 160ms ease;
-	}
-
-	.day.written::after {
-		opacity: 1;
 	}
 
 	.day.first .weekday {
@@ -431,8 +426,13 @@
 		color: var(--color-text-primary);
 	}
 
-	.day.future .number {
-		color: var(--color-ui-muted);
+	.day.written .number {
+		font-weight: 500;
+		color: var(--color-text-primary);
+	}
+
+	.day.future:not(.written) .number {
+		opacity: 0.6;
 	}
 
 	.day.today:not(.selected) .number {
@@ -454,22 +454,18 @@
 		font-weight: 600;
 	}
 
-	.day.selected::after {
-		background: var(--color-accent-contrast);
-	}
-
 	.day:focus-visible {
 		box-shadow: inset 0 0 0 2px var(--color-text-primary);
 	}
 
 	.back {
 		position: absolute;
-		top: 8px;
-		right: 8px;
+		top: 6px;
+		right: 6px;
 		display: grid;
 		place-items: center;
-		width: 40px;
-		height: 40px;
+		width: 32px;
+		height: 32px;
 		padding: 0;
 		border: none;
 		border-radius: 50%;

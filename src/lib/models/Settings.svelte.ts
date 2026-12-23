@@ -40,6 +40,13 @@ export interface SettingCategory {
 	settings: SettingDef[];
 }
 
+const DOC_WIDTH_OPTIONS: SettingOption[] = [
+	{ value: 1200, label: 'Very wide' },
+	{ value: 1000, label: 'Wide' },
+	{ value: 750, label: 'Standard' },
+	{ value: 650, label: 'Thin' }
+];
+
 const WIDTH_OPTIONS: SettingOption[] = [
 	{ value: 1600, label: 'Very wide' },
 	{ value: 1200, label: 'Wide' },
@@ -150,7 +157,7 @@ export const SETTINGS_REGISTRY: SettingCategory[] = [
 				max: 3000,
 				step: 50,
 				unit: 'px',
-				options: WIDTH_OPTIONS,
+				options: DOC_WIDTH_OPTIONS,
 				allowCustom: true
 			},
 			{
