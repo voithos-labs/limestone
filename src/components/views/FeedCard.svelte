@@ -228,6 +228,7 @@
 		const area = page.getBoundingClientRect();
 		held = from.height;
 		lifted = true;
+		if (!ghost) el.style.height = `${held}px`;
 		page.appendChild(layerEl);
 		await fit(page);
 		if (!cardEl || !active) return;
@@ -401,7 +402,7 @@
 		const hide = !active;
 		const list = bodyEl?.querySelector('.doc-editor > .editor > .block-list');
 		if (!list) return;
-		let trailing = hide;
+		let trailing = hide && !list.lastElementChild?.matches('.vr-spacer');
 		for (const host of [...list.querySelectorAll<HTMLElement>(':scope > .block-host')].reverse()) {
 			trailing &&=
 				host.dataset.blockKind === 'paragraph' &&
@@ -535,7 +536,7 @@
 					bind:this={bodyEl}
 					class:clamped={tall && !up}
 					class:blank={blank && !active}
-					style:max-height={tall && !up ? `${CLAMP}px` : null}
+					style:max-height={up ? null : `${tall ? CLAMP : CLAMP + 60}px`}
 				>
 					<div bind:clientHeight={innerH}>
 						<DocumentEditor
@@ -840,7 +841,10 @@
 	}
 
 	.body {
+		--vr-spacer-bg: transparent;
 		padding: 15px 0 0;
+		overflow: auto hidden;
+		scrollbar-width: none;
 		opacity: 0;
 	}
 
@@ -980,7 +984,6 @@
 	}
 
 	.body.clamped {
-		overflow: hidden;
 		-webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 72px), transparent);
 		mask-image: linear-gradient(to bottom, #000 calc(100% - 72px), transparent);
 	}
@@ -1081,7 +1084,6 @@
 		flex: 0 1 auto;
 		min-height: 110px;
 		overflow-y: auto;
-		scrollbar-width: none;
 		cursor: text;
 	}
 
