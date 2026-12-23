@@ -734,6 +734,19 @@ export async function readViewKeys(
 	return [...kept.values()];
 }
 
+export async function readDocKeys(docId: string, keys: string[]): Promise<KeptValue[]> {
+	const [row] = await select<{ views: string | null }>(
+		`SELECT json_extract(properties, '$.views') AS views FROM documents WHERE id = ?1`,
+		[docId]
+	);
+	const views = JSON.parse(row?.views ?? '{}') as Record<string, Record<string, unknown>>;
+	return keys.flatMap((key) =>
+		Object.entries(views[key] ?? {})
+			.filter(([, value]) => value !== null)
+			.map(([field, value]) => ({ key, field, value, docIds: [docId] }) as KeptValue)
+	);
+}
+
 export async function writeViewKeys(sourceId: string, kept: KeptValue[]): Promise<void> {
 	const results: BulkResult[] = [];
 	for (const k of kept)

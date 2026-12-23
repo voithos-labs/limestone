@@ -7,7 +7,7 @@
 	import { reportError, toasts } from '#lib/overlays.svelte.js';
 	import { onDestroy, onMount } from 'svelte';
 	import { revealItemInDir } from '@tauri-apps/plugin-opener';
-	import View, { listSavedViewJSON, coverArt } from '#lib/models/View.svelte.js';
+	import View, { listSavedViewJSON, coverArt, onViewFileChange } from '#lib/models/View.svelte.js';
 	import type { CoverArt, FilterNode, ViewField, ViewFieldType } from '#lib/models/View.svelte.js';
 	import type EditorState from '#lib/models/EditorState.svelte.js';
 	import { TabState } from '#lib/models/EditorState.svelte.js';
@@ -32,7 +32,7 @@
 	import InputPopover from '../ui/InputPopover.svelte';
 	import NewFolderDialog from '../dialogs/NewFolderDialog.svelte';
 	import frog from '#assets/art/frog.txt?raw';
-	import { openProjectSetup } from '#lib/views/project.svelte.js';
+	import { openProjectSetup, projectStarting } from '#lib/views/project.svelte.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import SourceDialog from '../dialogs/SourceDialog.svelte';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
@@ -155,6 +155,23 @@
 	});
 
 	$effect(() => onSourceReconciled(() => loadFolders()));
+
+	async function becomeProject() {
+		const unit = unitId;
+		const saved = (await listSavedViewJSON()).find((v) => v.unit === unit);
+		if (!saved || !tab || saved.id === view.id || unitId !== unit || projectStarting()) return;
+		if (tab.content.type !== 'view' || tab.content.view !== view) return;
+		const project = new View({ ...saved, slug: view.slug });
+		if (tab.place === null) editor.replaceViewInTab(tab, project);
+		else editor.replaceTab(tab.id, TabState.forView(project));
+	}
+
+	$effect(() => {
+		void unitId;
+		void becomeProject();
+	});
+	$effect(() => onViewFileChange(() => void becomeProject()));
+	$effect(() => onSourceReconciled(() => void becomeProject()));
 
 	let presence = $state<FolderPresence>({ state: 'ok' });
 

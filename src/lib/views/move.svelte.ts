@@ -6,6 +6,7 @@ import Folder, { folderId, folderIdPath, folderIdSource } from '#lib/models/Fold
 import {
 	dirOf,
 	leftProjectKeys,
+	readDocKeys,
 	readViewKeys,
 	writeViewKeys,
 	type KeptValue
@@ -174,6 +175,33 @@ export async function moveInto(
 		Folder.reportOpError(e, `${subject} couldn't be moved.`);
 		return false;
 	}
+}
+
+export async function moveIntoWithUndo(targetId: string, p: MovePayload, into: string) {
+	if (p.kind === 'folder') return void (await moveInto(targetId, p));
+	const sourceId = folderIdSource(targetId);
+	const back: { doc: AnyDoc; from: string; kept: KeptValue[] } | null = await (async () => {
+		const doc = await Doc.load(p.id);
+		if (doc.source.id !== sourceId) return null;
+		await flushAll();
+		const from = doc.relPath;
+		const keys = await leftProjectKeys(
+			{ sourceId, dir: dirOf(from) },
+			{ sourceId, dir: folderIdPath(targetId) }
+		);
+		return { doc, from, kept: await readDocKeys(doc.id, keys) };
+	})().catch(() => null);
+	if (!(await moveInto(targetId, p))) return;
+	const label = `Moved to ${into}`;
+	if (!back) return void toasts.push(`${label}.`);
+	undoHint.show(label, async () => {
+		try {
+			if (!(await moveNote(back.doc, back.doc.source, back.from))) return;
+			await writeViewKeys(sourceId, back.kept);
+		} catch (e) {
+			Folder.reportOpError(e, `${mark('note', back.doc.title)} couldn't be moved back.`);
+		}
+	});
 }
 
 export type ConflictChoice = 'keep' | 'replace' | 'cancel';

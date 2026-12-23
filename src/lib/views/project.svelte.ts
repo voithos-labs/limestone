@@ -175,6 +175,10 @@ export type SetupUnit = { id: string; name: string };
 
 let starting = false;
 
+export function projectStarting(): boolean {
+	return starting;
+}
+
 export async function openProjectSetup(editor: EditorState, unit?: SetupUnit, inTab?: TabState) {
 	if (!unit) return palette.showProjects();
 	if (starting) return;

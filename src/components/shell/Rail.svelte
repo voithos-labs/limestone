@@ -4,6 +4,13 @@
 	import View, { onAppViewChange, onViewFileChange } from '#lib/models/View.svelte.js';
 	import { ctxMenu, mark, palette, reportError, type CtxEntry } from '#lib/overlays.svelte.js';
 	import { getViewIcon } from '#lib/views/filterDisplay.js';
+	import {
+		canMoveInto,
+		isMove,
+		moveIntoWithUndo,
+		movingNow,
+		readMove
+	} from '#lib/views/move.svelte.js';
 	import { groupProjects, nextPin } from '#lib/views/project.svelte.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import { cloudAccount, displayName } from '#lib/services/cloud.js';
@@ -147,6 +154,27 @@
 		}
 	}
 
+	let overId: string | null = $state(null);
+
+	function takes(v: View) {
+		return !!v.unit?.startsWith('folder:') && canMoveInto(v.unit, movingNow());
+	}
+
+	function onMoveOver(e: DragEvent, v: View) {
+		if (!isMove(e) || !takes(v)) return;
+		e.preventDefault();
+		if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+		overId = v.id;
+	}
+
+	function onMoveDrop(e: DragEvent, v: View) {
+		overId = null;
+		const p = isMove(e) ? readMove(e) : null;
+		if (!p || !v.unit || !takes(v)) return;
+		e.preventDefault();
+		void moveIntoWithUndo(v.unit, p, v.slug);
+	}
+
 	function projectMenu(v: View): CtxEntry[] {
 		return [
 			{
@@ -205,10 +233,14 @@
 		class:active={shown === v.id}
 		class:sliding={i >= 0 && dragId !== null}
 		class:dragged={dragId === v.id}
+		class:over={overId === v.id}
 		style:transform={i >= 0 ? shift(v, i) : undefined}
 		title={v.slug}
 		tabindex="-1"
 		use:ctxMenu={() => projectMenu(v)}
+		ondragover={(e) => onMoveOver(e, v)}
+		ondragleave={() => overId === v.id && (overId = null)}
+		ondrop={(e) => onMoveDrop(e, v)}
 		{...press(() => show(TabState.forView(v)), i >= 0 ? (e) => armDrag(e, v) : undefined)}
 	>
 		{#if v.emoji}<span class="emoji">{v.emoji}</span>{:else}<Icon size={16} />{/if}
@@ -407,6 +439,11 @@
 	.item.active::after {
 		bottom: -5px;
 		background: radial-gradient(circle at 0 100%, transparent 4.5px, var(--color-surface) 5px);
+	}
+
+	.item.over {
+		background: var(--chip-bg-hover);
+		box-shadow: inset 0 0 0 1.5px var(--color-accent);
 	}
 
 	.notch {

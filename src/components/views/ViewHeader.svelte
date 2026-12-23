@@ -7,7 +7,12 @@
 	import { onSourceReconciled } from '#lib/models/Source.js';
 	import { foldersHidden } from '#lib/models/Settings.svelte.js';
 	import ShareMark from '../ui/ShareMark.svelte';
-	import Folder, { folderId, folderIdSource, folderIdPath } from '#lib/models/Folder.js';
+	import Folder, {
+		folderId,
+		folderIdSource,
+		folderIdPath,
+		isSourceRoot
+	} from '#lib/models/Folder.js';
 	import Tag, { tagSlug } from '#lib/models/Tag.js';
 	import { dashboardNotes } from '#lib/views/project.svelte.js';
 	import FaceSwitcher from './FaceSwitcher.svelte';
@@ -487,7 +492,7 @@
 		const temporary = view.temporary;
 		const parent =
 			unit && !temporary ? enclosingProject(unit, await listSavedViewJSON()) : undefined;
-		if (!unit || !parent?.unit) return void (above = []);
+		if (!unit || !parent?.unit || isSourceRoot(parent.unit)) return void (above = []);
 		const base = folderIdPath(parent.unit);
 		const mids = foldersHidden()
 			? []
