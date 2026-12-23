@@ -843,13 +843,18 @@
 		display: flex;
 		flex: 1;
 		min-width: 0;
+		margin-left: -8px;
 		overflow-x: auto;
 		scrollbar-width: none;
 	}
 
+	.checked .foot-meta :global(.todo .check) {
+		display: none;
+	}
+
 	.foot-meta :global(.meta-row) {
 		flex-wrap: nowrap;
-		margin-top: 0;
+		margin: 0;
 	}
 
 	.foot-meta :global(.meta-row *) {
@@ -1114,8 +1119,18 @@
 
 	.feed-card.up .foot {
 		flex-shrink: 0;
-		height: 52px;
+		align-items: flex-end;
+		height: auto;
+		min-height: 52px;
 		padding: 0 24px 22px 30px;
+	}
+
+	.up .actions {
+		margin-bottom: -1px;
+	}
+
+	.up .foot-meta :global(:is(.meta-row, .tags-chip)) {
+		flex-wrap: wrap;
 	}
 
 	.up .body :global(.doc-editor) {
@@ -1128,6 +1143,11 @@
 
 	.up .body :global(.doc-editor.flow > .editor > .block-list) {
 		padding-inline: 30px;
+	}
+
+	.up .body :global(.doc-editor.flow > .editor > .editor-tail) {
+		height: 12px;
+		margin-top: 0;
 	}
 
 	.up .body :global(.doc-editor.flow .hero-inner) {

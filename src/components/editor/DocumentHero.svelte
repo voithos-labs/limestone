@@ -484,28 +484,6 @@
 			changes.disconnect();
 		};
 	});
-	$effect(() => {
-		const row = metaRow;
-		if (!row) return;
-		const mark = () => {
-			for (const sep of row.querySelectorAll<HTMLElement>('[data-sep]')) {
-				const next = sep.nextElementSibling;
-				const wrapped =
-					!next || next.getBoundingClientRect().top >= sep.getBoundingClientRect().bottom;
-				sep.style.visibility = wrapped ? 'hidden' : '';
-			}
-		};
-		const resize = new ResizeObserver(mark);
-		resize.observe(row);
-		const mutate = new MutationObserver(mark);
-		mutate.observe(row, { childList: true, subtree: true });
-		mark();
-		return () => {
-			resize.disconnect();
-			mutate.disconnect();
-		};
-	});
-
 	let lineWidth = $state(0);
 	let titleWidth = $state(0);
 	let actionsMeasured = $state(0);
@@ -802,7 +780,6 @@
 			<div class="meta-row" bind:this={metaRow}>
 				<button
 					class="loc-chip"
-					class:icon-only={bar}
 					bind:this={pickAnchor}
 					title={opensPlace
 						? `Open ${fullPath}`
@@ -818,17 +795,15 @@
 					{#if project?.emoji}
 						<span class="loc-emoji">{project.emoji}</span>
 					{:else if project}
-						<Bookmark size={soft ? 14 : 12} strokeWidth={soft ? 1.75 : 2} />
+						<Bookmark size={14} strokeWidth={1.75} />
 					{:else}
-						<FolderInput size={soft ? 14 : 12} strokeWidth={soft ? 1.75 : 2} />
+						<FolderInput size={14} strokeWidth={1.75} />
 					{/if}
-					{#if !bar}
-						<span class="loc-part src">{project?.slug ?? srcName}</span>
-						{#each locParts as part}
-							<span class="crumb-sep">/</span>
-							<span class="loc-part">{part}</span>
-						{/each}
-					{/if}
+					<span class="loc-part src">{project?.slug ?? srcName}</span>
+					{#each locParts as part}
+						<span class="crumb-sep">/</span>
+						<span class="loc-part">{part}</span>
+					{/each}
 				</button>
 				<span
 					class="tags-chip"
@@ -850,7 +825,7 @@
 								onclick={(e) => e.stopPropagation()}
 								onpointerleave={() => (confirmingId = null)}
 							>
-								<TagIcon size={soft ? 12 : 11} strokeWidth={soft ? 1.75 : 2} />{t.slug}
+								<TagIcon size={12} strokeWidth={1.75} />{t.slug}
 								<button class="tag-yes" type="button" onclick={() => toggleTag(t)}>Confirm</button>
 								<button
 									class="tag-x"
@@ -864,8 +839,8 @@
 							</span>
 						{:else}
 							<span class="tag">
-								<TagIcon size={soft ? 12 : 11} strokeWidth={soft ? 1.75 : 2} />{t.slug}
-								{#if !soft || tagMenuOpen}
+								<TagIcon size={12} strokeWidth={1.75} />{t.slug}
+								{#if tagMenuOpen}
 									<button
 										class="tag-x"
 										type="button"
@@ -876,7 +851,7 @@
 											askToggle(t);
 										}}
 									>
-										<X size={soft ? 11 : 9} strokeWidth={soft ? 2 : 2.5} />
+										<X size={11} strokeWidth={2} />
 									</button>
 								{/if}
 							</span>
@@ -884,7 +859,7 @@
 					{/each}
 					{#if !chipTags.length}
 						<span class="add-tags">
-							<Plus size={soft ? 14 : 11} strokeWidth={soft ? 1.75 : 2} />{soft ? 'Tag' : 'tag'}
+							<Plus size={14} strokeWidth={1.75} />Tag
 						</span>
 					{/if}
 				</span>
@@ -896,18 +871,16 @@
 						title="Tagged in the text. Click to find it"
 						onclick={() => onTextTag?.(t.slug)}
 					>
-						<TagIcon size={soft ? 12 : 11} strokeWidth={soft ? 1.75 : 2} />{t.slug}
+						<TagIcon size={12} strokeWidth={1.75} />{t.slug}
 					</button>
 				{/each}
 				{#if isTodo}
-					{#if !soft}<span class="meta-sep" data-sep></span>{/if}
-					<TodoCard {handle} version={tagsSaved} onRemove={removeTodo} {soft} />
+					<TodoCard {handle} version={tagsSaved} onRemove={removeTodo} soft />
 				{/if}
 				<DocProperties
 					{handle}
 					open={propsOpen}
 					inline
-					{soft}
 					place={project?.unit}
 					onCount={(n) => (propCount = n)}
 					{onError}
@@ -999,14 +972,6 @@
 		padding-top: 46px;
 	}
 
-	.meta-sep {
-		flex-shrink: 0;
-		width: 1px;
-		height: 16px;
-		margin: 0 4px;
-		background: var(--color-border);
-	}
-
 	.top-actions,
 	.collapsible {
 		display: flex;
@@ -1030,12 +995,6 @@
 
 	.head-row.bar .title-line {
 		display: contents;
-	}
-
-	.loc-chip.icon-only {
-		justify-content: center;
-		width: 24px;
-		padding: 0;
 	}
 
 	.head-row.bar .title-left {
@@ -1246,11 +1205,12 @@
 		display: flex;
 		align-items: center;
 		flex-wrap: wrap;
-		gap: 6px;
+		gap: 2px;
 		min-width: 0;
-		margin-top: 10px;
+		margin: 6px 0 0 -8px;
 		font-family: var(--font-ui);
-		font-size: 12px;
+		font-size: 13px;
+		line-height: 24px;
 		color: var(--color-ui-muted);
 	}
 
@@ -1401,31 +1361,24 @@
 		background: transparent;
 	}
 
-	.head-row.soft .meta-row {
-		gap: 2px;
-		margin: 6px 0 0 -8px;
-		font-size: 13px;
-		line-height: 24px;
-	}
-
-	.head-row.soft .loc-chip {
+	.meta-row .loc-chip {
 		gap: 6px;
 		background: transparent;
 		font-size: 13px;
 	}
 
-	.head-row.soft .loc-chip:enabled:hover {
+	.meta-row .loc-chip:enabled:hover {
 		background: var(--chip-bg-hover);
 	}
 
-	.head-row.soft .loc-emoji {
+	.meta-row .loc-emoji {
 		display: inline-flex;
 		justify-content: center;
 		width: 14px;
 		font-size: 12px;
 	}
 
-	.head-row.soft .tag {
+	.meta-row .tag {
 		gap: 4px;
 		height: 22px;
 		padding: 0 9px;
@@ -1433,23 +1386,23 @@
 		line-height: 22px;
 	}
 
-	.head-row.soft .tag-x {
+	.meta-row .tag-x {
 		width: 16px;
 		height: 16px;
 		margin: 0 -5px 0 0;
 	}
 
-	.head-row.soft .tags-chip {
+	.meta-row .tags-chip {
 		order: 1;
 		margin-left: 8px;
 	}
 
-	.head-row.soft .tag.from-text {
+	.meta-row .tag.from-text {
 		order: 1;
 		margin-left: 8px;
 	}
 
-	.head-row.soft .add-tags {
+	.meta-row .add-tags {
 		gap: 6px;
 		margin-left: -8px;
 		padding: 0 8px;
@@ -1459,7 +1412,7 @@
 		font-size: 13px;
 	}
 
-	.head-row.soft .tags-chip:hover .add-tags {
+	.meta-row .tags-chip:hover .add-tags {
 		background: var(--chip-bg-hover);
 		color: var(--color-text-primary);
 	}

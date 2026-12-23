@@ -47,6 +47,20 @@
 		})
 	);
 
+	const selectedX = $derived(daysBetween(stripStart, selected) * STEP);
+	const away = $derived(
+		stripW > 0 &&
+			(onToday ? !atPresent : selectedX + STEP <= scrollX || selectedX >= scrollX + stripW)
+	);
+	const viewed = $derived.by(() => {
+		const d = addDays(stripStart, Math.floor((scrollX + stripW / 2) / STEP));
+		const sameYear = d.getFullYear() === today.getFullYear();
+		return d.toLocaleDateString(
+			undefined,
+			sameYear ? { month: 'long' } : { month: 'short', year: 'numeric' }
+		);
+	});
+
 	const cutOff = $derived(Math.abs(scrollX - presentX) % STEP);
 	const fadeEnd = $derived(Math.min(28, Math.min(cutOff, STEP - cutOff) * 2.5));
 
@@ -255,7 +269,10 @@
 		onclick={() => (jumpOpen = !jumpOpen)}
 	>
 		<Calendar size={16} strokeWidth={1.75} />
-		<span><b>{shownWeekday}</b> {shownDate}</span>
+		<span class="shown" class:away>
+			<span class="date"><b>{shownWeekday}</b> {shownDate}</span>
+			<span class="viewed" aria-hidden={!away}>{viewed}</span>
+		</span>
 		<ChevronDown size={13} strokeWidth={2} />
 	</button>
 	<div
@@ -384,6 +401,34 @@
 		white-space: nowrap;
 		color: var(--color-ui-muted);
 		font-variant-numeric: tabular-nums;
+	}
+
+	.shown {
+		position: relative;
+	}
+
+	.date,
+	.viewed {
+		transition: opacity 120ms ease;
+	}
+
+	.viewed {
+		position: absolute;
+		left: 0;
+		opacity: 0;
+	}
+
+	.away .date {
+		opacity: 0;
+	}
+
+	.away .viewed {
+		opacity: 1;
+	}
+
+	.month .viewed {
+		font-weight: 500;
+		color: var(--color-text-primary);
 	}
 
 	.month b {

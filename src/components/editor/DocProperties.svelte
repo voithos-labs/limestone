@@ -31,7 +31,6 @@
 		handle,
 		open = false,
 		inline = false,
-		soft = false,
 		place,
 		onCount,
 		onError = reportError
@@ -39,7 +38,6 @@
 		handle: Doc;
 		open?: boolean;
 		inline?: boolean;
-		soft?: boolean;
 		place?: string;
 		onCount?: (n: number) => void;
 		onError?: ReportError;
@@ -172,16 +170,15 @@
 </script>
 
 {#if open && entries.length > 0 && row}
-	<div class="doc-props" class:inline class:soft>
+	<div class="doc-props" class:inline>
 		{#each entries as entry (entry.view.id)}
-			{#if inline && !soft}<span class="row-sep" data-sep></span>{/if}
 			<div class="view-row">
-				{#if !soft || entry.view.unit !== place}
+				{#if !inline || entry.view.unit !== place}
 					<span class="view-label">
 						{#if entry.view.emoji}
 							<span class="view-emoji">{entry.view.emoji}</span>
 						{:else}
-							<Box size={soft ? 14 : 12} strokeWidth={1.75} />
+							<Box size={inline ? 14 : 12} strokeWidth={1.75} />
 						{/if}
 						<span class="view-name">{entry.view.slug}</span>
 					</span>
@@ -191,8 +188,8 @@
 					{@const raw = rawStatefulValue(row!, field)}
 					{@const filled = raw != null && raw !== '' && !(Array.isArray(raw) && raw.length === 0)}
 					{@const pill =
-						soft && filled && (field.type === 'select' || field.type === 'multiselect')}
-					{#if !soft}<span class="sep"></span>{/if}
+						inline && filled && (field.type === 'select' || field.type === 'multiselect')}
+					{#if !inline}<span class="sep"></span>{/if}
 					<button
 						class="prop"
 						class:empty={!filled}
@@ -202,15 +199,15 @@
 						use:ctxMenu={() => propMenu(entry.view, field)}
 						onclick={(e) => onCellClick(e, entry.view, field)}
 					>
-						{#if soft && field.type === 'boolean'}
+						{#if inline && field.type === 'boolean'}
 							<span class="box" class:on={raw === true}><Check size={10} strokeWidth={3} /></span>
 						{:else if !pill}
-							<Icon size={soft ? 14 : 12} strokeWidth={1.75} />
+							<Icon size={inline ? 14 : 12} strokeWidth={1.75} />
 						{/if}
-						{#if soft ? !pill : !filled || listPrefixed(field.type)}
+						{#if inline ? !pill : !filled || listPrefixed(field.type)}
 							<span class="prop-label">{fieldLabel(field)}</span>
 						{/if}
-						{#if !soft || (filled && field.type !== 'boolean')}
+						{#if !inline || (filled && field.type !== 'boolean')}
 							<span class="prop-value"><CellValue {field} row={row!} /></span>
 						{/if}
 					</button>
@@ -262,14 +259,6 @@
 
 	.doc-props.inline {
 		display: contents;
-	}
-
-	.row-sep {
-		flex-shrink: 0;
-		width: 1px;
-		height: 16px;
-		margin: 0 4px;
-		background: var(--color-border);
 	}
 
 	.view-row {
@@ -354,26 +343,26 @@
 		border-radius: 6px;
 	}
 
-	.soft .view-row {
+	.inline .view-row {
 		gap: 2px;
 		background: transparent;
 		font-size: 13px;
 	}
 
-	.soft .view-label {
+	.inline .view-label {
 		gap: 6px;
 		font-weight: 400;
 	}
 
-	.soft .view-emoji {
+	.inline .view-emoji {
 		display: inline-flex;
 		justify-content: center;
 		width: 14px;
 		font-size: 12px;
 	}
 
-	.soft .prop-value :global(.pill),
-	.soft .prop-value :global(.status-pill) {
+	.inline .prop-value :global(.pill),
+	.inline .prop-value :global(.status-pill) {
 		height: 22px;
 		font-size: 12px;
 		line-height: 22px;
@@ -397,16 +386,16 @@
 		color: #fff;
 	}
 
-	.soft .prop {
+	.inline .prop {
 		gap: 6px;
 		padding: 0 8px;
 	}
 
-	.soft .prop-label::first-letter {
+	.inline .prop-label::first-letter {
 		text-transform: uppercase;
 	}
 
-	.soft .prop.empty .prop-label {
+	.inline .prop.empty .prop-label {
 		color: var(--color-ui-dulled);
 	}
 
