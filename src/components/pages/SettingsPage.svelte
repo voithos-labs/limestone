@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { invoke } from '@tauri-apps/api/core';
 	import {
 		addSourceRequest,
 		describeError,
@@ -1225,6 +1226,7 @@
 		customKeys = customKeys.filter((k) => k !== def.key);
 		const option = def.options?.find((o) => String(o.value) === v);
 		if (option) setValue(def, option.value);
+		else if (def.installedFonts) setValue(def, v);
 	}
 
 	// ── App-styled dropdowns (native <select> option lists can't match our menus) ─
@@ -1234,6 +1236,50 @@
 		themes.filter((t) => t.type === themeType).map((t) => ({ value: t.key, label: t.name }))
 	);
 
+	let installedFonts: string[] = $state([]);
+	invoke<string[]>('list_fonts')
+		.then((names) => (installedFonts = names.filter(fontLoads)))
+		.catch((e) => console.error('list fonts failed', e));
+
+	function fontLoads(name: string): boolean {
+		const pen = document.createElement('canvas').getContext('2d');
+		if (!pen) return true;
+		const width = (family: string) => {
+			pen.font = `40px ${family}`;
+			return pen.measureText('mmmwwiillQg&@1234').width;
+		};
+		return ['monospace', 'serif'].some((g) => width(`'${name}', ${g}`) !== width(g));
+	}
+
+	const fontStack = (name: string) => `'${name}', system-ui, sans-serif`;
+
+	function fontItems(def: SettingDef): MenuEntry[] {
+		const presets = (def.options ?? []).map((o) => ({
+			value: String(o.value),
+			label: o.label,
+			font: String(o.value)
+		}));
+		const listed = new Set(presets.map((p) => p.label));
+		const current = String(settings.get(def.key));
+		const others = installedFonts
+			.filter((name) => !listed.has(name) && !/['\\]/.test(name))
+			.map((name) => ({ value: fontStack(name), label: name, font: fontStack(name) }));
+		if (![...presets, ...others].some((o) => o.value === current))
+			presets.push({ value: current, label: selectLabel(def), font: current });
+		return others.length
+			? [...presets, { kind: 'divider', section: 'On this computer' }, ...others]
+			: presets;
+	}
+
+	function selectLabel(def: SettingDef): string {
+		const value = settings.get(def.key);
+		const option = def.options?.find((o) => o.value === value);
+		if (option) return option.label;
+		return def.installedFonts
+			? String(value).split(',')[0].replace(/['"]/g, '').trim()
+			: String(value);
+	}
+
 	let selectMenuOpen = $state(false);
 	let selectAnchor: HTMLElement | null = $state(null);
 	let openSelectDef: SettingDef | null = $state(null);
@@ -1241,6 +1287,7 @@
 	const openSelectItems = $derived.by((): MenuEntry[] => {
 		const def = openSelectDef;
 		if (!def) return [];
+		if (def.installedFonts) return fontItems(def);
 		const items: MenuEntry[] = (def.options ?? []).map((o) => ({
 			value: String(o.value),
 			label: o.label
@@ -1413,10 +1460,11 @@
 					{@render numberField(def)}
 				{/if}
 				<button class="chip-select" type="button" onclick={(e) => openSelect(def, e)}>
-					<span class="chip-select-value">
-						{showCustom
-							? 'Custom'
-							: ((def.options ?? []).find((o) => o.value === value)?.label ?? String(value))}
+					<span
+						class="chip-select-value"
+						style:font-family={def.installedFonts ? String(value) : null}
+					>
+						{showCustom ? 'Custom' : selectLabel(def)}
 					</span>
 					<ChevronDown size={13} strokeWidth={2} />
 				</button>
@@ -1925,7 +1973,11 @@
 									{stuckCount(s.id)} not synced
 								</button>
 							{/if}
-							<SyncDetails sourceId={s.id} noteCount={sourceCounts[s.id]} warnings={sourceWarnings(s)}>
+							<SyncDetails
+								sourceId={s.id}
+								noteCount={sourceCounts[s.id]}
+								warnings={sourceWarnings(s)}
+							>
 								<span class="count">
 									{#if sourceCounts[s.id] === undefined}
 										…
@@ -2359,6 +2411,9 @@
 	items={openSelectItems}
 	selected={openSelectValue}
 	onSelect={onSelectMenu}
+	searchable={!!openSelectDef?.installedFonts}
+	placeholder="Search fonts"
+	maxWidth={280}
 	minWidth={148}
 />
 

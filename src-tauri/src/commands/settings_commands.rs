@@ -18,6 +18,27 @@ pub fn get_app_info(app: AppHandle, app_data: State<AppData>) -> AppInfo {
     }
 }
 
+#[tauri::command(async)]
+pub fn list_fonts() -> Vec<String> {
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    let has_letters = |id| {
+        db.with_face_data(id, |data, index| {
+            ttf_parser::Face::parse(data, index).is_ok_and(|face| face.glyph_index('a').is_some())
+        })
+        .unwrap_or(false)
+    };
+    let mut names: Vec<String> = db
+        .faces()
+        .filter(|face| has_letters(face.id))
+        .filter_map(|face| face.families.first().map(|(name, _)| name.clone()))
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names.dedup();
+    names
+}
+
 #[tauri::command]
 pub fn get_setting(app_data: State<AppData>, key: String) -> Option<Value> {
     dot_get(&app_data.settings.read().unwrap(), &key).cloned()

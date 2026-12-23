@@ -415,6 +415,7 @@ export interface MenuItem {
 	keepOpen?: boolean;
 	danger?: boolean;
 	hint?: string; // its current state, trailing in muted text
+	font?: string;
 }
 
 export interface MenuDivider {

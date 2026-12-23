@@ -31,6 +31,7 @@ export interface SettingDef {
 	unit?: string;
 	options?: SettingOption[];
 	allowCustom?: boolean;
+	installedFonts?: boolean;
 }
 
 export interface SettingCategory {
@@ -203,13 +204,15 @@ export const SETTINGS_REGISTRY: SettingCategory[] = [
 					{ value: 'Verdana, Geneva, sans-serif', label: 'Verdana' },
 					{ value: 'Georgia, serif', label: 'Georgia' },
 					{ value: "'Times New Roman', Times, serif", label: 'Times New Roman' },
+					{ value: "'Courier New', Courier, monospace", label: 'Courier New' },
 					{ value: "Consolas, 'Cascadia Mono', Menlo, ui-monospace, monospace", label: 'Consolas' },
 					{
 						value:
 							"'Cascadia Code', 'Cascadia Mono', Consolas, 'JetBrains Mono', ui-monospace, monospace",
 						label: 'Monospace'
 					}
-				]
+				],
+				installedFonts: true
 			},
 			{
 				key: 'editor.font_size',
