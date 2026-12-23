@@ -2,7 +2,7 @@
 	import {
 		SlidersHorizontal,
 		ExternalLink,
-		Star,
+		House,
 		TriangleAlert,
 		Cloud,
 		CloudOff,
@@ -69,8 +69,8 @@
 		{ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink },
 		{
 			value: 'default',
-			label: source?.id === defaultSourceId ? 'Remove default' : 'Set as default',
-			icon: Star
+			label: source?.id === defaultSourceId ? 'Remove as home' : 'Set as home',
+			icon: House
 		},
 		...(onToggleSync && !missing
 			? [

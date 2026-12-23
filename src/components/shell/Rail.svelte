@@ -233,6 +233,15 @@
 		</button>
 		<button
 			class="item"
+			class:active={editor.isTabFocused({ kind: 'sources' })}
+			title="Sources"
+			tabindex="-1"
+			{...press(() => openPage('sources'))}
+		>
+			<FolderInput size={16} />
+		</button>
+		<button
+			class="item"
 			class:active={shown === 'shared'}
 			title="Shared"
 			tabindex="-1"
@@ -270,15 +279,6 @@
 			{:else}
 				<CircleUser size={17} />
 			{/if}
-		</button>
-		<button
-			class="item"
-			class:active={editor.isTabFocused({ kind: 'sources' })}
-			title="Sources"
-			tabindex="-1"
-			{...press(() => openPage('sources'))}
-		>
-			<FolderInput size={16} />
 		</button>
 		<button
 			class="item"

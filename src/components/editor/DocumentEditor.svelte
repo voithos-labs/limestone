@@ -29,7 +29,7 @@
 	import '@voithos-labs/aragonite/styles/editor-theme.css';
 	// yes you must load editor-tokens.css after aragonite's editor-theme.css
 	import './editor-tokens.css';
-	import { EDITOR_PLUGINS, logPluginError } from './editor-plugins';
+	import { EDITOR_PLUGINS, EDITOR_SYNTAX, logPluginError } from './editor-plugins';
 	import { noteEditor } from './note-editor-plugin';
 
 	// app-wide models and services
@@ -1387,6 +1387,7 @@
 			blockDragHandles={true}
 			searchBarAnchor={flow ? findBarAnchor : undefined}
 			plugins={notePlugins}
+			syntax={EDITOR_SYNTAX}
 			{resolveImageUrl}
 			{imageCrossOrigin}
 			{onLinkActivate}

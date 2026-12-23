@@ -16,7 +16,7 @@
 	import type { EditorInstance, PastedImage } from '@voithos-labs/aragonite';
 	import '@voithos-labs/aragonite/styles/editor-theme.css';
 	import '../editor/editor-tokens.css';
-	import { EDITOR_PLUGINS, logPluginError } from '../editor/editor-plugins';
+	import { EDITOR_PLUGINS, EDITOR_SYNTAX, logPluginError } from '../editor/editor-plugins';
 	import { noteEditor } from '../editor/note-editor-plugin';
 	import MarkdownHandle from '#lib/models/MarkdownHandle.js';
 	import type View from '#lib/models/View.svelte.js';
@@ -621,6 +621,7 @@
 				searchBar={false}
 				placeholder={todo === null ? 'Take a note…' : open ? 'Add details…' : 'Add a todo…'}
 				{plugins}
+				syntax={EDITOR_SYNTAX}
 				{resolveImageUrl}
 				{onPasteImage}
 				{onLinkActivate}

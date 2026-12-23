@@ -62,6 +62,7 @@
 	} from '#lib/services/cloud.js';
 	import { cloudStatus, STUCK, type StuckWhy } from '#lib/services/cloudStatus.svelte.js';
 	import Doc from '#lib/models/Doc.js';
+	import View from '#lib/models/View.svelte.js';
 	import { openPath } from '@tauri-apps/plugin-opener';
 	import SourceDialog from '../dialogs/SourceDialog.svelte';
 	import SourceRemoval from '../dialogs/SourceRemoval.svelte';
@@ -71,6 +72,7 @@
 	import DeleteAccountDialog from '../dialogs/DeleteAccountDialog.svelte';
 	import Toggle from '../ui/Toggle.svelte';
 	import SyncDetails, { type SyncWarning } from '../ui/SyncDetails.svelte';
+	import SyncMark from '../ui/SyncMark.svelte';
 	import Avatar from '../ui/Avatar.svelte';
 	import ProfileDialog from '../dialogs/ProfileDialog.svelte';
 	import FolderStyleTiles from '../ui/FolderStyleTiles.svelte';
@@ -121,9 +123,13 @@
 		Monitor,
 		MonitorX,
 		Cloud,
+		CloudAlert,
+		CloudCheck,
+		CloudOff,
 		HardDrive,
 		Trash2,
 		FolderOpen,
+		House,
 		ArrowLeft,
 		Paperclip
 	} from '@lucide/svelte';
@@ -314,11 +320,20 @@
 	const internal = (s: Source) => internalRoot !== '' && flat(s.path).startsWith(internalRoot);
 
 	let cloudSources: CloudSource[] = $state([]);
+	let cloudFailed = $state(false);
 	let adding: string | null = $state(null);
-	const offDevice = $derived(cloudSources.filter((c) => !sources.some((s) => s.id === c.id)));
 
 	async function loadCloudSources() {
-		cloudSources = cloudStatus.signedIn ? await listCloudSources().catch(() => []) : [];
+		cloudFailed = false;
+		if (!cloudStatus.signedIn) {
+			cloudSources = [];
+			return;
+		}
+		try {
+			cloudSources = await listCloudSources();
+		} catch {
+			cloudFailed = true;
+		}
 	}
 
 	let cloudMenuOpen = $state(false);
@@ -394,7 +409,7 @@
 			await setDefaultSource(s.id === defaultSourceId ? null : s.id);
 			defaultSourceId = await getDefaultSourceId();
 		} catch (e) {
-			sourceError = describeError(e, "The default source couldn't be changed.");
+			sourceError = describeError(e, "Your home source couldn't be changed.");
 		}
 	}
 
@@ -470,13 +485,121 @@
 		}
 	}
 
+	const offDevice = $derived(cloudSources.filter((c) => !sources.some((s) => s.id === c.id)));
+
+	const overall = $derived.by(() => {
+		if (!cloudStatus.signedIn) {
+			return {
+				kind: cloudStatus.expired ? 'paused' : 'local',
+				title: cloudStatus.expired ? 'You were signed out' : 'Sync is off',
+				detail: 'Sign in to use your notes on every device',
+				action: 'Sign in'
+			};
+		}
+		const mine = sources.filter((s) => cloudStatus.synced.has(s.id));
+		if (!mine.length) {
+			return {
+				kind: 'local',
+				title: 'Nothing is synced yet',
+				detail: "Turn on sync from a source's menu"
+			};
+		}
+		const entries = mine.map((s) => cloudStatus.sources.get(s.id));
+		const count = mine.reduce((sum, s) => sum + (sourceCounts[s.id] ?? 0), 0);
+		const place = mine.length === 1 ? '1 source' : `${mine.length} sources`;
+		const detail = `${count.toLocaleString()} ${count === 1 ? 'note' : 'notes'} in ${place}`;
+		if (entries.some((e) => e?.phase === 'unconfirmed')) {
+			return {
+				kind: 'paused',
+				title: 'Confirm your email to start syncing',
+				detail,
+				action: 'Open account'
+			};
+		}
+		const stuck = entries.reduce((sum, e) => sum + (e?.stuck.length ?? 0), 0);
+		if (stuck) {
+			const title = stuck === 1 ? "1 note isn't synced" : `${stuck} notes aren't synced`;
+			return { kind: 'attention', title, detail };
+		}
+		const states = mine.map((s) => ({ s, sync: cloudStatus.summary(s.id) }));
+		const trouble =
+			states.find((x) => x.sync.kind === 'attention') ??
+			states.find((x) => x.sync.kind === 'paused');
+		if (trouble) {
+			const where = mine.length > 1 ? sourceName(trouble.s) : detail;
+			return { kind: trouble.sync.kind, title: trouble.sync.label, detail: where };
+		}
+		const syncing = states.find((x) => x.sync.kind === 'syncing');
+		if (syncing) {
+			return { kind: 'syncing', title: 'Syncing…', detail, syncing: syncing.s.id };
+		}
+		return { kind: 'synced', title: 'Everything is synced', detail };
+	});
+
+	let sourceQuery = $state('');
+	const sourceTokens = $derived(sourceQuery.trim().toLowerCase().split(/\s+/).filter(Boolean));
+	const foundSources = $derived(sources.filter((s) => found(`${sourceName(s)} ${s.path}`)));
+	const foundCloud = $derived(offDevice.filter((c) => found(c.title || 'Untitled')));
+
+	function found(text: string): boolean {
+		const lower = text.toLowerCase();
+		return sourceTokens.every((token) => lower.includes(token));
+	}
+
+	const SHADES = [0.6, 0.5, 0.4];
+
+	const shelf = $derived(
+		sources
+			.filter((s) => sourceCounts[s.id])
+			.map((s, i) => {
+				const count = sourceCounts[s.id];
+				const entry = cloudStatus.sources.get(s.id);
+				const synced =
+					cloudStatus.signedIn && cloudStatus.synced.has(s.id) && entry?.phase !== 'unconfirmed';
+				const stuck = synced ? Math.min(count, entry?.stuck.length ?? 0) : 0;
+				const notes = `${count.toLocaleString()} ${count === 1 ? 'note' : 'notes'}`;
+				const state = !synced
+					? ', only on this device'
+					: stuck
+						? `, ${stuck.toLocaleString()} not synced`
+						: '';
+				return {
+					source: s,
+					count,
+					synced,
+					stuck,
+					shade: SHADES[i % SHADES.length],
+					label: `${sourceName(s)}: ${notes}${state}`
+				};
+			})
+	);
+
+	const catFace = $derived(
+		overall.kind === 'synced'
+			? '^.^'
+			: overall.kind === 'attention'
+				? 'O.O'
+				: overall.kind === 'syncing'
+					? 'o.o'
+					: '-.-'
+	);
+
+	async function openSource(s: Source) {
+		if (session.missingSources.has(s.id)) return editSource(s);
+		try {
+			session.editors[0]?.openView(await View.forUnit(`folder:${s.id}:`, sourceName(s)));
+		} catch (e) {
+			sourceError = describeError(e, `${sourceName(s)} couldn't be opened.`);
+		}
+	}
+
 	let srcMenuOpen = $state(false);
 	let srcMenuAnchor: HTMLElement | null = $state(null);
 	let menuSource: Source | null = $state(null);
 
-	function openSourceMenu(s: Source, e: MouseEvent) {
+	function openSourceMenu(s: Source, anchor: HTMLElement | null) {
 		menuSource = s;
-		srcMenuAnchor = e.currentTarget as HTMLElement;
+		srcMenuAnchor = anchor;
 		srcMenuOpen = true;
 	}
 
@@ -1309,6 +1432,45 @@
 	{/each}
 {/snippet}
 
+{#snippet searchChip(placeholder: string, get: () => string, set: (v: string) => void)}
+	<label class="search-chip">
+		<Search size={14} strokeWidth={1.75} />
+		<input
+			class="search-input"
+			type="text"
+			{placeholder}
+			aria-label={placeholder}
+			bind:value={get, set}
+			onkeydown={(e) => {
+				if (e.key !== 'Escape') return;
+				if (get()) set('');
+				else e.currentTarget.blur();
+			}}
+		/>
+		{#if get()}
+			<button class="search-clear" type="button" aria-label="Clear search" onclick={() => set('')}>
+				<X size={12} strokeWidth={2} />
+			</button>
+		{/if}
+	</label>
+{/snippet}
+
+{#snippet sourcesBar()}
+	{#if page}<span class="who-name">Sources</span>{/if}
+	{@render searchChip(
+		'Search sources',
+		() => sourceQuery,
+		(v) => {
+			sourceQuery = v;
+			stuckSource = null;
+		}
+	)}
+	<button class="pill-btn" type="button" onclick={addSource}>
+		<FolderPlus size={14} strokeWidth={1.75} />
+		Add source
+	</button>
+{/snippet}
+
 {#snippet identity()}
 	<Avatar seed={account?.id ?? ''} name={nameSaved || (account?.email ?? '')} size={26} />
 	<span class="who-name">{nameSaved || account?.email}</span>
@@ -1327,19 +1489,17 @@
 	</button>
 {/snippet}
 
-{#snippet addSourceButton()}
-	<button class="chip-btn" type="button" onclick={addSource}>
-		<FolderPlus size={13} strokeWidth={1.75} />
-		<span>Add source</span>
-	</button>
-{/snippet}
-
 <svelte:window
 	onkeydowncapture={onCaptureKey}
 	onfocus={() => activeSection === ACCOUNT && statusError && void loadStatus()}
 />
 
-<div class="settings-page" class:solo={!!page} class:headed={page === ACCOUNT && !!account}>
+<div
+	class="settings-page"
+	class:solo={!!page}
+	class:headed={page === SOURCES || (page === ACCOUNT && !!account)}
+	class:sourced={page === SOURCES}
+>
 	{#if !page}
 		<div class="settings-top">
 			<div
@@ -1375,35 +1535,20 @@
 					<ChevronDown size={13} strokeWidth={2} />
 				</button>
 
-				<label class="search-chip">
-					<Search size={14} strokeWidth={1.75} />
-					<input
-						class="search-input"
-						type="text"
-						placeholder="Search settings"
-						bind:value={searchQuery}
-						onkeydown={(e) => {
-							if (e.key !== 'Escape') return;
-							if (searchQuery) searchQuery = '';
-							else e.currentTarget.blur();
-						}}
-					/>
-					{#if searchQuery}
-						<button
-							class="search-clear"
-							type="button"
-							aria-label="Clear search"
-							onclick={() => (searchQuery = '')}
-						>
-							<X size={12} strokeWidth={2} />
-						</button>
-					{/if}
-				</label>
+				{@render searchChip(
+					'Search settings',
+					() => searchQuery,
+					(v) => (searchQuery = v)
+				)}
 			</div>
 		</div>
 	{/if}
 
-	{#if page === ACCOUNT && account}
+	{#if page === SOURCES}
+		<header class="who">
+			<div class="who-inner">{@render sourcesBar()}</div>
+		</header>
+	{:else if page === ACCOUNT && account}
 		<header class="who">
 			<div class="who-inner">{@render identity()}</div>
 		</header>
@@ -1512,6 +1657,9 @@
 							/>
 						</div>
 					</div>
+					{#each sourcesCategory?.settings ?? [] as def (def.key)}
+						{@render settingItem(def)}
+					{/each}
 				</section>
 
 				<section class="group">
@@ -1646,150 +1794,198 @@
 						{/each}
 					</section>
 				{/each}
-			{:else if activeSection === SOURCES && stuckSource}
-				<section class="group">
-					<div class="sub-head">
+			{:else if activeSection === SOURCES}
+				{#if !page}
+					<div class="who-inline">{@render sourcesBar()}</div>
+				{/if}
+				{#if sourceError}
+					<p class="source-error">{sourceError}</p>
+				{/if}
+				{#if stuckSource}
+					{@const s = stuckSource}
+					<div class="stuck-head">
 						<button
 							class="icon-btn"
 							type="button"
 							title="Back to sources"
 							onclick={() => (stuckSource = null)}
 						>
-							<ArrowLeft size={14} strokeWidth={1.75} />
+							<ArrowLeft size={15} strokeWidth={1.75} />
 						</button>
-						<span class="sub-title">Not synced in {sourceName(stuckSource)}</span>
-					</div>
-					{#if sourceError}
-						<p class="source-error">{sourceError}</p>
-					{/if}
-					<p class="sub-note">
-						These notes are safe on this device. They are not on your other devices yet.
-					</p>
-					{#snippet retryButton()}
-						<button class="chip-btn" type="button" disabled={stuckBusy} onclick={retryStuck}>
-							<RotateCw size={13} strokeWidth={2} />
+						<div class="place-text">
+							<span class="place-name">Not synced in {sourceName(s)}</span>
+							<span class="place-path">Safe on this device, but not on your other devices yet</span>
+						</div>
+						<button class="pill-btn" type="button" disabled={stuckBusy} onclick={retryStuck}>
+							<RotateCw size={14} strokeWidth={2} />
 							{stuckBusy ? 'Trying…' : 'Try again'}
 						</button>
-					{/snippet}
-					{@render groupHead(
-						stuckNotes.length === 1 ? '1 note' : `${stuckNotes.length} notes`,
-						undefined,
-						retryButton
-					)}
+					</div>
 					{#each stuckNotes as n (n.id)}
-						<div class="row source">
-							<span class="source-icon"><FileText size={14} strokeWidth={1.75} /></span>
-							<div class="row-info">
-								<span class="row-label">
-									<span class="file-name" title={n.rel_path}>{n.title}</span>
+						<div class="place">
+							<button
+								class="place-open"
+								type="button"
+								title={n.rel_path}
+								onclick={() => openStuckNote(n.id, n.title)}
+							>
+								<FileText size={21} strokeWidth={1.6} />
+								<span class="place-text">
+									<span class="place-name">{n.title}</span>
+									<span class="place-path">{STUCK[n.why]}</span>
 								</span>
-								<span class="row-desc">{STUCK[n.why]}</span>
-							</div>
-							<div class="row-control">
-								<button class="chip-btn" type="button" onclick={() => openStuckNote(n.id, n.title)}>
-									Open
-								</button>
-							</div>
+							</button>
 						</div>
 					{:else}
 						<p class="empty">Everything in this source is synced</p>
 					{/each}
-				</section>
-			{:else if activeSection === SOURCES}
-				<section class="group">
-					{@render groupHead('Sources', undefined, addSourceButton)}
-					{#if sourceError}
-						<p class="source-error">{sourceError}</p>
-					{/if}
-					{#each sources as s (s.id)}
-						<div class="row source" class:unavailable={session.missingSources.has(s.id)}>
-							<span class="source-icon"><FolderInput size={14} strokeWidth={1.75} /></span>
-							<div class="row-info">
-								<span class="row-label">
-									{sourceName(s)}
-									{#if s.id === defaultSourceId}
-										<span class="default-pill">Default</span>
-									{/if}
-								</span>
-								{#if internal(s)}
-									<span class="place-pill" title={s.path}>
-										<HardDrive size={11} strokeWidth={1.75} />
-										Stored in Limestone
-									</span>
-								{:else}
-									<span class="row-desc path" title={s.path}>{s.path}</span>
-								{/if}
+				{:else}
+					<div class="overall" class:warn={overall.kind === 'attention'}>
+						<div class="overall-head">
+							{#if overall.kind === 'synced'}
+								<CloudCheck size={21} strokeWidth={1.6} />
+							{:else if overall.kind === 'attention'}
+								<CloudAlert size={21} strokeWidth={1.6} />
+							{:else if overall.syncing}
+								<SyncMark sourceId={overall.syncing} size={21} cloud />
+							{:else if overall.kind === 'local'}
+								<HardDrive size={21} strokeWidth={1.6} />
+							{:else}
+								<CloudOff size={21} strokeWidth={1.6} />
+							{/if}
+							<div class="place-text">
+								<span class="overall-title">{overall.title}</span>
+								<span class="place-path">{overall.detail}</span>
 							</div>
-							<div class="row-control">
-								{#if stuckCount(s.id)}
-									<button class="chip-btn" type="button" onclick={() => openStuck(s)}>
-										{stuckCount(s.id)} not synced
+							<pre class="cat" aria-hidden="true">{` /\\_/\\\n( ${catFace} )\n > ^ <`}</pre>
+							{#if overall.action}
+								<button class="pill-btn" type="button" onclick={() => selectSection(ACCOUNT)}>
+									{overall.action}
+								</button>
+							{/if}
+						</div>
+						{#if shelf.length}
+							<div class="shelf" class:busy={overall.kind === 'syncing'}>
+								{#each shelf as b (b.source.id)}
+									<button
+										class="book"
+										class:synced={b.synced}
+										type="button"
+										style:flex-grow={b.count}
+										style:--shade={b.shade}
+										title={b.label}
+										aria-label={b.label}
+										onclick={() => openSource(b.source)}
+									>
+										<span class="book-name">{sourceName(b.source)}</span>
+										{#if b.stuck}
+											<span class="book-stuck" style:width="{(b.stuck / b.count) * 100}%"></span>
+										{/if}
 									</button>
-								{/if}
-								<SyncDetails sourceId={s.id} warnings={sourceWarnings(s)}>
-									<span class="count">
-										{#if sourceCounts[s.id] === undefined}
-											…
-										{:else}
-											{sourceCounts[s.id]} {sourceCounts[s.id] === 1 ? 'doc' : 'docs'}
+								{/each}
+							</div>
+						{/if}
+					</div>
+					{#each foundSources as s (s.id)}
+						{@const missing = session.missingSources.has(s.id)}
+						<div
+							class="place"
+							class:missing
+							role="presentation"
+							oncontextmenu={(e) => {
+								e.preventDefault();
+								openSourceMenu(s, e.currentTarget.querySelector('.icon-btn'));
+							}}
+						>
+							<button class="place-open" type="button" title={s.path} onclick={() => openSource(s)}>
+								<FolderInput size={20} strokeWidth={1.6} />
+								<span class="place-text">
+									<span class="place-title">
+										<span class="place-name">{sourceName(s)}</span>
+										{#if s.id === defaultSourceId}
+											<span class="home-chip" title="New notes go here">
+												<House size={11} strokeWidth={2} />
+												Home
+											</span>
 										{/if}
 									</span>
-								</SyncDetails>
-								<button
-									class="icon-btn"
-									type="button"
-									title="More"
-									onclick={(e) => openSourceMenu(s, e)}
-								>
-									<EllipsisVertical size={14} strokeWidth={1.75} />
+									<span class="place-path">
+										{#if missing}
+											Folder not found at {s.path}
+										{:else if internal(s)}
+											Stored in Limestone
+										{:else}
+											{s.path}
+										{/if}
+									</span>
+								</span>
+							</button>
+							{#if stuckCount(s.id)}
+								<button class="pill-btn stuck" type="button" onclick={() => openStuck(s)}>
+									{stuckCount(s.id)} not synced
 								</button>
-							</div>
+							{/if}
+							<SyncDetails sourceId={s.id} noteCount={sourceCounts[s.id]} warnings={sourceWarnings(s)}>
+								<span class="count">
+									{#if sourceCounts[s.id] === undefined}
+										…
+									{:else}
+										{sourceCounts[s.id]}
+									{/if}
+								</span>
+							</SyncDetails>
+							<button
+								class="icon-btn"
+								type="button"
+								title="More"
+								onclick={(e) => openSourceMenu(s, e.currentTarget)}
+							>
+								<EllipsisVertical size={15} strokeWidth={1.75} />
+							</button>
 						</div>
 					{:else}
-						<p class="empty">No sources yet</p>
+						{#if !sourceTokens.length}
+							<p class="empty">No sources yet. Add a folder of notes to get started.</p>
+						{:else if !foundCloud.length}
+							<p class="empty">Nothing matches “{sourceQuery.trim()}”</p>
+						{/if}
 					{/each}
-				</section>
-				{#if cloudStatus.signedIn}
-					<section class="group">
-						{@render groupHead('Cloud sources')}
-						{#each offDevice as c (c.id)}
-							<div class="row source">
-								<span class="source-icon"><Cloud size={14} strokeWidth={1.75} /></span>
-								<div class="row-info">
-									<span class="row-label">{c.title || 'Untitled'}</span>
-									<span class="row-desc">Not on this device</span>
-								</div>
-								<div class="row-control">
-									<button
-										class="chip-btn"
-										type="button"
-										disabled={adding !== null}
-										onclick={() => addToDevice(c)}
-									>
-										{adding === c.id ? 'Syncing…' : 'Sync to this device'}
-									</button>
-									<button
-										class="icon-btn"
-										type="button"
-										title="More"
-										onclick={(e) => openCloudMenu(c, e)}
-									>
-										<EllipsisVertical size={14} strokeWidth={1.75} />
-									</button>
-								</div>
+					{#if foundCloud.length || (cloudFailed && !sourceTokens.length)}
+						<h2 class="label cloud-label">Cloud</h2>
+					{/if}
+					{#if cloudFailed && !sourceTokens.length}
+						<div class="cloud-failed">
+							<p class="empty">Your cloud sources couldn't be loaded</p>
+							<button class="pill-btn" type="button" onclick={loadCloudSources}>Try again</button>
+						</div>
+					{/if}
+					{#each foundCloud as c (c.id)}
+						<div class="place away">
+							<div class="place-open">
+								<Cloud size={21} strokeWidth={1.6} />
+								<span class="place-text">
+									<span class="place-name">{c.title || 'Untitled'}</span>
+									<span class="place-path">Not on this device</span>
+								</span>
 							</div>
-						{:else}
-							<p class="empty">Every cloud source is on this device</p>
-						{/each}
-					</section>
-				{/if}
-				{#if sourcesCategory}
-					<section class="group">
-						{@render groupHead('Behavior')}
-						{#each sourcesCategory.settings as def (def.key)}
-							{@render settingItem(def)}
-						{/each}
-					</section>
+							<button
+								class="pill-btn"
+								type="button"
+								disabled={adding !== null}
+								onclick={() => addToDevice(c)}
+							>
+								{adding === c.id ? 'Syncing…' : 'Sync to this device'}
+							</button>
+							<button
+								class="icon-btn"
+								type="button"
+								title="More"
+								onclick={(e) => openCloudMenu(c, e)}
+							>
+								<EllipsisVertical size={15} strokeWidth={1.75} />
+							</button>
+						</div>
+					{/each}
 				{/if}
 			{:else if activeSection === ACCOUNT}
 				{#if accountLoaded && !account}
@@ -2784,26 +2980,6 @@
 	}
 
 	/* ── Storage ── */
-	.sub-head {
-		display: flex;
-		align-items: center;
-		gap: 6px;
-		margin: 0 -7px 10px;
-	}
-
-	.sub-note {
-		margin: 0 0 14px;
-		font-size: 12px;
-		line-height: 1.4;
-		color: var(--color-ui-muted);
-	}
-
-	.sub-title {
-		font-size: 14px;
-		font-weight: 600;
-		color: var(--color-text-primary);
-	}
-
 	/* ── Account ── */
 	.settings-page.headed .settings-inner {
 		box-sizing: border-box;
@@ -3262,75 +3438,256 @@
 	}
 
 	/* ── Sources ── */
-	.source-icon {
-		display: inline-flex;
+	.settings-page.sourced {
+		--page-width: var(--row-width);
+	}
+
+	.overall {
+		margin: 0 -14px 18px;
+		padding: 14px;
+		border-radius: 10px;
+		background: var(--chip-bg);
+	}
+
+	.overall-head {
+		display: flex;
 		align-items: center;
-		justify-content: center;
+		gap: 14px;
+	}
+
+	.cat {
 		flex-shrink: 0;
-		width: 28px;
-		height: 28px;
-		border-radius: 6px;
-		background: var(--chip-bg);
-		color: var(--color-ui-muted);
-	}
-
-	.default-pill {
-		padding: 1px 7px;
-		border-radius: 999px;
-		background: var(--accent-a14);
-		color: var(--color-accent);
+		margin: -3px 4px -3px 0;
+		font-family: var(--font-mono);
 		font-size: 11px;
-		font-weight: 500;
-		white-space: nowrap;
-	}
-
-	.place-pill {
-		display: inline-flex;
-		align-items: center;
-		align-self: flex-start;
-		gap: 5px;
-		margin-top: 2px;
-		padding: 1px 7px;
-		border-radius: 6px;
-		background: var(--chip-bg);
+		line-height: 12px;
 		color: var(--color-ui-muted);
-		font-size: 11px;
-		font-weight: 500;
-		white-space: nowrap;
+		user-select: none;
 	}
 
-	.row-desc.path {
+	.shelf {
+		display: flex;
+		gap: 4px;
+		margin-top: 14px;
+	}
+
+	.book {
+		position: relative;
+		flex: 1 1 0;
+		min-width: 8px;
+		height: 22px;
+		padding: 0;
+		border: 0;
+		border-radius: 6px;
+		overflow: hidden;
+		container-type: inline-size;
+		background: color-mix(in srgb, var(--color-text-primary) 15%, transparent);
+		font-family: var(--font-ui);
+		font-size: 11.5px;
+		font-weight: 500;
+		line-height: 22px;
+		text-align: left;
+		color: var(--color-text-secondary);
+		cursor: pointer;
+		transition: filter 120ms ease;
+	}
+
+	.book.synced {
+		background: rgb(var(--color-accent-rgb) / var(--shade));
+		color: var(--color-text-primary);
+	}
+
+	.book:hover {
+		filter: brightness(1.12);
+	}
+
+	.book-name {
+		display: block;
+		padding: 0 9px;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	@container (max-width: 44px) {
+		.book-name {
+			visibility: hidden;
+		}
+	}
+
+	.book-stuck {
+		position: absolute;
+		inset: 0 0 0 auto;
+		min-width: 6px;
+		background: var(--error-fg);
+	}
+
+	.shelf.busy .book.synced {
+		animation: shelf-pulse 1.6s ease-in-out infinite;
+	}
+
+	@keyframes shelf-pulse {
+		50% {
+			opacity: 0.55;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.shelf.busy .book.synced {
+			animation: none;
+		}
+	}
+
+	.overall-head > :global(svg) {
+		flex-shrink: 0;
+		color: var(--color-ui-muted);
+	}
+
+	.overall.warn .overall-head > :global(svg) {
+		color: var(--error-fg);
+	}
+
+	.overall-title {
+		font-size: 15px;
+		line-height: 21px;
+	}
+
+	.overall .pill-btn {
+		background: var(--chip-bg-hover);
+	}
+
+	.place {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 0 -14px 4px;
+		padding-right: 8px;
+		border-radius: 10px;
+		transition: background-color 120ms ease;
+	}
+
+	.place:hover:not(.away) {
+		background: var(--chip-bg);
+	}
+
+	.place-open {
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		flex: 1;
+		min-width: 0;
+		min-height: 60px;
+		padding: 0 6px 0 14px;
+		border: 0;
+		background: none;
+		font-family: var(--font-ui);
+		color: var(--color-text-primary);
+		text-align: left;
+	}
+
+	button.place-open {
+		cursor: pointer;
+	}
+
+	.place-open > :global(svg) {
+		flex-shrink: 0;
+		color: var(--color-ui-muted);
+	}
+
+	.label.cloud-label {
+		margin: 26px 0 8px;
+	}
+
+	.cloud-failed {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+	}
+
+	:is(.who-inner, .who-inline) .search-chip {
+		height: 30px;
+		flex-basis: 190px;
+	}
+
+	:is(.who-inner, .who-inline) .search-chip + .pill-btn {
+		margin-left: 0;
+	}
+
+	.place-text {
+		display: flex;
+		flex-direction: column;
+		flex: 1;
+		min-width: 0;
+	}
+
+	.place-name,
+	.place-path {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.place-name {
+		font-size: 15px;
+		line-height: 21px;
+	}
+
+	.place-path {
+		font-size: 12px;
+		line-height: 17px;
+		color: var(--color-ui-muted);
+	}
+
+	.place-title {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+	}
+
+	.home-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		flex-shrink: 0;
+		height: 18px;
+		padding: 0 8px 0 6px;
+		border-radius: 999px;
+		background: var(--accent-a14);
+		font-size: 11px;
+		font-weight: 500;
+		color: var(--color-accent);
+	}
+
+	.place.missing :is(.place-name, .count) {
+		opacity: 0.5;
+	}
+
+	.place .pill-btn {
+		margin-left: 0;
+	}
+
+	.place .pill-btn.stuck {
+		background: var(--error-bg);
+		color: var(--error-fg);
+	}
+
+	.stuck-head {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		margin-bottom: 12px;
+	}
+
+	.stuck-head .icon-btn {
+		margin-left: -7px;
 	}
 
 	.count {
 		font-size: 12px;
 		color: var(--color-ui-muted);
 		white-space: nowrap;
-	}
-
-	:not(.row.source) + .row.source {
-		margin-top: 8px;
-	}
-
-	.row.source:last-child {
-		margin-bottom: 8px;
-	}
-
-	.row.source .icon-btn {
-		opacity: 0;
-	}
-
-	.row.source:hover .icon-btn {
-		opacity: 1;
-	}
-
-	.row.unavailable .source-icon,
-	.row.unavailable .row-label,
-	.row.unavailable .count {
-		opacity: 0.45;
 	}
 
 	.source-error {

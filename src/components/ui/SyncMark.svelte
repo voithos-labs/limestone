@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { CloudAlert, CloudCheck, CloudOff, TriangleAlert } from '@lucide/svelte';
+	import { CloudAlert, CloudCheck, CloudOff, HardDrive, TriangleAlert } from '@lucide/svelte';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 
 	let {
@@ -42,6 +42,8 @@
 			<CloudAlert {size} strokeWidth={1.75} />
 		{:else if sync.kind === 'attention'}
 			<TriangleAlert {size} strokeWidth={1.75} />
+		{:else if sync.kind === 'local'}
+			<HardDrive {size} strokeWidth={1.75} />
 		{:else}
 			<CloudOff {size} strokeWidth={1.75} />
 		{/if}

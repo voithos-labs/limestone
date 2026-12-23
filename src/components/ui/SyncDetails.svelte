@@ -14,9 +14,15 @@
 
 	let {
 		sourceId,
+		noteCount,
 		warnings = [],
 		children
-	}: { sourceId: string; warnings?: SyncWarning[]; children?: Snippet } = $props();
+	}: {
+		sourceId: string;
+		noteCount?: number;
+		warnings?: SyncWarning[];
+		children?: Snippet;
+	} = $props();
 
 	const HEADLINE: Record<SyncKind, string> = {
 		none: '',
@@ -60,24 +66,25 @@
 		return people === 1 ? '1 person' : `${people} people`;
 	});
 
+	const notes = $derived.by(() => {
+		const count = noteCount?.toLocaleString();
+		if (!entry?.at) return count;
+		const stuck = entry.stuck.length;
+		if (stuck) return count ? `${stuck} of ${count} not synced` : `${stuck} not synced`;
+		return count ? `${count}, all synced` : 'All synced';
+	});
+
 	const rows = $derived.by(() => {
 		const out: { label: string; value: string; warn?: boolean }[] = [];
-		if (entry) {
-			out.push({ label: 'Last synced', value: entry.at ? when(entry.at) : 'Not yet' });
-			if (entry.at) {
-				const stuck = entry.stuck.length;
-				out.push({
-					label: 'Notes',
-					value: stuck ? `${stuck} not synced` : 'All synced',
-					warn: stuck > 0
-				});
-				const blocked = entry.blocked.length;
-				out.push({
-					label: 'Files',
-					value: blocked ? `${blocked} blocked` : FILES[entry.files],
-					warn: blocked > 0 || entry.files === 'full' || entry.files === 'large'
-				});
-			}
+		if (entry) out.push({ label: 'Last synced', value: entry.at ? when(entry.at) : 'Not yet' });
+		if (notes) out.push({ label: 'Notes', value: notes, warn: !!entry?.at && entry.stuck.length > 0 });
+		if (entry?.at) {
+			const blocked = entry.blocked.length;
+			out.push({
+				label: 'Files',
+				value: blocked ? `${blocked} blocked` : FILES[entry.files],
+				warn: blocked > 0 || entry.files === 'full' || entry.files === 'large'
+			});
 		}
 		if (sharing) out.push({ label: 'Shared', value: sharing });
 		return out;

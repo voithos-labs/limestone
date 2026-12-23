@@ -1,6 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Component } from 'svelte';
-import { Trash2 } from '@lucide/svelte';
 import { hostWindowStyle } from '#lib/services/platform.js';
 
 export type SettingValue =
@@ -227,14 +226,13 @@ export const SETTINGS_REGISTRY: SettingCategory[] = [
 	},
 	{
 		id: 'sources',
-		label: 'Sources',
+		label: 'General',
 		settings: [
 			{
 				key: 'sources.deleted_retention_days',
 				type: 'number',
 				control: 'stepper',
-				label: 'Keep Deleted Notes',
-				icon: Trash2,
+				label: 'Keep deleted notes',
 				description:
 					'Days a deleted note stays restorable before its history is cleared. 0 keeps them forever.',
 				min: 0,

@@ -129,7 +129,7 @@
 		{
 			id: 'new:doc',
 			label: 'New document',
-			hint: 'A blank note in your default source',
+			hint: 'A blank note in your home source',
 			icon: FileText,
 			kind: 'command',
 			run: newDoc

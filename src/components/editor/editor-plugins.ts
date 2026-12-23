@@ -7,7 +7,7 @@
  */
 
 import { grammar } from '@voithos-labs/aragonite/plugin';
-import type { PluginError, PluginsProp } from '@voithos-labs/aragonite';
+import type { PluginError, PluginsProp, SyntaxOptions } from '@voithos-labs/aragonite';
 import { admonitions } from '@voithos-labs/aragonite-admonitions';
 import { details } from '@voithos-labs/aragonite-details';
 import { emoji } from '@voithos-labs/aragonite-emoji';
@@ -27,6 +27,8 @@ import { annotationEmbeds } from './citation-embeds';
 import { wikiImageEmbeds } from './image-embeds';
 import { spelling } from './spelling';
 import { wikiLinks } from './wikilinks';
+
+export const EDITOR_SYNTAX: SyntaxOptions = { indentedCode: false };
 
 export const EDITOR_PLUGINS: PluginsProp = [
 	admonitions,
@@ -54,7 +56,7 @@ export const EDITOR_PLUGINS: PluginsProp = [
 export const IN_CARD_PLUGINS: PluginsProp = EDITOR_PLUGINS.filter((p) => p !== annotationEmbeds);
 
 /** reads a note that isn't open (its headings, its tags) the way its editor would */
-export const noteGrammar = grammar(EDITOR_PLUGINS);
+export const noteGrammar = grammar(EDITOR_PLUGINS, { syntax: EDITOR_SYNTAX });
 
 /** what both editors do with a plugin's error, the ones thrown while an editor mounts included */
 export function logPluginError(err: PluginError): void {
