@@ -1292,7 +1292,7 @@
 		}
 
 		.one-cover {
-			--corner: clamp(8px, (126px - (100cqw - var(--row-width)) / 2) * 1000, 28px);
+			--corner: clamp(8px, (126px - (100cqw - var(--page-width)) / 2) * 1000, 28px);
 		}
 	}
 

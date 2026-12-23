@@ -204,6 +204,50 @@
 	const picking = $derived(activeFace?.type === 'doc' ? docPicker : undefined);
 
 	let searchChipEl: HTMLElement | null = $state(null);
+	const hangs = $derived(activeFace?.type === 'journal' || activeFace?.type === 'feed');
+	let noteRow: HTMLElement | null = $state(null);
+	let placed: { id: string; face?: string } | null = null;
+	let slides: Animation[] = [];
+	const inputIn = (row: HTMLElement) =>
+		row.querySelector<HTMLElement>('.composer, .day-bar, .search-chip');
+	$effect.pre(() => {
+		const next = { id: view.id, face: activeFace?.id };
+		untrack(() => {
+			const was = placed;
+			placed = next;
+			const row = noteRow;
+			if (!row || was?.id !== next.id || was.face === next.face) return;
+			if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+			const parts = [...row.children] as HTMLElement[];
+			const from = parts.map((el) => el.getBoundingClientRect().left);
+			const oldInput = inputIn(row);
+			const oldWidth = oldInput?.getBoundingClientRect().width ?? 0;
+			void tick().then(() => {
+				for (const s of slides) s.cancel();
+				slides = [];
+				const run = (el: Element, frames: Keyframe[]) =>
+					slides.push(
+						el.animate(frames, { duration: 160, easing: 'cubic-bezier(0.33, 1, 0.68, 1)' })
+					);
+				parts.forEach((el, i) => {
+					const dx = from[i] - el.getBoundingClientRect().left;
+					if (dx) run(el, [{ transform: `translateX(${dx}px)` }, { transform: 'none' }]);
+				});
+				const input = inputIn(row);
+				if (!input?.matches('.composer')) return;
+				const bar = input.parentElement!;
+				const full = bar.clientWidth;
+				const start = full + oldWidth - input.offsetWidth;
+				if (oldWidth && start !== full)
+					run(bar, [
+						{ width: `${start}px`, maxWidth: 'none' },
+						{ width: `${full}px`, maxWidth: 'none' }
+					]);
+				if (oldInput !== input)
+					for (const el of input.children) run(el, [{ opacity: 0 }, { opacity: 1 }]);
+			});
+		});
+	});
 	const showsDays = $derived(activeFace?.type === 'journal' && !view.state.search);
 
 	$effect(() => {
@@ -1089,8 +1133,15 @@
 	</div>
 </div>
 {#if docTitle === undefined}
-	<div class="one-note" class:covered class:board={activeFace?.type === 'kanban'}>
-		<div class="one-box">
+	<div
+		class="one-note"
+		bind:this={noteRow}
+		class:hangs
+		class:sided={activeFace?.type === 'dashboard'}
+		class:covered
+		class:board={activeFace?.type === 'kanban'}
+	>
+		<div class="one-box" class:finds={!showsDays && canNote}>
 			{#if showsDays}
 				<div bind:this={dayBox}></div>
 			{:else if canNote}
@@ -1174,7 +1225,7 @@
 		top: 0;
 		z-index: 10;
 		display: grid;
-		grid-template-columns: minmax(min-content, 1fr) minmax(0, var(--row-width)) minmax(
+		grid-template-columns: minmax(min-content, 1fr) minmax(0, var(--page-width)) minmax(
 				min-content,
 				1fr
 			);
@@ -1262,17 +1313,49 @@
 		position: sticky;
 		top: 69px;
 		z-index: 9;
+		pointer-events: none;
 		display: flex;
-		justify-content: center;
+		justify-content: space-between;
 		gap: 8px;
-		width: min(var(--row-width), 100% - 48px);
+		width: min(var(--page-width), 100% - 48px);
 		height: 44px;
 		margin: 14px auto 16px;
 	}
 
 	.one-box {
-		flex: 1 1 0;
+		flex: 0 1 var(--main, var(--feed-width));
 		min-width: 0;
+	}
+
+	.one-box.finds {
+		flex-basis: calc(var(--main, var(--feed-width)) + var(--find));
+	}
+
+	.one-note.sided {
+		--main: min(var(--feed-width), var(--page-width) - var(--side-width) - var(--side-gap));
+	}
+
+	.one-note.hangs,
+	:global(.view-body:has(.dash.feed.alone)) .one-note.sided {
+		--main: var(--row-width);
+		--edge: calc((100% - min(var(--row-width), 100% - 48px)) / 2);
+		justify-content: flex-start;
+		width: auto;
+		margin-inline: var(--edge) 24px;
+	}
+
+	@container (max-width: 860px) {
+		.one-note.sided {
+			--main: var(--row-width);
+			--edge: calc((100% - min(var(--row-width), 100% - 48px)) / 2);
+			justify-content: flex-start;
+			width: auto;
+			margin-inline: var(--edge) 24px;
+		}
+	}
+
+	.one-note > * {
+		pointer-events: auto;
 	}
 
 	.one-note.board {

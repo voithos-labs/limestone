@@ -294,6 +294,19 @@
 		box-shadow: var(--menu-shadow);
 	}
 
+	@media (prefers-reduced-motion: no-preference) {
+		.month,
+		.days {
+			animation: arrive 160ms ease-out;
+		}
+	}
+
+	@keyframes arrive {
+		from {
+			opacity: 0;
+		}
+	}
+
 	.month {
 		display: flex;
 		align-items: center;
