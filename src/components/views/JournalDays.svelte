@@ -47,6 +47,9 @@
 		})
 	);
 
+	const cutOff = $derived(Math.abs(scrollX - presentX) % STEP);
+	const fadeEnd = $derived(Math.min(28, Math.min(cutOff, STEP - cutOff) * 2.5));
+
 	function weekday(d: Date): string {
 		if (d.getDate() === 1) return d.toLocaleDateString(undefined, { month: 'short' });
 		return d.toLocaleDateString(undefined, { weekday: 'short' });
@@ -257,7 +260,7 @@
 	</button>
 	<div
 		class="days"
-		class:away={!atPresent}
+		style:--fade-end="{fadeEnd}px"
 		class:dragging
 		role="toolbar"
 		aria-label="Days"
@@ -399,7 +402,6 @@
 	}
 
 	.days {
-		--fade-end: 0px;
 		flex: 1;
 		min-width: 0;
 		height: 40px;
@@ -413,20 +415,16 @@
 			to right,
 			transparent,
 			#000 28px,
-			#000 calc(100% - var(--fade-end) * 2),
-			transparent calc(100% - var(--fade-end))
+			#000 calc(100% - var(--fade-end)),
+			transparent
 		);
 		mask-image: linear-gradient(
 			to right,
 			transparent,
 			#000 28px,
-			#000 calc(100% - var(--fade-end) * 2),
-			transparent calc(100% - var(--fade-end))
+			#000 calc(100% - var(--fade-end)),
+			transparent
 		);
-	}
-
-	.days.away {
-		--fade-end: 4px;
 	}
 
 	.days::-webkit-scrollbar {
