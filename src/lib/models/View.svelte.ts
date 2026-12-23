@@ -47,6 +47,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import type { Component } from 'svelte';
 import { CircleCheckBig, Highlighter } from '@lucide/svelte';
+import { personMatch } from '#lib/views/people.js';
 import type MarkdownHandle from '#lib/models/MarkdownHandle.js';
 import type Tag from '#lib/models/Tag.js';
 import Folder, {
@@ -214,6 +215,7 @@ export type ViewFieldType =
 	| 'boolean'
 	| 'select'
 	| 'multiselect' // might prune
+	| 'person'
 	| (typeof BUILTIN_FIELD_TYPES)[number];
 
 // user-creatable stateful field types (e.g. due-date, etc.)
@@ -223,7 +225,8 @@ export const CREATABLE_FIELD_TYPES = [
 	'date',
 	'boolean',
 	'select',
-	'multiselect'
+	'multiselect',
+	'person'
 ] as const;
 
 // does this add a prop to documents? If not it is derived (mapped)
@@ -268,6 +271,7 @@ export const ANNOTATION = 'tag:annotation';
 export const TODO = 'tag:todo';
 export const TODO_DONE = `${TODO}/done`;
 export const TODO_STATUS = `${TODO}/status`;
+export const TODO_ASSIGNED = `${TODO}/assigned`;
 
 // a todo's progression: each option sits on one side of the done checkbox. The list is one
 // per app, kept in settings, so every view agrees on the workflow
@@ -310,9 +314,10 @@ export const BUILTIN_UNITS: Record<string, BuiltinUnit> = {
 			builtinField(TODO, 'done', 'boolean'),
 			builtinField(TODO, 'status', 'select'),
 			builtinField(TODO, 'due', 'date'),
-			builtinField(TODO, 'scheduled', 'date')
+			builtinField(TODO, 'scheduled', 'date'),
+			builtinField(TODO, 'assigned', 'person')
 		],
-		display: [`${TODO}/done`, `${TODO}/due`, `${TODO}/scheduled`]
+		display: [`${TODO}/done`, `${TODO}/due`, `${TODO}/scheduled`, TODO_ASSIGNED]
 	},
 	[ANNOTATION]: {
 		unit: ANNOTATION,
@@ -480,6 +485,7 @@ export const VIEW_FIELD_OPS: Record<ViewFieldType, string[]> = {
 	boolean: ['eq'],
 	select: ['eq', 'neq', 'any_of', 'is_empty', 'is_not_empty'],
 	multiselect: ['contains', 'not_contains', 'has_all', 'is_empty', 'is_not_empty'], // might prune multiselect
+	person: ['eq', 'neq', 'is_empty', 'is_not_empty'],
 	// BUILT-INS
 	title: ['eq', 'neq', 'contains', 'not_contains', 'starts_with', 'is_empty', 'is_not_empty'],
 	tags: ['has_any', 'has_all', 'has_none'],
@@ -509,6 +515,7 @@ export const VIEW_FIELD_SORTABLE: ReadonlySet<ViewFieldType> = new Set([
 	'number',
 	'boolean',
 	'select',
+	'person',
 	'title',
 	'folder',
 	'created_at',
@@ -880,11 +887,28 @@ function compileDateOnlyLeaf(
 	}
 }
 
+function compilePersonLeaf(op: string, value: unknown, expr: string): CompiledFilter {
+	const who = personMatch(value);
+	if (!who) return { sql: op === 'neq' ? '1' : '0', params: [] };
+	const parts = who.texts.map(() => `lower(${expr}) = ?`);
+	const params = [...who.texts];
+	if (who.id) {
+		parts.push(`substr(${expr}, -length(?)) = ?`);
+		params.push(`<${who.id}>`, `<${who.id}>`);
+	}
+	const match = `(${parts.join(' OR ')})`;
+	return op === 'neq'
+		? { sql: `(${expr} IS NULL OR NOT ${match})`, params }
+		: { sql: match, params };
+}
+
 function compileLeafSql(field: ViewField, op: string, value: unknown): CompiledFilter {
 	if (field.type === 'folder') return compileFolderLeaf(op, value);
 	if (field.type === 'tags') return compileTagsLeaf(op, value);
 
 	const expr = resolveColumn(field);
+	if (field.type === 'person' && (op === 'eq' || op === 'neq'))
+		return compilePersonLeaf(op, value, expr);
 
 	const dateLike =
 		field.type === 'date' || field.type === 'created_at' || field.type === 'updated_at';

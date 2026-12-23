@@ -13,6 +13,7 @@ import {
 	type StatusOption
 } from '#lib/models/View.svelte.js';
 import { sourceName as sourceFolderName, type Source } from '#lib/models/Source.js';
+import { readPerson } from '#lib/views/people.js';
 import { formatDateFriendly, formatDateISO, formatViewDate } from '#lib/views/dateFormat.js';
 
 // reads a stateful field value (views.<unit key>.<field>) off a row's props
@@ -119,6 +120,8 @@ export function valueFor(field: ViewField, row: MemberRow): string {
 			const v = rawStatefulValue(row, field);
 			return v == null ? '' : formatViewDate(v as string);
 		}
+		case 'person':
+			return readPerson(rawStatefulValue(row, field))?.name ?? '';
 		case 'folder':
 			return folderDir(row.rel_path).split('/').filter(Boolean).join(' / ');
 		case 'tags':
@@ -194,7 +197,13 @@ export function listInlineByDefault(type: ViewFieldType): boolean {
 
 // A value is prefixed (icon for derived, label for stateful) only where it would otherwise be
 // ambiguous: pills carry their own look and "updated" is the date everyone expects.
-const BARE: ReadonlySet<string> = new Set(['tags', 'select', 'multiselect', 'updated_at']);
+const BARE: ReadonlySet<string> = new Set([
+	'tags',
+	'select',
+	'multiselect',
+	'person',
+	'updated_at'
+]);
 
 export function listPrefixed(type: ViewFieldType): boolean {
 	return !BARE.has(type);

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { TODO_ASSIGNED } from '#lib/models/View.svelte.js';
 	import {
 		ArrowUpRight,
 		CircleDashed,
@@ -9,6 +10,7 @@
 		SquareArrowOutUpRight,
 		SquareCheck,
 		SquareMinus,
+		UserRound,
 		TextCursorInput,
 		Trash2
 	} from '@lucide/svelte';
@@ -125,6 +127,7 @@
 		}
 	});
 	const statusField = $derived(view.fields.find((f) => isStatusField(f)));
+	const assigned = $derived(view.fields.find((f) => f.id === TODO_ASSIGNED));
 
 	function rowMenu(rowId: string): CtxEntry[] {
 		const row = rows.rows.find((r) => r.id === rowId);
@@ -157,6 +160,7 @@
 			(f) =>
 				rows.memberOf(row, f) &&
 				!isStatusField(f) &&
+				f.id !== TODO_ASSIGNED &&
 				!isReadOnlyField(f) &&
 				(f.type === 'tags' || !isDerived(f.type))
 		);
@@ -209,6 +213,15 @@
 									else edit(row, f, anchor);
 								}
 							}))
+						}
+					]
+				: []),
+			...(isTodo && canEdit && assigned && anchor
+				? [
+						{
+							label: 'Assign to…',
+							icon: UserRound,
+							action: () => edit(row, assigned, anchor)
 						}
 					]
 				: []),
@@ -300,6 +313,8 @@
 			field={editingField}
 			value={editingValue}
 			sourceId={editingRow.source_id}
+			relPath={editingRow.rel_path}
+			docId={editingRow.id}
 			onChange={(v) => editingRow && editingField && rows.writeCell(editingRow, editingField, v)}
 			onRenameOption={(oldV, newV) =>
 				editingField && view.renameOption(editingField, oldV, newV).then(() => rows.load(true))}

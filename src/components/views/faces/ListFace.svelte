@@ -20,6 +20,7 @@
 	import { dayHeading } from '#lib/views/dateFormat.js';
 	import { isoDay } from '#lib/views/journalDays.svelte.js';
 	import { dueState } from '#lib/views/fieldValue.js';
+	import { readPerson } from '#lib/views/people.js';
 	import { checkDone, statusOf, statusKind, statusColor } from '#lib/views/fieldValue.js';
 	import StatusIcon from '../StatusIcon.svelte';
 	import PdfIcon from '../../ui/PdfIcon.svelte';
@@ -127,6 +128,10 @@
 			const day = dayOf(row);
 			return { key: day, label: day ? dayHeading(day).label : 'No date' };
 		}
+		if (f.type === 'person') {
+			const who = readPerson(rawStatefulValue(row, f));
+			return who ? { key: who.key, label: who.name } : { key: '', label: 'No one' };
+		}
 		const v = isStatusField(f) ? statusOf(row, f) : valueFor(f, row);
 		return v ? { key: v, label: v } : { key: '', label: `No ${fieldLabel(f).toLowerCase()}` };
 	}
@@ -155,7 +160,7 @@
 			(a, b) =>
 				Number(a.key === '') - Number(b.key === '') ||
 				rank(a.key) - rank(b.key) ||
-				a.key.localeCompare(b.key)
+				a.label.localeCompare(b.label)
 		);
 		const live = groupOrder;
 		return live ? out.sort((a, b) => live.indexOf(a.key) - live.indexOf(b.key)) : out;

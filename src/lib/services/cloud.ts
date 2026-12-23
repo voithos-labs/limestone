@@ -1749,7 +1749,10 @@ async function noteAccount(): Promise<void> {
 		cloud?.url && cloud.token ? `${cloud.url} ${cloud.email ?? ''}` : null,
 		sources.filter((s) => s.synced).map((s) => s.id)
 	);
-	cloudStatus.me = cloud?.id ?? null;
+	const me = cloud?.id ?? null;
+	if (me !== cloudStatus.me) cloudStatus.name = '';
+	cloudStatus.me = me;
+	cloudStatus.email = cloud?.email ?? '';
 }
 
 async function forget(expired = true): Promise<void> {

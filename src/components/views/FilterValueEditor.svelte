@@ -6,6 +6,7 @@
 	import TagMenu from './editors/TagMenu.svelte';
 	import InputPopover from '../ui/InputPopover.svelte';
 	import FolderValueEditor from './editors/FolderValueEditor.svelte';
+	import PersonEditor from './editors/PersonEditor.svelte';
 	import DateValueEditor from './editors/DateValueEditor.svelte';
 
 	interface MenuItem {
@@ -105,6 +106,8 @@
 		inputType={inputType()}
 		onChange={commitInput}
 	/>
+{:else if field.type === 'person'}
+	<PersonEditor bind:open {anchor} {field} {value} filter {onChange} />
 {:else if field.type === 'boolean'}
 	<Menu
 		bind:open

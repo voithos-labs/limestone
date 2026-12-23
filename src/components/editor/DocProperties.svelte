@@ -234,6 +234,8 @@
 			field={editingField}
 			value={editingValue}
 			sourceId={handle.source.id}
+			relPath={handle.relPath}
+			docId={handle.id}
 			onChange={(v) => {
 				if (editingEntry && editingField) writeCell(editingEntry.view, editingField, v);
 			}}

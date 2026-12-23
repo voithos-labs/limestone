@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ME, readPerson } from '#lib/views/people.js';
 	import { Plus } from '@lucide/svelte';
 	import type { Component } from 'svelte';
 	import type View from '#lib/models/View.svelte.js';
@@ -142,6 +143,8 @@
 			return groupNames[leaf.value] ?? sourceNames[leaf.value] ?? leaf.value;
 		}
 		if (field.type === 'boolean') return leaf.value ? 'Checked' : 'Unchecked';
+		if (field.type === 'person')
+			return leaf.value === ME ? 'Me' : (readPerson(leaf.value)?.name ?? '');
 		return formatFilterValue(leaf.value);
 	}
 

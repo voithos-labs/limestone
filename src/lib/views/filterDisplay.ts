@@ -25,7 +25,8 @@ import {
 	Pin,
 	NotebookText,
 	Box,
-	FolderInput
+	FolderInput,
+	UserRound
 } from '@lucide/svelte';
 import { isSourceRoot } from '#lib/models/Folder.js';
 import View, {
@@ -104,6 +105,7 @@ export const FIELD_TYPE_ICONS: Record<ViewFieldType, Component> = {
 	boolean: SquareCheck,
 	select: CircleDot,
 	multiselect: Tags,
+	person: UserRound,
 	title: CaseSensitive,
 	tags: Tag,
 	folder: Folder,

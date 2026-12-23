@@ -6,7 +6,8 @@
 		CalendarClock,
 		CalendarX,
 		CircleDashed,
-		SquareMinus
+		SquareMinus,
+		UserRound
 	} from '@lucide/svelte';
 	import View from '#lib/models/View.svelte.js';
 	import type { MemberRow, ViewField } from '#lib/models/View.svelte.js';
@@ -25,6 +26,9 @@
 	import { isoDay, addDays, startOfDay } from '#lib/views/journalDays.svelte.js';
 	import { toasts, mark, contextMenu, ctxMenu, type CtxEntry } from '#lib/overlays.svelte.js';
 	import StatusIcon from '../views/StatusIcon.svelte';
+	import Avatar from '../ui/Avatar.svelte';
+	import { readPerson } from '#lib/views/people.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import CellEditor from '../views/editors/CellEditor.svelte';
 	import { tagIcon } from '#lib/views/filterDisplay.js';
 
@@ -55,6 +59,11 @@
 	const doneField = $derived(view?.fields.find((f) => f.id === `${TODO}/done`) ?? null);
 	const dueField = $derived(view?.fields.find((f) => f.id === `${TODO}/due`) ?? null);
 	const schedField = $derived(view?.fields.find((f) => f.id === `${TODO}/scheduled`) ?? null);
+	const whoField = $derived(view?.fields.find((f) => f.id === `${TODO}/assigned`) ?? null);
+	const who = $derived(row && whoField ? readPerson(rawStatefulValue(row, whoField)) : null);
+	const shared = $derived(
+		!!handle && !!cloudStatus.sharing(handle.source.id, handle.relPath, handle.id)
+	);
 	const done = $derived(!!row && !!doneField && rawStatefulValue(row, doneField) === true);
 
 	const due = $derived(row && dueField ? dueState(row, dueField) : null);
@@ -134,6 +143,16 @@
 			});
 		if (statusField && row)
 			items.push({ label: 'Set status', icon: CircleDashed, children: statusItems() });
+		if (whoField && handle)
+			items.push({
+				label: 'Assign to…',
+				icon: UserRound,
+				action: () => {
+					editing = whoField;
+					editAnchor = chipEl;
+					editOpen = true;
+				}
+			});
 		if (dueField || schedField) items.push({ divider: true });
 		if (schedField && !dateOf(schedField))
 			items.push({
@@ -222,6 +241,23 @@
 			{#if dateOf(dueField)}<span class="date-value">{dateOf(dueField)}</span>
 			{:else if !handle}Due{/if}
 		</button>
+		{#if whoField && (who || shared)}
+			{#if !soft}<span class="sep"></span>{/if}
+			<button
+				class="date"
+				class:set={!!who}
+				type="button"
+				title={who ? `Assigned to ${who.name}` : 'Assign to someone'}
+				onclick={(e) => edit(e, whoField)}
+			>
+				{#if who}
+					<Avatar seed={who.seed} name={who.name} size={16} />
+					<span class="date-value">{who.name}</span>
+				{:else}
+					<UserRound size={soft ? 14 : 12} strokeWidth={1.75} />Assign
+				{/if}
+			</button>
+		{/if}
 		{#if !soft}<span class="sep"></span>{/if}
 		{#if handle}
 			<button
@@ -259,6 +295,8 @@
 			field={editing}
 			value={rawStatefulValue(row, editing)}
 			sourceId={handle?.source.id}
+			relPath={handle?.relPath}
+			docId={handle?.id}
 			title={editing.id === schedField?.id ? 'Scheduled' : 'Due'}
 			onChange={(v) => editing && write(editing, v)}
 		/>

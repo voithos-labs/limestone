@@ -1,3 +1,4 @@
+import { readPerson } from '#lib/views/people.js';
 import {
 	reportError,
 	addSourceRequest,
@@ -21,6 +22,7 @@ import View, {
 	MANUAL_SORT,
 	TODO_DONE,
 	TODO_STATUS,
+	TODO_ASSIGNED,
 	listSavedViewJSON,
 	ViewFace,
 	type FilterLeaf
@@ -334,8 +336,10 @@ export class FaceRows {
 		const out = new Set<string>();
 		const scope = this.scopeTag;
 		if (scope) out.add(scope);
+		const display = this.face().display_field_ids;
 		for (const f of this.shown) {
-			if (f.unit && isBuiltinUnit(f.unit)) out.add(f.unit.slice('tag:'.length));
+			if (f.unit && isBuiltinUnit(f.unit) && display.includes(f.id))
+				out.add(f.unit.slice('tag:'.length));
 		}
 		return out;
 	}
@@ -350,9 +354,11 @@ export class FaceRows {
 	// (after the title) and when or how much (packed right), by face override or type default
 	get shown(): ViewField[] {
 		const view = this.view();
-		return this.face()
+		const out = this.face()
 			.display_field_ids.map((fid) => view.fields.find((f) => f.id === fid))
 			.filter((f): f is ViewField => !!f && f.type !== 'title');
+		const assigned = view.fields.find((f) => f.id === TODO_ASSIGNED);
+		return assigned && !out.includes(assigned) ? [...out, assigned] : out;
 	}
 
 	get checkField(): ViewField | null {
@@ -364,7 +370,7 @@ export class FaceRows {
 		const rest = this.checkField ? this.shown.slice(1) : this.shown;
 		const rightIds = this.face().config.right as string[] | undefined;
 		const isRight = (f: ViewField) =>
-			rightIds ? rightIds.includes(f.id) : !listInlineByDefault(f.type);
+			rightIds && f.id !== TODO_ASSIGNED ? rightIds.includes(f.id) : !listInlineByDefault(f.type);
 		return { inline: rest.filter((f) => !isRight(f)), meta: rest.filter(isRight) };
 	}
 
@@ -986,6 +992,11 @@ function collectFieldDefault(
 	if (field.type === 'date') {
 		if (leaf.op === 'eq' || leaf.op === 'on_or_after')
 			out[field.name] = resolveRelativeDate(leaf.value) ?? leaf.value;
+		return;
+	}
+	if (field.type === 'person') {
+		const who = leaf.op === 'eq' ? readPerson(leaf.value) : null;
+		if (who) out[field.name] = who.stored;
 		return;
 	}
 	if (leaf.op === 'eq') out[field.name] = leaf.value;

@@ -292,7 +292,16 @@
 		const kinds: ViewFieldType[] =
 			groupTarget?.type === 'kanban'
 				? ['select', 'boolean']
-				: ['select', 'multiselect', 'boolean', 'folder', 'date', 'created_at', 'updated_at'];
+				: [
+						'select',
+						'multiselect',
+						'person',
+						'boolean',
+						'folder',
+						'date',
+						'created_at',
+						'updated_at'
+					];
 		const fields = fieldMenuEntries(view.fields.filter((f: ViewField) => kinds.includes(f.type)));
 		return groupTarget?.type === 'kanban'
 			? fields

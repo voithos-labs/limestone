@@ -88,6 +88,8 @@ class CloudStatus {
 	readonly sources = new SvelteMap<string, SourceSync>();
 	readonly shares = new SvelteMap<string, Share>();
 	me = $state<string | null>(null);
+	email = $state('');
+	name = $state('');
 	private who: string | null = null;
 
 	guest(sourceId: string): Share | null {
