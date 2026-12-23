@@ -89,7 +89,7 @@
 	{#each rows.rows as row (row.id)}
 		{@const state = dueField ? dueState(row, dueField) : null}
 		{@const date = dueField ? (rawStatefulValue(row, dueField) as string | null) : null}
-		<div class="todo" out:leave={{ mode: 'row' }}>
+		<div class="todo" data-id={row.id} out:leave={{ mode: 'row' }}>
 			<button
 				class="check"
 				type="button"
@@ -115,7 +115,13 @@
 	<div class="foot">
 		{#if latest}
 			{@const note = latest}
-			<button class="title" type="button" title="Latest note" onclick={(e) => open(e, note.id)}>
+			<button
+				class="title"
+				type="button"
+				title="Latest note"
+				data-id={note.id}
+				onclick={(e) => open(e, note.id)}
+			>
 				{note.title || 'untitled'}
 			</button>
 		{/if}

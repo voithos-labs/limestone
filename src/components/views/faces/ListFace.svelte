@@ -357,7 +357,7 @@
 	}
 
 	function startRename(e: MouseEvent, row: MemberRow) {
-		if (!editMode) return;
+		if (!editMode || openHow(e)) return;
 		e.stopPropagation();
 		beginRename(row, e.currentTarget as HTMLElement);
 	}

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import MarkdownHandle from '#lib/models/MarkdownHandle.js';
+	import NoteDialog from '../views/NoteDialog.svelte';
 	import catAsleep from '#assets/art/cat-asleep.txt?raw';
 	import { reportError } from '#lib/overlays.svelte.js';
 	import {
@@ -15,7 +17,7 @@
 		Plus,
 		X
 	} from '@lucide/svelte';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 
 	import type EditorState from '#lib/models/EditorState.svelte.js';
 	import { TabState } from '#lib/models/EditorState.svelte.js';
@@ -169,10 +171,15 @@
 			.catch((e) => console.error('home projects failed', e));
 	});
 
+	let noteDialog: NoteDialog | null = $state(null);
+	const homeTab = untrack(() => editor.focusedTab);
+
 	function openRow(id: string, how: boolean | 'side' = false) {
 		Doc.load(id)
 			.then((d) => {
 				if (how === 'side') editor.beside().openDetail(TabState.docContent(d), 'Home');
+				else if (!how && d instanceof MarkdownHandle && !d.deletedAt && noteDialog)
+					noteDialog.open(d);
 				else editor.openDoc(d);
 			})
 			.catch((e) => reportError(e, "That note couldn't be opened."));
@@ -306,6 +313,14 @@
 			</div>
 		</div>
 	</div>
+	<NoteDialog
+		bind:this={noteDialog}
+		tab={homeTab}
+		{editor}
+		{settings}
+		onOpen={openRow}
+		onChanged={() => grid?.reload()}
+	/>
 </div>
 
 <Menu

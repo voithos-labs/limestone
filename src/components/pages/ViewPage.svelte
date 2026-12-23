@@ -59,7 +59,7 @@
 	import CoverSourceDialog from '../dialogs/CoverSourceDialog.svelte';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import { projectMenuItems } from '#lib/views/project.svelte.js';
-	import DocumentEditor from '../editor/DocumentEditor.svelte';
+	import NoteDialog from '../views/NoteDialog.svelte';
 	import FeedFace from '../views/faces/FeedFace.svelte';
 	import { Crop, FilePlus, FolderPlus, ImageUp, Settings, SquareCheck, X } from '@lucide/svelte';
 	import { globalCoverUrl } from '#lib/services/assets.js';
@@ -82,69 +82,9 @@
 		face: string;
 		day: string | null;
 		folder?: string | null;
-		doc?: string | null;
-		title?: string;
 	};
 
-	let openDocId: string | null = $state(
-		untrack(() => (tab?.state.open_doc as string | undefined) ?? null)
-	);
-	$effect(() => {
-		if (tab) tab.state.open_doc = openDocId;
-	});
-
-	let docTab: TabState | null = $state(null);
-	const docTitles = new Map<string, string>();
-	$effect(() => {
-		const id = openDocId;
-		if (!id) {
-			docTab = null;
-			return;
-		}
-		if (untrack(() => docTab)?.id === id) return;
-		let cancelled = false;
-		Doc.load(id)
-			.then((h) => {
-				if (cancelled) return;
-				const docs = tab ? (tab.state.docs ??= {}) : {};
-				docTab = new TabState(TabState.docContent(h), (docs[id] ??= {}));
-			})
-			.catch(() => {
-				if (!cancelled) openDocId = null;
-			});
-		return () => {
-			cancelled = true;
-		};
-	});
-	const docTitle = $derived.by(() => {
-		const t = docTab as TabState | null;
-		return t ? TabState.titleOf(t.content) : '';
-	});
-	$effect(() => {
-		if (openDocId && docTitle) docTitles.set(openDocId, docTitle);
-	});
-	let shownDoc: string | null | undefined = undefined;
-	$effect(() => {
-		const id = openDocId;
-		untrack(() => {
-			if (shownDoc !== undefined && shownDoc !== id) bodyEl?.scrollTo({ top: 0 });
-			shownDoc = id;
-		});
-	});
-
-	function closeDeletedDoc() {
-		const id = openDocId;
-		stepping = true;
-		openDocId = null;
-		steps = {
-			back: steps.back.filter((st) => st.doc !== id),
-			forward: steps.forward.filter((st) => st.doc !== id)
-		};
-	}
-
-	function titled(step: Step): Step {
-		return step.doc ? { ...step, title: docTitles.get(step.doc) ?? step.title } : step;
-	}
+	let noteDialog: NoteDialog | null = $state(null);
 	const MAX_STEPS = 50;
 
 	function todayIso(): string {
@@ -157,18 +97,12 @@
 		return {
 			face: activeFace?.id ?? '',
 			day: day && day !== todayIso() ? day : null,
-			folder: view.subfolder,
-			doc: openDocId
+			folder: view.subfolder
 		};
 	});
 
 	function sameStep(a: Step, b: Step): boolean {
-		return (
-			a.face === b.face &&
-			a.day === b.day &&
-			(a.folder ?? null) === (b.folder ?? null) &&
-			(a.doc ?? null) === (b.doc ?? null)
-		);
+		return a.face === b.face && a.day === b.day && (a.folder ?? null) === (b.folder ?? null);
 	}
 
 	const savedSteps = untrack(() => tab?.state.steps) as
@@ -187,7 +121,7 @@
 		const now = place;
 		untrack(() => {
 			if (lastPlace && !sameStep(lastPlace, now) && !stepping) {
-				steps.back = [...steps.back, titled(lastPlace)].slice(-MAX_STEPS);
+				steps.back = [...steps.back, lastPlace].slice(-MAX_STEPS);
 				steps.forward = [];
 			}
 			stepping = false;
@@ -203,27 +137,22 @@
 		steps[dir] = stack;
 		const face = step && view.faces.find((f) => f.id === step.face);
 		if (!step || !face) return;
-		steps[other] = [...steps[other], titled(place)].slice(-MAX_STEPS);
+		steps[other] = [...steps[other], place].slice(-MAX_STEPS);
 		stepping = !sameStep(step, place);
 		view.state.active_face_id = face.id;
 		if (face.type === 'journal') face.config.selected_day = step.day ?? todayIso();
 		view.state.folder = step.folder ?? undefined;
-		openDocId = step.doc ?? null;
-	}
-
-	function adoptForwardDoc(): boolean {
-		const next = tab?.next?.content;
-		if (!tab || next?.type !== 'markdown') return false;
-		tab.forward.pop();
-		openDocId = next.handle.id;
-		return true;
 	}
 
 	$effect(() => {
 		if (!tab) return;
 		const t = tab;
 		const walk = (dir: 'back' | 'forward') => {
-			if (steps[dir].length === 0) return dir === 'forward' && adoptForwardDoc();
+			if (dir === 'back' && noteDialog?.isOpen()) {
+				noteDialog.close();
+				return true;
+			}
+			if (steps[dir].length === 0) return false;
 			takeStep(dir);
 			return true;
 		};
@@ -236,8 +165,7 @@
 	function stepLabel(step: Step): string {
 		const face = view.faces.find((f) => f.id === step.face);
 		if (!face) return 'the previous face';
-		if (step.doc && step.doc !== place.doc) return step.title || 'the note';
-		if ((!step.doc && place.doc) || (step.folder ?? null) !== (place.folder ?? null))
+		if ((step.folder ?? null) !== (place.folder ?? null))
 			return step.folder ? folderIdPath(step.folder).split('/').pop()! : view.slug;
 		if (face.type !== 'journal' || step.face !== place.face) return face.label;
 		const day = step.day ? parseDay(step.day) : null;
@@ -251,9 +179,6 @@
 			const step = steps[dir].at(-1);
 			if (step) return { label: stepLabel(step), go: () => takeStep(dir) };
 			if (!tab) return undefined;
-			const next = tab.next?.content;
-			if (dir === 'forward' && next?.type === 'markdown')
-				return { label: next.handle.title, go: () => void adoptForwardDoc() };
 			const there = dir === 'back' ? backPlace(editor, tab) : forwardPlace(editor, tab);
 			return there ? { label: there.label, go: there.go } : undefined;
 		};
@@ -282,6 +207,7 @@
 	// the doc face draws the document, the header's search bar picks which one
 	// fyi fab=floating action button
 	const docPicker = new DocPicker();
+	docPicker.onOpen = onOpenRow;
 	docPicker.activeId = (tab?.state.picked_doc as string | undefined) ?? null;
 	$effect(() => {
 		const id = docPicker.activeId;
@@ -292,10 +218,7 @@
 	// a journal adds through the day itself (its entry, or the body's inline add row), so the
 	// fab would only ask a question it can't answer: new note in which day?
 	const showNewFab = $derived(
-		!openDocId &&
-			activeFace?.type !== 'doc' &&
-			activeFace?.type !== 'journal' &&
-			view.unit !== DELETED
+		activeFace?.type !== 'doc' && activeFace?.type !== 'journal' && view.unit !== DELETED
 	);
 
 	// a mode bar docked here (the history scrubber) owns the bottom of the page; the fab steps
@@ -710,7 +633,7 @@
 	const canNote = $derived(showNewFab && canAdd && fabItems.length > 0);
 	const newIn = (field?: ViewField, value?: unknown) => void header?.startNote(field, value);
 	const coverShown = $derived(!!view.cover && !view.coverHidden && !!coverUrl);
-	const covered = $derived(coverShown && !openDocId);
+	const covered = $derived(coverShown);
 	let scrolled = $state(false);
 	let lifted = $state(false);
 	let faceView: { reload(): unknown } | null = $state(null);
@@ -875,7 +798,6 @@
 			void getSource(folderIdSource(view.unit)).then((s) => removal?.erase(s));
 		if (value === 'new-note') newNote();
 		if (value === 'rename') {
-			openDocId = null;
 			tick().then(() => header?.focusTitle());
 		}
 		if (value === 'configure') configureSource();
@@ -903,6 +825,10 @@
 		else editor.openView(next);
 	}
 
+	function onActive(id: string | null) {
+		if (tab) tab.state.open_doc = id ?? undefined;
+	}
+
 	function onOpenRow(rowId: string, newTab: boolean | 'side' = false) {
 		Doc.load(rowId)
 			.then((d) => {
@@ -910,8 +836,8 @@
 				if (newTab === 'side') editor.beside().openDetail(content, view.slug);
 				else if (newTab || !tab) editor.openDoc(d);
 				else if (editor.peer) editor.peer.openDetail(content, view.slug);
-				else if (content.type === 'markdown') openDocId = rowId;
-				else editor.showDocInTab(tab, d);
+				else if (content.type === 'markdown' && !d.deletedAt && noteDialog) noteDialog.open(d);
+				else editor.openDoc(d);
 			})
 			.catch(console.error);
 	}
@@ -941,8 +867,7 @@
 			role="presentation"
 			onpointermove={onPointerMove}
 			onpointerleave={() => (nearTop = false)}
-			oncontextmenu={(e) =>
-				fabShown && fabContextMenu(e, fabItems, onFabSelect, '.view-chrome, .view-doc')}
+			oncontextmenu={(e) => fabShown && fabContextMenu(e, fabItems, onFabSelect, '.view-chrome')}
 		>
 			<div class="view-chrome">
 				{#if covered}
@@ -976,8 +901,6 @@
 					{titleProblem}
 					{docPicker}
 					{nav}
-					docTitle={openDocId ? docTitle : undefined}
-					onCloseDoc={() => (openDocId = null)}
 					{covered}
 					docked={scrolled && !covered}
 					{lifted}
@@ -995,139 +918,133 @@
 				/>
 			</div>
 
-			{#if openDocId}
-				<div class="view-doc">
-					{#if docTab}
-						{#key docTab.id}
-							<DocumentEditor
-								tab={docTab}
-								{editor}
-								{settings}
-								flow
-								{findBarAnchor}
-								{dockTarget}
-								onDeleted={closeDeletedDoc}
-								onRestored={(d) => (openDocId = d.id)}
-							/>
-						{/key}
-					{/if}
-				</div>
-			{:else}
-				<div class="view-inner" class:board={activeFace?.type === 'kanban'} class:column={columned}>
-					{#if activeFace?.type === 'journal'}
-						<JournalFace
-							{view}
-							face={activeFace}
-							flow={true}
-							{onOpenRow}
-							{createSignal}
-							{covered}
-							{lifted}
-							{dayBox}
-							{docPicker}
-							{tab}
-							{editor}
-							{settings}
-							{findBarAnchor}
-							{dockTarget}
-						/>
-					{:else if activeFace?.type === 'doc'}
-						<DocFace
-							{view}
-							face={activeFace}
-							flow={bodyFlow}
-							picker={docPicker}
-							{editor}
-							{tab}
-							{settings}
-							{findBarAnchor}
-							{dockTarget}
-						/>
-					{:else if activeFace?.type === 'list'}
-						<ListFace
-							bind:this={faceView}
-							{view}
-							face={activeFace}
-							scope={quickScope}
-							{onOpenRow}
-							onNew={canNote ? newIn : undefined}
-						/>
-					{:else if activeFace?.type === 'masonry'}
-						<MasonryFace
-							bind:this={faceView}
-							{view}
-							face={activeFace}
-							scope={quickScope}
-							{onOpenRow}
-						/>
-					{:else if activeFace?.type === 'feed'}
-						<FeedFace
-							bind:this={faceView}
-							composer={!canNote}
-							moveable
-							{view}
-							face={activeFace}
-							scope={quickScope}
-							{onOpenRow}
-							{editor}
-							{settings}
-						/>
-					{:else if activeFace?.type === 'kanban'}
-						<KanbanFace
-							bind:this={faceView}
-							{view}
-							face={activeFace}
-							scope={quickScope}
-							{onOpenRow}
-							onNew={canNote ? newIn : undefined}
-						/>
-					{:else if activeFace?.type === 'dashboard'}
-						<DashboardFace
-							bind:this={faceView}
-							{view}
-							face={activeFace}
-							scope={quickScope}
-							{onOpenRow}
-							{editor}
-							{settings}
-							{onOpenUnit}
-							onNewFolder={canAdd && fabItems.some((i) => i.value === 'new-folder')
-								? () => (newFolderOpen = true)
-								: undefined}
-							onMakeProject={(id, name) => openProjectSetup(editor, { id, name }, tab)}
-						/>
-					{:else if activeFace?.type === 'projects'}
-						<ProjectsFace
-							bind:this={faceView}
-							{view}
-							canAdd={canAdd && unitKind === 'folder'}
-							{onOpenRow}
-							{onOpenUnit}
-						/>
-					{:else if activeFace}
-						<ListFace
-							bind:this={faceView}
-							{view}
-							face={activeFace}
-							scope={quickScope}
-							{onOpenRow}
-							onNew={canNote ? newIn : undefined}
-						/>
-					{/if}
-				</div>
-			{/if}
+			<div class="view-inner" class:board={activeFace?.type === 'kanban'} class:column={columned}>
+				{#if activeFace?.type === 'journal'}
+					<JournalFace
+						bind:this={faceView}
+						{view}
+						face={activeFace}
+						flow={true}
+						{onOpenRow}
+						{createSignal}
+						{covered}
+						{lifted}
+						{dayBox}
+						{docPicker}
+						{tab}
+						{editor}
+						{settings}
+						{findBarAnchor}
+						{dockTarget}
+					/>
+				{:else if activeFace?.type === 'doc'}
+					<DocFace
+						{view}
+						face={activeFace}
+						flow={bodyFlow}
+						picker={docPicker}
+						{editor}
+						{tab}
+						{settings}
+						{findBarAnchor}
+						{dockTarget}
+					/>
+				{:else if activeFace?.type === 'list'}
+					<ListFace
+						bind:this={faceView}
+						{view}
+						face={activeFace}
+						scope={quickScope}
+						{onOpenRow}
+						onNew={canNote ? newIn : undefined}
+					/>
+				{:else if activeFace?.type === 'masonry'}
+					<MasonryFace
+						bind:this={faceView}
+						{view}
+						face={activeFace}
+						scope={quickScope}
+						{onOpenRow}
+					/>
+				{:else if activeFace?.type === 'feed'}
+					<FeedFace
+						bind:this={faceView}
+						composer={!canNote}
+						moveable
+						{view}
+						face={activeFace}
+						scope={quickScope}
+						{onOpenRow}
+						{onActive}
+						{editor}
+						{settings}
+					/>
+				{:else if activeFace?.type === 'kanban'}
+					<KanbanFace
+						bind:this={faceView}
+						{view}
+						face={activeFace}
+						scope={quickScope}
+						{onOpenRow}
+						onNew={canNote ? newIn : undefined}
+					/>
+				{:else if activeFace?.type === 'dashboard'}
+					<DashboardFace
+						bind:this={faceView}
+						{view}
+						face={activeFace}
+						scope={quickScope}
+						{onOpenRow}
+						{onActive}
+						{editor}
+						{settings}
+						{onOpenUnit}
+						onNewFolder={canAdd && fabItems.some((i) => i.value === 'new-folder')
+							? () => (newFolderOpen = true)
+							: undefined}
+						onMakeProject={(id, name) => openProjectSetup(editor, { id, name }, tab)}
+					/>
+				{:else if activeFace?.type === 'projects'}
+					<ProjectsFace
+						bind:this={faceView}
+						{view}
+						canAdd={canAdd && unitKind === 'folder'}
+						{onOpenRow}
+						{onOpenUnit}
+					/>
+				{:else if activeFace}
+					<ListFace
+						bind:this={faceView}
+						{view}
+						face={activeFace}
+						scope={quickScope}
+						{onOpenRow}
+						onNew={canNote ? newIn : undefined}
+					/>
+				{/if}
+			</div>
 		</div>
 
 		<!-- Where a document on this page draws its find bar. Outside the scroller, so it stays at
              the page's top right while the document scrolls under it. -->
 		<div
 			class="find-bar-anchor"
-			class:under-days={activeFace?.type === 'journal' && !openDocId}
+			class:under-days={activeFace?.type === 'journal'}
 			class:on-cover={covered}
 			bind:this={findBarAnchor}
 		></div>
 		<!-- Where a document on this page docks its mode bars (history), in the page's own frame. -->
 		<div bind:this={dockTarget}></div>
+
+		<NoteDialog
+			bind:this={noteDialog}
+			{tab}
+			{editor}
+			{settings}
+			moveable
+			onOpen={onOpenRow}
+			onChanged={() => faceView?.reload()}
+		/>
 
 		<ScrollThumb scroller={bodyEl} top={covered ? COVER_BOTTOM + 8 : 63} />
 	{/if}
@@ -1316,10 +1233,6 @@
 	.adjusting :global(:is(.one, .one-note)) {
 		opacity: 0.35;
 		pointer-events: none;
-	}
-
-	.view-doc {
-		padding: 32px 0 72px;
 	}
 
 	.view-inner.board {

@@ -1,3 +1,4 @@
+import type { RowOpen } from '#lib/views/FaceRows.svelte.js';
 import { palette } from '#lib/overlays.svelte.js';
 import View, { ViewFace, type ViewFieldType } from '#lib/models/View.svelte.js';
 import EditorState, { TabState } from '#lib/models/EditorState.svelte.js';
@@ -186,10 +187,12 @@ export class DocPicker {
 	activeId: string | null = $state(null);
 	create: ((title?: string) => void) | null = $state(null);
 	onPick: ((id: string) => void) | null = $state(null);
+	onOpen: ((id: string, how: RowOpen) => void) | null = null;
 
-	pick(id: string): void {
-		this.activeId = id;
+	pick(id: string, how: RowOpen = false): void {
 		this.open = false;
+		if (how) return this.onOpen?.(id, how);
+		this.activeId = id;
 		this.onPick?.(id);
 	}
 }

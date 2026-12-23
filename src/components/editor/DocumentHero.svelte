@@ -529,9 +529,9 @@
 	const syncInMenu = $derived(hasSync && (!showSync || actionsInMenu));
 
 	const menuItems: MenuEntry[] = $derived([
-		...((bar ? showProps : actionsInMenu)
+		...(bar || actionsInMenu
 			? ([
-					...(isNote && !bar
+					...(isNote
 						? [
 								{
 									value: 'history',
@@ -694,14 +694,25 @@
 <div class="doc-hero">
 	<div class="hero-inner" class:tight={navEl && navTight} bind:this={innerEl}>
 		{#if back || forward}{@render navArrows()}{/if}
-		<div class="head-row" class:bar class:stacked class:hosted={!!metaHost} bind:this={headEl} bind:clientWidth={rowWidth}>
+		<div
+			class="head-row"
+			class:bar
+			class:stacked
+			class:hosted={!!metaHost}
+			bind:this={headEl}
+			bind:clientWidth={rowWidth}
+		>
 			<div class="title-line" bind:clientWidth={lineWidth}>
 				<span class="title-left">
 					<span class="title-field">
-						<span class="title-ghost" class:marked={titleMarks.length} bind:offsetWidth={titleWidth}
-							>{#if titleMarks.length}{@html highlightTitle(title, titleMarks)}{:else}{title ||
-									' '}{/if}</span
+						<span
+							class="title-ghost"
+							class:marked={titleMarks.length}
+							bind:offsetWidth={titleWidth}
 						>
+							{#if titleMarks.length}{@html highlightTitle(title, titleMarks)}{:else}{title ||
+									' '}{/if}
+						</span>
 						<input
 							class="title-input"
 							class:invalid={titleTaken || titleIllegal}

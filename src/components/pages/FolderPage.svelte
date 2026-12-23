@@ -1,4 +1,5 @@
 <script lang="ts">
+	import NoteDialog from '../views/NoteDialog.svelte';
 	import { folderPresence, type FolderPresence } from '#lib/views/project.svelte.js';
 	import GonePage from './GonePage.svelte';
 	import type { GoneAction } from './GoneActions.svelte';
@@ -289,6 +290,8 @@
 		if (source) show(`folder:${sourceId}:`, sourceName(source));
 	}
 
+	let noteDialog: NoteDialog | null = $state(null);
+
 	function onOpenRow(rowId: string, newTab: boolean | 'side' = false) {
 		Doc.load(rowId)
 			.then((d) => {
@@ -296,7 +299,8 @@
 				if (newTab === 'side') editor.beside().openDetail(content, view.slug);
 				else if (newTab || !tab) editor.openDoc(d);
 				else if (editor.peer) editor.peer.openDetail(content, view.slug);
-				else editor.showDocInTab(tab, d);
+				else if (content.type === 'markdown' && !d.deletedAt && noteDialog) noteDialog.open(d);
+				else editor.openDoc(d);
 			})
 			.catch(console.error);
 	}
@@ -652,6 +656,15 @@
 
 		<ScrollThumb scroller={bodyEl} top={63} />
 	{/if}
+	<NoteDialog
+		bind:this={noteDialog}
+		{tab}
+		{editor}
+		{settings}
+		moveable
+		onOpen={onOpenRow}
+		onChanged={() => faceView?.reload()}
+	/>
 </div>
 
 <Menu

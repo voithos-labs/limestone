@@ -104,6 +104,7 @@
 		titleMarks,
 		findBar = true,
 		formatBar = true,
+		onHistory,
 		onDeleted,
 		onRestored
 	}: {
@@ -125,6 +126,7 @@
 		titleMarks?: number[];
 		findBar?: boolean;
 		formatBar?: boolean;
+		onHistory?: () => void;
 		onDeleted?: () => void;
 		onRestored?: (doc: MarkdownHandle) => void;
 	} = $props();
@@ -630,7 +632,10 @@
 	);
 	let restoredHistoryAt = false;
 	$effect(() => {
-		tab.state.history_open = historyOpen;
+		if (historyOpen && onHistory) {
+			historyOpen = false;
+			onHistory();
+		} else tab.state.history_open = historyOpen;
 	});
 	$effect(() => {
 		const h = history;
@@ -1095,6 +1100,7 @@
 		newTab = false
 	): Promise<void> {
 		if (!handle || !editor) return;
+		newTab ||= !editor.tabs.includes(tab);
 		const from = { editor, tab, id: handle.id, title: handle.title, source: handle.source };
 		const where = await followWikiLink(from, target, { heading, side, newTab });
 		// this note is already open here and won't reopen, so its heading is jumped to in place
@@ -1103,6 +1109,7 @@
 
 	async function openTagView(slug: string, side = false, newTab = false): Promise<void> {
 		if (!editor) return;
+		newTab ||= !editor.tabs.includes(tab);
 		await followTag({ editor, tab, title: handle?.title ?? slug }, slug, { side, newTab });
 	}
 
@@ -1118,7 +1125,7 @@
 	}
 
 	function opensNewTab(modified: boolean): boolean {
-		return mode === 'live' && modified;
+		return mode !== 'source' && modified;
 	}
 
 	// opens what a link or tag clicked in the note points to (followLinks handles citations)

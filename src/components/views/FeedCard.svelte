@@ -37,11 +37,13 @@
 		CircleCheckBig,
 		Cloud,
 		GripVertical,
+		Maximize2,
 		PanelRight
 	} from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import catAwake from '#assets/art/cat-awake.txt?raw';
+	import { flushAll } from '#lib/services/platform.js';
 	import { startMove, endMove } from '#lib/views/move.svelte.js';
 	import { openHow, type Place } from '#lib/views/FaceRows.svelte.js';
 	import { formatDateCompact, isStampTitle } from '#lib/views/dateFormat.js';
@@ -65,7 +67,9 @@
 		onActivate,
 		onClose,
 		onSettled,
-		onOpen
+		onOpen,
+		onChanged,
+		ghost
 	}: {
 		row: MemberRow;
 		hit?: SearchResult;
@@ -84,33 +88,16 @@
 		onClose: () => void;
 		onSettled?: () => void;
 		onOpen?: (rowId: string, newTab?: boolean | 'side') => void;
+		onChanged?: () => void;
+		ghost?: { origin: () => HTMLElement | null; instant: boolean; onDone: () => void };
 	} = $props();
 
 	let el: HTMLElement | null = $state(null);
 	let near = $state(untrack(() => !!warm));
 	let innerH = $state(0);
-	let expanded = $state(false);
-	const CLAMP = 420;
-	const tall = $derived(innerH > CLAMP + 80);
+	const CLAMP = 300;
+	const tall = $derived(innerH > CLAMP + 40);
 	let bodyEl: HTMLElement | null = $state(null);
-
-	async function setExpanded(next: boolean) {
-		const node = bodyEl;
-		if (next === expanded) return;
-		const from = node?.offsetHeight ?? 0;
-		expanded = next;
-		if (!node || !tall) return;
-		await tick();
-		const to = node.offsetHeight;
-		if (from === to) return;
-		node.animate(
-			[
-				{ maxHeight: `${from}px`, overflow: 'hidden' },
-				{ maxHeight: `${to}px`, overflow: 'hidden' }
-			],
-			{ duration: 50, easing: 'ease-out' }
-		);
-	}
 	let tab: TabState | null = $state(null);
 	let failed = $state(false);
 
@@ -142,13 +129,15 @@
 	let docEditor: DocumentEditor | null = $state(null);
 	let lifted = $state(false);
 	let carrying = $state(false);
-	const up = $derived(lifted && active);
+	const up = $derived(lifted && (active || !!ghost));
 	let held = $state(0);
 	let frame = $state({ top: 0, left: 0, width: 0, max: 0 });
 	let landing: { anchor: number; head: number } | 'title' | null = null;
 	let moving: Animation | null = null;
 	let rest: DOMRect | null = null;
 	let dialog: DOMRect | null = null;
+	let covered: HTMLElement | null = null;
+	let gap: { left: number; top: number; width: number; height: number } | null = $state(null);
 	let formatBar = $state(true);
 
 	const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -177,26 +166,77 @@
 		return moving.finished.catch(() => {});
 	}
 
+	function uncover() {
+		if (covered) covered.style.visibility = '';
+		covered = null;
+		gap = null;
+	}
+
+	function cover(source: HTMLElement, from: DOMRect, area: DOMRect) {
+		if (!source.matches('.card')) return false;
+		covered = source;
+		source.style.visibility = 'hidden';
+		if (from.height >= 90 && from.width >= 190)
+			gap = {
+				left: from.left - area.left,
+				top: from.top - area.top,
+				width: from.width,
+				height: from.height
+			};
+		return true;
+	}
+
+	async function contentReady() {
+		for (let tries = 0; tries < 60 && active; tries++) {
+			if (bodyEl?.querySelector('.block-list')) return;
+			await new Promise(requestAnimationFrame);
+		}
+	}
+
+	async function fit(page: Element) {
+		if (!el || !cardEl) return;
+		const area = page.getBoundingClientRect();
+		const width = Math.min(el.getBoundingClientRect().width + WIDER, area.width - 32);
+		const max = Math.min(Math.max(area.height * TALLEST, 320), area.height - ROOM * 2);
+		frame = { ...frame, left: (area.width - width) / 2, width, max };
+		await tick();
+		if (!cardEl) return;
+		const spare = (area.height - cardEl.offsetHeight) / 2;
+		frame = { ...frame, top: Math.max(ROOM, Math.min(spare, area.height * 0.2)) };
+		await tick();
+	}
+
+	$effect(() => {
+		const page = up && active ? layerEl?.parentElement : null;
+		if (!page) return;
+		let first = true;
+		const watch = new ResizeObserver(() => {
+			if (!first) void fit(page);
+			first = false;
+		});
+		watch.observe(page);
+		return () => watch.disconnect();
+	});
+
 	async function lift() {
-		const page = el?.closest('.view-page');
-		if (!page || !layerEl || !cardEl || lifted) return;
-		const from = rest ?? cardEl.getBoundingClientRect();
+		if (ghost) await contentReady();
+		const page = el?.closest('.view-page, .folder-page, .home');
+		if (!page || !el || !layerEl || !cardEl || lifted || !active) return;
+		const source = ghost && !ghost.instant ? ghost.origin() : null;
+		const from = rest ?? (source ?? cardEl).getBoundingClientRect();
 		rest = null;
 		const area = page.getBoundingClientRect();
-		const width = Math.min(from.width + WIDER, area.width - 32);
 		held = from.height;
-		const max = Math.min(Math.max(area.height * TALLEST, 320), area.height - ROOM * 2);
-		frame = { top: ROOM, left: (area.width - width) / 2, width, max };
 		lifted = true;
 		page.appendChild(layerEl);
-		await tick();
+		await fit(page);
 		if (!cardEl || !active) return;
-		const tallness = cardEl.offsetHeight;
-		const top = Math.max(ROOM, Math.min((area.height - tallness) / 2, area.height * 0.2));
-		frame = { ...frame, top };
-		await tick();
-		if (!cardEl || !active) return;
-		void slideTo(from, cardEl.getBoundingClientRect(), false);
+		if (!ghost || source) {
+			const swapped = !!source && cover(source, from, area);
+			void slideTo(from, cardEl.getBoundingClientRect(), false);
+			if (source && !swapped && !still())
+				cardEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 90 });
+		}
 		void land();
 	}
 
@@ -215,6 +255,7 @@
 		formatBar = !at || at.anchor === at.head;
 		await tick();
 		if (at) await docEditor?.select(at);
+		else if (ghost) await docEditor?.select({ anchor: 0, head: 0 });
 		else docEditor?.focusEnd();
 	}
 
@@ -226,6 +267,7 @@
 		const from = dialog ?? cardEl.getBoundingClientRect();
 		await tick();
 		if (active || !el || !cardEl) return;
+		if (ghost) return void settleBack(from);
 		const slot = el.getBoundingClientRect();
 		const height = cardEl.getBoundingClientRect().height;
 		if (Math.abs(height - slot.height) >= 1 && !still()) {
@@ -244,6 +286,19 @@
 		moving = null;
 	}
 
+	async function settleBack(from: DOMRect) {
+		uncover();
+		const to = ghost!.origin()?.getBoundingClientRect();
+		const duration = still() ? 0 : DROP_MS;
+		const fade = cardEl!.animate([{ opacity: 1 }, { opacity: 1, offset: 0.4 }, { opacity: 0 }], {
+			duration,
+			fill: 'forwards'
+		});
+		if (to) await slideTo(to, from, true);
+		else await fade.finished.catch(() => {});
+		ghost?.onDone();
+	}
+
 	function close() {
 		dialog = cardEl?.getBoundingClientRect() ?? null;
 		onClose();
@@ -256,7 +311,10 @@
 
 	$effect(() => {
 		const layer = layerEl;
-		return () => layer?.remove();
+		return () => {
+			uncover();
+			layer?.remove();
+		};
 	});
 
 	async function onCardClick(e: MouseEvent) {
@@ -287,6 +345,12 @@
 	const menuOpen = () => !!document.querySelector('.menu, .pop');
 
 	function onCardKey(e: KeyboardEvent) {
+		if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && active && !e.defaultPrevented) {
+			e.preventDefault();
+			e.stopPropagation();
+			void openFull(true);
+			return;
+		}
 		if (e.key !== 'Escape' || !active || e.defaultPrevented || e.isComposing || menuOpen()) return;
 		e.preventDefault();
 		e.stopPropagation();
@@ -299,9 +363,22 @@
 		close();
 	}
 
-	function openFull(how?: boolean | 'side') {
+	async function openFull(how?: boolean | 'side') {
 		if (active) close();
+		await flushAll();
 		onOpen?.(row.id, how);
+	}
+
+	async function openHistory() {
+		const note = tab?.handle;
+		close();
+		await flushAll();
+		if (note) editor.openDoc(note, { history_open: true });
+	}
+
+	function onDeleted() {
+		close();
+		onChanged?.();
 	}
 
 	$effect(() => {
@@ -391,9 +468,29 @@
 	});
 </script>
 
-<article class="slot" class:held={lifted} style:height={lifted ? `${held}px` : null} bind:this={el}>
-	{#if lifted}<pre class="cat" class:leaving={!active} aria-hidden="true">{catAwake}</pre>{/if}
+<article
+	class="slot"
+	class:held={lifted}
+	class:ghost={!!ghost}
+	data-id={ghost ? undefined : row.id}
+	style:height={lifted && !ghost ? `${held}px` : null}
+	bind:this={el}
+>
+	{#if lifted && !ghost}<pre
+			class="cat"
+			class:leaving={!active}
+			aria-hidden="true">{catAwake}</pre>{/if}
 	<div class="layer" class:lifted class:carrying bind:this={layerEl}>
+		{#if gap}
+			<pre
+				class="cat"
+				aria-hidden="true"
+				style:inset="auto"
+				style:left="{gap.left}px"
+				style:top="{gap.top}px"
+				style:width="{gap.width}px"
+				style:height="{gap.height}px">{catAwake}</pre>
+		{/if}
 		{#if lifted}
 			<div class="scrim" class:leaving={!active} role="presentation" onpointerdown={onScrim}></div>
 		{/if}
@@ -436,9 +533,9 @@
 				<div
 					class="body"
 					bind:this={bodyEl}
-					class:clamped={tall && !expanded && !up}
+					class:clamped={tall && !up}
 					class:blank={blank && !active}
-					style:max-height={tall && !expanded && !up ? `${CLAMP}px` : null}
+					style:max-height={tall && !up ? `${CLAMP}px` : null}
 				>
 					<div bind:clientHeight={innerH}>
 						<DocumentEditor
@@ -454,14 +551,12 @@
 							{formatBar}
 							readOnly={!active}
 							showOpenFolder={false}
+							onHistory={openHistory}
+							{onDeleted}
+							onRestored={() => onChanged?.()}
 						/>
 					</div>
 				</div>
-				{#if tall && !up}
-					<button class="toggle" type="button" onclick={() => setExpanded(!expanded)}>
-						{expanded ? 'Collapse' : 'Expand'}
-					</button>
-				{/if}
 				<div class="foot">
 					<div class="rest">
 						<span class="rest-where">
@@ -489,6 +584,14 @@
 					</div>
 					<div class="foot-meta" bind:this={footEl}></div>
 					<div class="actions">
+						<button
+							type="button"
+							title="Open full page (Ctrl+Enter)"
+							aria-label="Open full page"
+							onclick={() => openFull(true)}
+						>
+							<Maximize2 size={13} strokeWidth={1.75} />
+						</button>
 						<button
 							type="button"
 							title="Open to the side"
@@ -535,6 +638,14 @@
 		width: 100%;
 		max-width: var(--row-width);
 		margin: 0 auto;
+	}
+
+	.slot.ghost {
+		position: absolute;
+		inset: 0 0 auto;
+		height: 0;
+		overflow: hidden;
+		visibility: hidden;
 	}
 
 	.cat {
@@ -896,24 +1007,6 @@
 
 	.actions button:hover {
 		background: var(--chip-bg-hover);
-		color: var(--color-text-primary);
-	}
-
-	.toggle {
-		display: block;
-		margin: 0 auto 10px;
-		padding: 4px 10px;
-		border: none;
-		border-radius: 6px;
-		background: transparent;
-		font-family: var(--font-ui);
-		font-size: 12px;
-		color: var(--color-ui-muted);
-		cursor: pointer;
-	}
-
-	.toggle:hover {
-		background: var(--chip-bg);
 		color: var(--color-text-primary);
 	}
 

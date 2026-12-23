@@ -342,6 +342,11 @@
 		create: 'Create entry',
 		art: catAsleep
 	});
+
+	let bodyView: { reload(): unknown } | null = $state(null);
+	export function reload() {
+		void bodyView?.reload();
+	}
 </script>
 
 <div class="journal" class:flow>
@@ -431,9 +436,23 @@
 								onPicked={onDocPicked}
 							/>
 						{:else if bodyFace.type === 'list'}
-							<ListFace {view} face={bodyFace} {onOpenRow} {createSignal} scope={bodyScope} />
+							<ListFace
+								bind:this={bodyView}
+								{view}
+								face={bodyFace}
+								{onOpenRow}
+								{createSignal}
+								scope={bodyScope}
+							/>
 						{:else}
-							<MasonryFace {view} face={bodyFace} {onOpenRow} {createSignal} scope={bodyScope} />
+							<MasonryFace
+								bind:this={bodyView}
+								{view}
+								face={bodyFace}
+								{onOpenRow}
+								{createSignal}
+								scope={bodyScope}
+							/>
 						{/if}
 					{/key}
 				</div>

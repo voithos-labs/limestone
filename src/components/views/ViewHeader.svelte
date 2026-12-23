@@ -69,8 +69,6 @@
 		onOpenUnit,
 		titleProblem = () => null,
 		nav,
-		docTitle,
-		onCloseDoc,
 		covered = false,
 		docked = false,
 		lifted = false,
@@ -88,8 +86,6 @@
 		onOpenUnit?: (id: string, name: string) => void;
 		titleProblem?: (name: string) => string | null;
 		nav?: { back?: NavStep; forward?: NavStep };
-		docTitle?: string;
-		onCloseDoc?: () => void;
 		covered?: boolean;
 		docked?: boolean;
 		lifted?: boolean;
@@ -679,17 +675,14 @@
 {/snippet}
 
 {#snippet titleField()}
-	{#if crumbs.length > 0 || docTitle !== undefined}
+	{#if crumbs.length > 0}
 		<span class="title-field">
 			<span class="title-ghost">{view.slug}</span>
 			<button
 				class="title-input title-root"
 				class:over={overCrumb === view.unit}
 				type="button"
-				onclick={() => {
-					onCloseDoc?.();
-					view.state.folder = undefined;
-				}}
+				onclick={() => (view.state.folder = undefined)}
 				ondragover={(e) => view.unit && onCrumbDragOver(e, view.unit)}
 				ondragleave={() => overCrumb === view.unit && (overCrumb = null)}
 				ondrop={(e) => view.unit && onCrumbDrop(e, view.unit)}
@@ -701,17 +694,14 @@
 		<span class="crumbs">
 			{#each crumbs as c, i (c.id)}
 				<ChevronRight size={15} strokeWidth={2} class="crumb-sep" />
-				{#if i === crumbs.length - 1 && docTitle === undefined}
+				{#if i === crumbs.length - 1}
 					<span class="crumb current" use:ctxMenu={crumbMenu(c.id, c.slug)}>{c.slug}</span>
 				{:else}
 					<button
 						class="crumb"
 						class:over={overCrumb === c.id}
 						type="button"
-						onclick={() => {
-							onCloseDoc?.();
-							view.state.folder = c.id;
-						}}
+						onclick={() => (view.state.folder = c.id)}
 						ondragover={(e) => onCrumbDragOver(e, c.id)}
 						ondragleave={() => overCrumb === c.id && (overCrumb = null)}
 						ondrop={(e) => onCrumbDrop(e, c.id)}
@@ -721,10 +711,6 @@
 					</button>
 				{/if}
 			{/each}
-			{#if docTitle !== undefined}
-				<ChevronRight size={15} strokeWidth={2} class="crumb-sep" />
-				<span class="crumb current">{docTitle}</span>
-			{/if}
 		</span>
 	{:else}
 		<span class="title-field">
@@ -1094,112 +1080,108 @@
 		>
 			{@render titleBlock()}
 		</div>
-		{#if docTitle === undefined}
-			<div class="one-faces">
-				{#if place}
-					{#if place.toggle}
-						{@const t = place.toggle}
-						<button
-							class="place-tab"
-							class:on={t.on}
-							type="button"
-							title={t.label}
-							aria-label="Include subfolders"
-							aria-pressed={t.on}
-							onclick={t.run}
-						>
-							<t.icon size={16} strokeWidth={1.75} />
-						</button>
-					{/if}
-				{:else}
-					<FaceSwitcher
-						bind:this={switcher}
-						{optionsEl}
-						{view}
-						face={activeFace}
-						room={rowW}
-						title={view.slug}
-						options={faceOptions}
+		<div class="one-faces">
+			{#if place}
+				{#if place.toggle}
+					{@const t = place.toggle}
+					<button
+						class="place-tab"
+						class:on={t.on}
+						type="button"
+						title={t.label}
+						aria-label="Include subfolders"
+						aria-pressed={t.on}
+						onclick={t.run}
 					>
-						{#snippet middle()}
-							{#if quickField && !['journal', 'doc', 'projects'].includes(activeFace?.type ?? '')}
-								<QuickFilterBar bind:this={quickBar} {view} face={activeFace} field={quickField} />
-							{/if}
-						{/snippet}
-					</FaceSwitcher>
+						<t.icon size={16} strokeWidth={1.75} />
+					</button>
 				{/if}
-			</div>
-		{/if}
+			{:else}
+				<FaceSwitcher
+					bind:this={switcher}
+					{optionsEl}
+					{view}
+					face={activeFace}
+					room={rowW}
+					title={view.slug}
+					options={faceOptions}
+				>
+					{#snippet middle()}
+						{#if quickField && !['journal', 'doc', 'projects'].includes(activeFace?.type ?? '')}
+							<QuickFilterBar bind:this={quickBar} {view} face={activeFace} field={quickField} />
+						{/if}
+					{/snippet}
+				</FaceSwitcher>
+			{/if}
+		</div>
 	</div>
 	<div class="side end">
 		{#if (!view.temporary || view.unit) && !view.builtin}{@render moreButton()}{/if}
 	</div>
 </div>
-{#if docTitle === undefined}
-	<div
-		class="one-note"
-		bind:this={noteRow}
-		class:hangs
-		class:sided={activeFace?.type === 'dashboard'}
-		class:covered
-		class:board={activeFace?.type === 'kanban'}
-	>
-		<div class="one-box" class:finds={!showsDays && canNote}>
-			{#if showsDays}
-				<div bind:this={dayBox}></div>
-			{:else if canNote}
-				<NoteBar
-					bind:this={noteBar}
-					draftKey="note-draft-{view.id}"
-					into={noteTo}
-					float
-					covered={covered || lifted}
-					searchLabel="Search {view.slug}"
-					bind:searching
-					bind:query={
-						() => (view.state.search as string | undefined) ?? '', (v) => (view.state.search = v)
-					}
-					onFiled={() => {
-						void quickBar?.load();
-						return onFiled?.();
-					}}
-				/>
-			{:else}
-				<div class="one-search" class:covered={covered || lifted}>
-					{@render searchChip()}
-				</div>
-			{/if}
-		</div>
-		<div class="layout-pill" class:solid={covered || lifted}>
-			{#if place}
-				{#each place.tools as t (t.label)}
-					<button
-						class="funnel"
-						type="button"
-						title={t.label}
-						aria-label={t.label}
-						onclick={(e) => t.run(e.currentTarget)}
-					>
-						<t.icon size={16} strokeWidth={1.75} />
-					</button>
-				{/each}
-			{:else}
+<div
+	class="one-note"
+	bind:this={noteRow}
+	class:hangs
+	class:sided={activeFace?.type === 'dashboard'}
+	class:covered
+	class:board={activeFace?.type === 'kanban'}
+>
+	<div class="one-box" class:finds={!showsDays && canNote}>
+		{#if showsDays}
+			<div bind:this={dayBox}></div>
+		{:else if canNote}
+			<NoteBar
+				bind:this={noteBar}
+				draftKey="note-draft-{view.id}"
+				into={noteTo}
+				float
+				covered={covered || lifted}
+				searchLabel="Search {view.slug}"
+				bind:searching
+				bind:query={
+					() => (view.state.search as string | undefined) ?? '', (v) => (view.state.search = v)
+				}
+				onFiled={() => {
+					void quickBar?.load();
+					return onFiled?.();
+				}}
+			/>
+		{:else}
+			<div class="one-search" class:covered={covered || lifted}>
+				{@render searchChip()}
+			</div>
+		{/if}
+	</div>
+	<div class="layout-pill" class:solid={covered || lifted}>
+		{#if place}
+			{#each place.tools as t (t.label)}
 				<button
 					class="funnel"
 					type="button"
-					title="Layout options"
-					aria-label="Layout options"
-					bind:this={optionsEl}
-					onclick={() => switcher?.toggleOptions()}
+					title={t.label}
+					aria-label={t.label}
+					onclick={(e) => t.run(e.currentTarget)}
 				>
-					<SlidersHorizontal size={16} strokeWidth={1.75} />
+					<t.icon size={16} strokeWidth={1.75} />
 				</button>
-				{#if activeFace?.type !== 'projects'}{@render funnel()}{/if}
-			{/if}
-		</div>
+			{/each}
+		{:else}
+			<button
+				class="funnel"
+				type="button"
+				title="Layout options"
+				aria-label="Layout options"
+				bind:this={optionsEl}
+				onclick={() => switcher?.toggleOptions()}
+			>
+				<SlidersHorizontal size={16} strokeWidth={1.75} />
+			</button>
+			{#if activeFace?.type !== 'projects'}{@render funnel()}{/if}
+		{/if}
 	</div>
-	{@render filtersPanel()}
-{/if}
+</div>
+{@render filtersPanel()}
 
 {#if fieldTarget}
 	<ArrangeFields

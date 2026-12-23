@@ -25,6 +25,7 @@
 		editor,
 		settings,
 		onOpenRow,
+		onActive,
 		scope = null,
 		composer = true,
 		moveable = false
@@ -34,6 +35,7 @@
 		editor: EditorState;
 		settings: SettingsState;
 		onOpenRow?: (rowId: string, newTab?: boolean | 'side') => void;
+		onActive?: (id: string | null) => void;
 		scope?: FilterNode | null;
 		composer?: boolean;
 		moveable?: boolean;
@@ -83,6 +85,10 @@
 	}
 
 	let activeId: string | null = $state(null);
+	function setActive(id: string | null) {
+		activeId = id;
+		onActive?.(id);
+	}
 
 	const WARM = 6;
 	const warm = new Map<string, Promise<AnyDoc>>();
@@ -272,8 +278,9 @@
 			{editor}
 			{settings}
 			active={activeId === row.id}
-			onActivate={() => (activeId = row.id)}
-			onClose={() => (activeId = null)}
+			onActivate={() => setActive(row.id)}
+			onClose={() => setActive(null)}
+			onChanged={() => rows.load(true)}
 			onSettled={() => settle(row.id)}
 			onOpen={onOpenRow}
 		/>

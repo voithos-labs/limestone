@@ -19,8 +19,6 @@
 	import RowChips from './RowChips.svelte';
 	import PdfIcon from '../ui/PdfIcon.svelte';
 	import type RowEditors from './editors/RowEditors.svelte';
-	import { nameGuard } from '#lib/util/paths.js';
-	import { selectionIn, restoreSelection } from '#lib/util/dom.js';
 	import { isBuiltinUnit } from '#lib/models/View.svelte.js';
 	import { formatDateCompact, isStampTitle } from '#lib/views/dateFormat.js';
 
@@ -73,50 +71,6 @@
 	const snippet = $derived(hit?.snippet?.trim() ? highlightSnippet(hit.snippet) : '');
 
 	// ── Rename in place ────────────────────────────────────────────────────────
-	let renaming = $state(false);
-	let draft = $state('');
-	let renameRange: [number, number] | null = null;
-
-	function startRename(e: MouseEvent) {
-		if (!editMode) return;
-		e.stopPropagation();
-		renameRange = selectionIn(e.currentTarget as HTMLElement, row.title);
-		renaming = true;
-		draft = row.title;
-	}
-
-	let renameTaken = $state(false);
-	let renameToken = 0;
-	$effect(() => {
-		const draftNow = draft;
-		const target = renaming ? row : null;
-		const token = ++renameToken;
-		renameTaken = false;
-		if (!target || !draftNow.trim()) return;
-		const timer = setTimeout(async () => {
-			const taken = await rows.renameTaken(target, draftNow);
-			if (token === renameToken) renameTaken = taken;
-		}, 150);
-		return () => clearTimeout(timer);
-	});
-
-	function commitRename() {
-		renaming = false;
-		if (!renameTaken) rows.rename(row.id, draft);
-	}
-
-	function onRenameKey(e: KeyboardEvent) {
-		e.stopPropagation();
-		if (e.key === 'Enter') {
-			e.preventDefault();
-			(e.currentTarget as HTMLTextAreaElement).blur();
-		} else if (e.key === 'Escape') renaming = false;
-	}
-
-	function renameFocus(node: HTMLTextAreaElement) {
-		restoreSelection(node, renameRange);
-	}
-
 	const quietTags = $derived(
 		quiet && tagged
 			? (rows.rowTags[row.id] ?? []).filter(
@@ -130,7 +84,6 @@
 	);
 	const untitled = $derived(
 		quiet &&
-			!renaming &&
 			!(checkField && member) &&
 			!hit?.match_indices?.length &&
 			isStampTitle(row.title) &&
@@ -205,30 +158,13 @@
 				<span class="box"></span>
 			</span>
 		{/if}
-		{#if renaming}
-			<span class="name rename-wrap" role="presentation" onclick={(e) => e.stopPropagation()}>
-				<span class="rename-ghost">{draft || ' '}</span>
-				<textarea
-					class="rename"
-					class:invalid={renameTaken}
-					title={renameTaken ? 'A note with this name is already in this folder.' : undefined}
-					rows="1"
-					bind:value={draft}
-					use:renameFocus
-					use:nameGuard
-					onblur={commitRename}
-					onkeydown={onRenameKey}
-					spellcheck="false"></textarea>
-			</span>
-		{:else}
-			<span class="name" class:editable={editMode} role="presentation" onclick={startRename}>
-				{#if !untitled}
-					<span class="name-text">
-						{@html highlightTitle(row.title || 'untitled', hit?.match_indices ?? [])}
-					</span>
-				{/if}
-			</span>
-		{/if}
+		<span class="name">
+			{#if !untitled}
+				<span class="name-text">
+					{@html highlightTitle(row.title || 'untitled', hit?.match_indices ?? [])}
+				</span>
+			{/if}
+		</span>
 		<button
 			class="card-btn"
 			type="button"
@@ -421,15 +357,6 @@
 		line-clamp: 4;
 	}
 
-	.quiet .rename-ghost,
-	.quiet .rename {
-		font-size: 15px;
-	}
-
-	.quiet .rename {
-		color: inherit;
-	}
-
 	.quiet .image + .text {
 		margin-top: 10px;
 	}
@@ -556,8 +483,6 @@
 		text-decoration-color: var(--color-border);
 	}
 
-	/* the title is only as wide as its text, so a click beside it opens the note instead of
-	   starting a rename */
 	.name {
 		flex: 0 1 auto;
 		min-width: 0;
@@ -572,64 +497,11 @@
 		color: var(--color-text-primary);
 	}
 
-	/* the same slack the list gives its titles: a hit area that runs a little past the text */
-	.name.editable {
-		padding: 6px 12px 6px 0;
-		margin: -6px -12px -6px 0;
-		cursor: text;
-	}
-
 	.name :global(mark),
 	.text :global(mark) {
 		background: var(--search-mark-bg, rgba(255, 200, 0, 0.35));
 		color: inherit;
 		border-radius: 2px;
-	}
-
-	/* the same box as the editable title, so the swap to an input doesn't move the text */
-	.name.rename-wrap {
-		display: inline-grid;
-		grid-template-columns: minmax(0, max-content);
-		max-width: 100%;
-		padding: 6px 12px 6px 0;
-		margin: -6px -12px -6px 0;
-		cursor: text;
-	}
-
-	.rename-ghost,
-	.rename {
-		grid-area: 1 / 1;
-		font: inherit;
-		font-size: 14px;
-		line-height: 20px;
-		letter-spacing: -0.005em;
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-	}
-
-	.rename-ghost {
-		visibility: hidden;
-		overflow: hidden;
-	}
-
-	.rename.invalid {
-		text-decoration: underline;
-		text-decoration-color: var(--error-fg);
-		text-underline-offset: 3px;
-	}
-
-	.rename {
-		width: 0;
-		min-width: 100%;
-		height: 100%;
-		box-sizing: border-box;
-		border: 0;
-		padding: 0;
-		background: transparent;
-		color: var(--color-text-primary);
-		outline: none;
-		resize: none;
-		overflow: hidden;
 	}
 
 	.card-btn {

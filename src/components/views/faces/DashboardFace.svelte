@@ -53,6 +53,7 @@
 		settings,
 		scope = null,
 		onOpenRow,
+		onActive,
 		onOpenUnit,
 		onNewFolder,
 		onMakeProject
@@ -63,6 +64,7 @@
 		settings: SettingsState;
 		scope?: FilterNode | null;
 		onOpenRow?: (rowId: string, newTab?: boolean | 'side') => void;
+		onActive?: (id: string | null) => void;
 		onOpenUnit?: (id: string, name: string, newTab?: boolean) => void;
 		onNewFolder?: () => void;
 		onMakeProject?: (id: string, name: string) => void;
@@ -447,6 +449,7 @@
 				face={notesFace}
 				{scope}
 				{onOpenRow}
+				{onActive}
 				{editor}
 				{settings}
 			/>

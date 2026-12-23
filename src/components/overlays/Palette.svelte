@@ -24,7 +24,6 @@
 	import type { Component } from 'svelte';
 	import PdfIcon from '../ui/PdfIcon.svelte';
 	import type Session from '#lib/models/Session.svelte.js';
-	import { TabState } from '#lib/models/EditorState.svelte.js';
 	import type { SearchResult } from '#lib/services/search.js';
 	import { searchDocuments } from '#lib/services/search.js';
 	import { select } from '#lib/services/db.js';
@@ -43,7 +42,7 @@
 	import Folder, { folderId, folderIdPath, folderIdSource } from '#lib/models/Folder.js';
 	import { foldersHidden } from '#lib/models/Settings.svelte.js';
 	import View, { listSavedViewJSON, sanitizeName } from '#lib/models/View.svelte.js';
-	import { actions, keyTokens, type Action } from '#lib/shortcuts.js';
+	import { actions, type Action } from '#lib/shortcuts.js';
 	import { highlightTitle, highlightSnippet } from '#lib/util/dom.js';
 	import { palette } from '#lib/overlays.svelte.js';
 	import {
@@ -57,7 +56,6 @@
 
 	let { session, onAddSource }: { session: Session; onAddSource: () => void } = $props();
 	const editor = $derived(session.active);
-	const modLabel = keyTokens('mod+enter')[0];
 
 	// ── Items: one shape for everything the list can hold ─────────────────────
 	type Item = {
@@ -72,7 +70,7 @@
 		snippet?: string;
 		place?: string;
 		project?: View;
-		run: (newTab: boolean) => void | Promise<void>;
+		run: () => void | Promise<void>;
 	};
 	type Section = { title: string; items: Item[] };
 
@@ -114,22 +112,9 @@
 
 	// ── Commands ──────────────────────────────────────────────────────────────
 	// the create family is the palette's own; the rest are the app's actions
-	// the palette opens things fresh, in their own tab; ⌘↵ instead navigates the current tab,
-	// which is what puts a back card on the result
-	function openContent(next: TabState, inPlace: boolean) {
-		const tab = editor.focusedTab;
-		if (inPlace && tab) {
-			if (next.content.type === 'markdown') editor.showDocInTab(tab, next.content.handle);
-			else if (next.content.type === 'view') editor.showViewInTab(tab, next.content.view);
-			return;
-		}
-		if (next.content.type === 'view') return editor.openView(next.content.view);
-		editor.focusTab({ kind: 'tab', id: editor.openTab(next).id });
-	}
-
-	async function newDoc(newTab: boolean) {
+	async function newDoc() {
 		const doc = await MarkdownHandle.createDraft();
-		if (doc) openContent(TabState.forDoc(doc), newTab);
+		if (doc) editor.openDoc(doc);
 	}
 
 	const createCommands: Item[] = [
@@ -206,9 +191,9 @@
 				emoji: r.emoji,
 				kind: 'view',
 				match: r.match_indices,
-				run: async (newTab) => {
+				run: async () => {
 					const saved = (await View.listSaved()).find((v) => v.id === r.id);
-					if (saved) openContent(TabState.forView(saved), newTab);
+					if (saved) editor.openView(saved);
 				}
 			};
 		}
@@ -224,10 +209,10 @@
 				kind: isFolder ? 'folder' : 'tag',
 				match: r.match_indices,
 				place: r.id,
-				run: async (newTab) => {
+				run: async () => {
 					const g = isFolder ? await Folder.fromID(r.id) : await Tag.fromID(r.id);
 					g.touch();
-					openContent(TabState.forView(await View.forPlace(g.id, g.slug)), newTab);
+					editor.openView(await View.forPlace(g.id, g.slug));
 				}
 			};
 		}
@@ -239,13 +224,10 @@
 				icon: FolderInput,
 				kind: 'source',
 				match: r.match_indices,
-				run: async (newTab) => {
+				run: async () => {
 					const s = await getSource(r.id);
 					touchSource(s.id);
-					openContent(
-						TabState.forView(await View.forUnit(folderId(s.id, ''), sourceName(s))),
-						newTab
-					);
+					editor.openView(await View.forUnit(folderId(s.id, ''), sourceName(s)));
 				}
 			};
 		}
@@ -258,11 +240,8 @@
 			match: r.match_indices,
 			deleted: r.deleted,
 			snippet: r.snippet?.trim() ? highlightSnippet(r.snippet) : undefined,
-			run: async (newTab) => {
-				const next = TabState.forDoc(await Doc.load(r.id));
-				const open = editor.strip.find((t) => t.id === r.id) ?? next;
-				if (r.page) open.state[OPEN_AT_PAGE] = r.page;
-				openContent(next, newTab);
+			run: async () => {
+				editor.openDoc(await Doc.load(r.id), r.page ? { [OPEN_AT_PAGE]: r.page } : {});
 			}
 		};
 	}
@@ -316,7 +295,7 @@
 			emoji: v.emoji,
 			kind: 'view',
 			project: v,
-			run: (newTab) => openContent(TabState.forView(v), newTab)
+			run: () => editor.openView(v)
 		};
 	}
 
@@ -379,9 +358,9 @@
 						icon: tagIcon(tag.id),
 						kind: 'tag' as const,
 						place: tag.id,
-						run: async (newTab) => {
+						run: async () => {
 							tag.touch();
-							openContent(TabState.forView(await View.forPlace(tag.id, tag.slug)), newTab);
+							editor.openView(await View.forPlace(tag.id, tag.slug));
 						}
 					}))
 				}
@@ -398,7 +377,7 @@
 						hint: [srcOf(d.source_id), dirOf(d.rel_path)].filter(Boolean).join(' / '),
 						icon: d.document_type === 'pdf' ? PdfIcon : TextAlignStart,
 						kind: 'doc' as const,
-						run: async (newTab) => openContent(TabState.forDoc(await Doc.load(d.id)), newTab)
+						run: async () => editor.openDoc(await Doc.load(d.id))
 					}))
 				});
 			}
@@ -416,7 +395,7 @@
 						icon: getViewIcon(v),
 						emoji: v.emoji,
 						kind: 'view' as const,
-						run: (newTab) => openContent(TabState.forView(v), newTab)
+						run: () => editor.openView(v)
 					}))
 				});
 			}
@@ -546,10 +525,10 @@
 		});
 	});
 
-	async function pick(item: Item, newTab: boolean) {
+	async function pick(item: Item) {
 		palette.close();
 		try {
-			await item.run(newTab);
+			await item.run();
 		} catch (e) {
 			const kind = item.kind === 'doc' ? 'note' : item.kind === 'view' ? 'project' : item.kind;
 			reportError(
@@ -567,7 +546,7 @@
 			hereView.addPlaceFilter(item.place);
 			return;
 		}
-		pick(item, e.ctrlKey || e.metaKey);
+		pick(item);
 	}
 
 	function onKey(e: KeyboardEvent) {
@@ -744,7 +723,6 @@
 			<div class="foot">
 				<span><kbd>↑↓</kbd> move</span>
 				<span><kbd><CornerDownLeft size={11} strokeWidth={2} /></kbd> open</span>
-				<span><kbd>{modLabel}<CornerDownLeft size={11} strokeWidth={2} /></kbd> open here</span>
 				{#if hereView && flat[active]?.place}
 					<span><kbd>Shift<CornerDownLeft size={11} strokeWidth={2} /></kbd> filter this view</span>
 				{/if}
