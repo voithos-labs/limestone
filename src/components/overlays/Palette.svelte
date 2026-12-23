@@ -14,12 +14,8 @@
 		ChevronRight,
 		Bookmark,
 		FolderPlus,
-		LayoutGrid,
-		List,
-		NotebookText,
 		Pin,
-		Plus,
-		SquareCheck
+		Plus
 	} from '@lucide/svelte';
 	import type { Component } from 'svelte';
 	import PdfIcon from '../ui/PdfIcon.svelte';
@@ -49,7 +45,8 @@
 		applyProjectTemplate,
 		groupProjects,
 		nextPin,
-		openProjectSetup
+		openProjectSetup,
+		PROJECT_TEMPLATES
 	} from '#lib/views/project.svelte.js';
 	import { formatDateCompact } from '#lib/views/dateFormat.js';
 	import { getViewIcon, tagIcon } from '#lib/views/filterDisplay.js';
@@ -246,14 +243,6 @@
 		};
 	}
 
-	const TEMPLATES = [
-		{ id: 'project', label: 'Project', hint: 'Notes, todos and folders', icon: LayoutPanelTop },
-		{ id: 'todo', label: 'Todo list', hint: 'Tasks with due dates', icon: SquareCheck },
-		{ id: 'journal', label: 'Journal', hint: 'A day at a time', icon: NotebookText },
-		{ id: 'notes', label: 'Notes', hint: 'Everything as a list', icon: List },
-		{ id: 'grid', label: 'Grid', hint: 'Everything as cards', icon: LayoutGrid }
-	];
-
 	const slug = $derived(projectMode ? sanitizeName(trimmed) : '');
 	const target = $derived(slug && sourceId ? folderId(sourceId, slug).toLowerCase() : '');
 	const folder = $derived(folders.find((f) => f.id.toLowerCase() === target));
@@ -314,7 +303,7 @@
 			.filter((v) => v.slug.toLowerCase().includes(q))
 			.sort((a, b) => starts(b) - starts(a) || a.slug.localeCompare(b.slug));
 		const existing = folder;
-		const kind = TEMPLATES[template].id;
+		const kind = PROJECT_TEMPLATES[template].id;
 		const make: Item[] = creatable
 			? [
 					{
@@ -570,7 +559,7 @@
 	}
 
 	function setTemplate(i: number) {
-		template = (i + TEMPLATES.length) % TEMPLATES.length;
+		template = (i + PROJECT_TEMPLATES.length) % PROJECT_TEMPLATES.length;
 		active = flat.findIndex((item) => item.id === 'create');
 	}
 
@@ -691,7 +680,7 @@
 
 			{#if creatable}
 				<div class="kinds">
-					{#each TEMPLATES as t, i (t.id)}
+					{#each PROJECT_TEMPLATES as t, i (t.id)}
 						{@const Icon = t.icon}
 						<button
 							class="kind"

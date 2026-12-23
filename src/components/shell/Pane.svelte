@@ -9,7 +9,6 @@
 	import SettingsPage from '../pages/SettingsPage.svelte';
 	import ViewPage from '../pages/ViewPage.svelte';
 	import FolderPage from '../pages/FolderPage.svelte';
-	import ProjectSetup from '../pages/ProjectSetup.svelte';
 	import LicensesPage from '../pages/LicensesPage.svelte';
 	import DocumentEditor from '../editor/DocumentEditor.svelte';
 	import PdfViewer from '../pdf/PdfViewer.svelte';
@@ -85,8 +84,6 @@
 				<HomePage {editor} settings={session.settings} {onAddSource} />
 			{:else if tab.content.type === 'shared'}
 				<SharedPage {editor} />
-			{:else if tab.content.type === 'new'}
-				<ProjectSetup {tab} {editor} />
 			{:else if tab.content.type === 'licenses'}
 				<LicensesPage {tab} />
 			{/if}

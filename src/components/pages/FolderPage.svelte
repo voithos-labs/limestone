@@ -363,8 +363,6 @@
 			: { value: 'rename', label: 'Rename', icon: Pencil },
 		{ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink },
 		{ kind: 'divider' as const },
-		{ value: 'project', label: 'Turn into project', icon: Bookmark },
-		{ kind: 'divider' as const },
 		...(isRoot
 			? sourceRemovalItems(sourceId)
 			: [
@@ -406,9 +404,6 @@
 				break;
 			case 'configure':
 				if (source) sourceDialogOpen = true;
-				break;
-			case 'project':
-				openProjectSetup(editor, { id: unitId, name: crumbs.at(-1)?.slug ?? view.slug }, tab);
 				break;
 			case 'confirm-delete':
 				await deleteFolder();
@@ -479,6 +474,12 @@
 		return {
 			icon: isRoot ? FolderInput : FolderIcon,
 			trail: hideFolders ? all.slice(-1) : all,
+			action: {
+				label: 'Create project',
+				icon: Bookmark,
+				run: () =>
+					void openProjectSetup(editor, { id: unitId, name: crumbs.at(-1)?.slug ?? view.slug }, tab)
+			},
 			toggle: hideFolders
 				? undefined
 				: {

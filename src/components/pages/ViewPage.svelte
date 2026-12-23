@@ -18,7 +18,8 @@
 	import Tag, { tagId } from '#lib/models/Tag.js';
 	import { DELETED, isAssignedUnit, isBuiltinUnit } from '#lib/models/View.svelte.js';
 	import NewFolderDialog from '../dialogs/NewFolderDialog.svelte';
-	import { openProjectSetup } from '#lib/views/project.svelte.js';
+	import { openProjectSetup, settingUp } from '#lib/views/project.svelte.js';
+	import TemplateBar from '../views/TemplateBar.svelte';
 	import { revealItemInDir } from '@tauri-apps/plugin-opener';
 	import { mark } from '#lib/overlays.svelte.js';
 	import { addSourceRequest } from '#lib/overlays.svelte.js';
@@ -809,8 +810,11 @@
 
 	async function unproject() {
 		if (!view.unit) return;
+		if (saveTimer) clearTimeout(saveTimer);
+		saveTimer = null;
 		try {
 			await view.unsave();
+			settingUp.delete(view.id);
 			const plain = await View.forPlace(view.unit, view.slug);
 			if (tab) editor.replaceViewInTab(tab, plain);
 			else editor.openView(plain);
@@ -1047,6 +1051,10 @@
 		/>
 
 		<ScrollThumb scroller={bodyEl} top={covered ? COVER_BOTTOM + 8 : 63} />
+
+		{#if settingUp.has(view.id)}
+			<TemplateBar {view} onCancel={() => void unproject()} />
+		{/if}
 	{/if}
 </div>
 

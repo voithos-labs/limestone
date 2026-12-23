@@ -99,6 +99,7 @@
 	type HeaderPlace = {
 		icon: typeof Funnel;
 		trail: { id: string; slug: string; repo?: boolean }[];
+		action?: { label: string; icon: typeof Funnel; run: () => void };
 		toggle?: { label: string; icon: typeof Funnel; on: boolean; run: () => void };
 		tools: { label: string; icon: typeof Funnel; run: (anchor: HTMLElement) => void }[];
 		onMoved?: () => unknown;
@@ -1082,6 +1083,13 @@
 		</div>
 		<div class="one-faces">
 			{#if place}
+				{#if place.action}
+					{@const a = place.action}
+					<button class="place-action" type="button" title={a.label} onclick={a.run}>
+						<a.icon size={15} strokeWidth={1.75} />
+						<span>{a.label}</span>
+					</button>
+				{/if}
 				{#if place.toggle}
 					{@const t = place.toggle}
 					<button
@@ -1237,7 +1245,7 @@
 
 	.side.end {
 		justify-content: flex-end;
-		padding: 0 14px 0 0;
+		padding: 0 14px 0 8px;
 	}
 
 	.covered > .side {
@@ -1245,7 +1253,7 @@
 	}
 
 	.covered > .side.end {
-		padding: 0 calc(14px - var(--cover-gap)) 0 0;
+		padding: 0 calc(14px - var(--cover-gap)) 0 8px;
 	}
 
 	.one > .side:not(.end) {
@@ -1440,6 +1448,32 @@
 		color: var(--color-ui-muted);
 	}
 
+	.place-action {
+		display: inline-flex;
+		align-items: center;
+		gap: 7px;
+		flex-shrink: 0;
+		height: 28px;
+		padding: 0 8px;
+		border: none;
+		background: transparent;
+		color: var(--color-ui-muted);
+		font-family: var(--font-ui);
+		font-size: 13px;
+		white-space: nowrap;
+		cursor: pointer;
+	}
+
+	.place-action:hover {
+		color: var(--color-text-primary);
+	}
+
+	@container (max-width: 560px) {
+		.place-action span {
+			display: none;
+		}
+	}
+
 	.place-tab {
 		display: grid;
 		place-items: center;
@@ -1463,7 +1497,7 @@
 		background: var(--chip-bg-hover);
 	}
 
-	.one-faces:has(> .place-tab) {
+	.one-faces:has(> :is(.place-tab, .place-action)) {
 		flex-shrink: 0;
 	}
 

@@ -376,8 +376,6 @@
 			{@const TabIcon = getViewIcon(d.origin.view)}
 			<TabIcon size={13} />
 		{/if}
-	{:else if d.origin.type === 'new'}
-		<Bookmark size={13} />
 	{:else if d.origin.type === 'home'}
 		<LayoutGridCircles size={13} />
 	{:else if d.origin.type === 'shared'}
@@ -389,7 +387,7 @@
 	{:else if !compactTabs || collapsed}
 		<TextAlignStart class="doc-icon" size={13} />
 	{/if}
-	<span class="tab-label">{d.origin.type === 'new' ? 'New project' : d.title}</span>
+	<span class="tab-label">{d.title}</span>
 {/snippet}
 
 <nav

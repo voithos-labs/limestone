@@ -47,7 +47,7 @@ class Folder {
 	readonly slug: string;
 	readonly sourceId: string;
 	readonly parentId?: string;
-	readonly repo: boolean;
+	readonly repo: boolean = false;
 	readonly createdAt: Date;
 	updatedAt: Date;
 	accessedAt: Date;
@@ -58,7 +58,7 @@ class Folder {
 		this.slug = row.slug;
 		this.sourceId = row.source_id;
 		this.parentId = row.parent_id ?? undefined;
-		this.repo = row.repo === 1;
+		// this.repo = row.repo === 1;
 		this.createdAt = new Date(row.created_at);
 		this.updatedAt = new Date(row.updated_at);
 		this.accessedAt = new Date(row.accessed_at);
