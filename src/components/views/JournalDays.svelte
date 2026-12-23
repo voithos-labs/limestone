@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { Calendar, ChevronDown, Undo2 } from '@lucide/svelte';
+	import { Calendar, ChevronDown } from '@lucide/svelte';
 	import type { ViewFace } from '#lib/models/View.svelte.js';
 	import {
 		DayClock,
@@ -21,32 +21,31 @@
 	}: { face: ViewFace; hasEntry: (d: Date) => boolean; solid?: boolean } = $props();
 
 	const CELL = 36;
+	const STEP = 44;
 	const EDGE = 44;
 
 	const clock = new DayClock();
 	const today = $derived(clock.today);
 	const selected = $derived(parseDay(face.config.selected_day) ?? today);
+	const onToday = $derived(sameDay(selected, today));
 
 	let stripStart = $state(untrack(() => windowStartFor(selected, today)));
 	const days = $derived(Array.from({ length: WINDOW_DAYS }, (_, i) => addDays(stripStart, i)));
 
 	let stripEl: HTMLElement | null = $state(null);
 	let stripW = $state(0);
-	const step = $derived(stripW ? stripW / Math.max(1, Math.floor(stripW / 43)) : 43);
 	let scrollX = $state(0);
 
-	const presentX = $derived((daysBetween(stripStart, today) + 2) * step - stripW);
-	const atPresent = $derived(stripW === 0 || Math.abs(scrollX - presentX) < step);
-	const middleDay = $derived(
-		addDays(stripStart, Math.max(0, Math.floor((scrollX + stripW / 2) / step)))
+	const presentX = $derived(daysBetween(stripStart, today) * STEP - stripW);
+	const atPresent = $derived(stripW === 0 || Math.abs(scrollX - presentX) < STEP);
+	const shownWeekday = $derived(selected.toLocaleDateString(undefined, { weekday: 'short' }));
+	const shownDate = $derived(
+		selected.toLocaleDateString(undefined, {
+			month: 'short',
+			day: 'numeric',
+			year: selected.getFullYear() === today.getFullYear() ? undefined : 'numeric'
+		})
 	);
-	const month = $derived.by(() => {
-		const thisYear = middleDay.getFullYear() === today.getFullYear();
-		return middleDay.toLocaleDateString(
-			undefined,
-			thisYear ? { month: 'long' } : { month: 'short', year: 'numeric' }
-		);
-	});
 
 	function weekday(d: Date): string {
 		if (d.getDate() === 1) return d.toLocaleDateString(undefined, { month: 'short' });
@@ -63,18 +62,22 @@
 	}
 
 	function scrollTo(left: number, smooth: boolean) {
-		const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-		stripEl?.scrollTo({ left, behavior: smooth && !calm ? 'smooth' : 'instant' });
+		const el = stripEl;
+		if (!el) return;
+		stopGlide();
+		goal = wheeled = Math.max(0, Math.min(el.scrollWidth - el.clientWidth, left));
+		at = smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? el.scrollLeft : goal;
+		glide();
 	}
 
 	function reveal(d: Date, smooth: boolean) {
 		const el = stripEl;
 		if (!el) return;
-		const at = daysBetween(stripStart, d) * step;
+		const at = daysBetween(stripStart, d) * STEP;
 		const fromPresent = daysBetween(d, today);
-		if (fromPresent >= -1 && at >= presentX + EDGE) return scrollTo(presentX, smooth);
-		if (at >= el.scrollLeft + EDGE && at + step <= el.scrollLeft + el.clientWidth - EDGE) return;
-		scrollTo(Math.round((at + step / 2 - el.clientWidth / 2) / step) * step, smooth);
+		if (fromPresent >= 0 && at >= presentX + EDGE) return scrollTo(presentX, smooth);
+		if (at >= el.scrollLeft + EDGE && at + STEP <= el.scrollLeft + el.clientWidth - EDGE) return;
+		scrollTo(wholeDay(at + STEP / 2 - el.clientWidth / 2), smooth);
 	}
 
 	let shown = false;
@@ -92,17 +95,16 @@
 	});
 
 	let lastW = 0;
-	let lastStep = 0;
 	$effect(() => {
 		const w = stripW;
-		const s = step;
 		if (stripEl && lastW && w && w !== lastW) {
-			const el = stripEl;
-			const end = ((el.scrollLeft + lastW) / lastStep) * s;
-			requestAnimationFrame(() => (el.scrollLeft = end - w));
+			const by = lastW - w;
+			stripEl.scrollLeft += by;
+			at += by;
+			goal += by;
+			wheeled += by;
 		}
 		lastW = w;
-		lastStep = s;
 	});
 
 	let lastToday: Date | null = null;
@@ -114,22 +116,67 @@
 		});
 	});
 
+	const GLIDE_MS = 70;
+	const NOTCH_PX = 40;
 	let settle: ReturnType<typeof setTimeout>;
-	function onWheel(e: WheelEvent) {
-		if (!stripEl) return;
-		e.preventDefault();
-		e.stopPropagation();
-		stripEl.scrollLeft += e.deltaY + e.deltaX;
-		clearTimeout(settle);
-		settle = setTimeout(snap, 160);
+	let gliding = 0;
+	let at = 0;
+	let goal = 0;
+	let wheeled = 0;
+
+	function wholeDay(x: number): number {
+		const offset = presentX % STEP;
+		return Math.round((x - offset) / STEP) * STEP + offset;
 	}
 
-	$effect(() => () => clearTimeout(settle));
+	function stopGlide() {
+		clearTimeout(settle);
+		cancelAnimationFrame(gliding);
+		gliding = 0;
+	}
+
+	function glide() {
+		if (gliding) return;
+		let last = performance.now();
+		const tick = (now: number) => {
+			if (!stripEl) return stopGlide();
+			at += (goal - at) * (1 - Math.exp(-Math.max(0, now - last) / GLIDE_MS));
+			last = now;
+			const done = Math.abs(goal - at) < 0.4;
+			if (done) at = goal;
+			stripEl.scrollLeft = at;
+			gliding = done ? 0 : requestAnimationFrame(tick);
+		};
+		gliding = requestAnimationFrame(tick);
+	}
+
+	function onWheel(e: WheelEvent) {
+		const el = stripEl;
+		if (!el) return;
+		e.preventDefault();
+		e.stopPropagation();
+		const by = (e.deltaY + e.deltaX) * (e.deltaMode === 1 ? 33 : 1);
+		clearTimeout(settle);
+		if (!gliding) {
+			at = el.scrollLeft;
+			if (Math.abs(at - goal) > 1) wheeled = at;
+		}
+		wheeled = Math.max(0, Math.min(el.scrollWidth - el.clientWidth, wheeled + by));
+		const notch = Math.abs(by) >= NOTCH_PX;
+		goal = notch ? wholeDay(wheeled) : wheeled;
+		if (matchMedia('(prefers-reduced-motion: reduce)').matches) at = goal;
+		glide();
+		if (!notch)
+			settle = setTimeout(() => {
+				goal = wheeled = wholeDay(wheeled);
+				glide();
+			}, 160);
+	}
+
+	$effect(() => stopGlide);
 
 	function snap() {
-		if (!stripEl) return;
-		const offset = presentX % step;
-		scrollTo(Math.round((stripEl.scrollLeft - offset) / step) * step + offset, true);
+		if (stripEl) scrollTo(wholeDay(stripEl.scrollLeft), true);
 	}
 
 	let dragging = $state(false);
@@ -137,6 +184,7 @@
 	function onDrag(e: PointerEvent) {
 		const el = stripEl;
 		if (!el || e.button !== 0) return;
+		stopGlide();
 		dragged = false;
 		const startX = e.clientX;
 		const startScroll = el.scrollLeft;
@@ -165,21 +213,25 @@
 		if (!dragged) select(d);
 	}
 
+	let todayEl: HTMLElement | null = $state(null);
 	function onKey(e: KeyboardEvent) {
 		const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
 		if (by === undefined && e.key !== 'Home') return;
 		e.preventDefault();
 		const d = by === undefined ? today : addDays(selected, by);
 		select(d);
-		requestAnimationFrame(() =>
-			stripEl?.querySelector<HTMLElement>('.day.selected')?.focus({ preventScroll: true })
-		);
+		requestAnimationFrame(() => {
+			const el = onToday ? todayEl : stripEl?.querySelector<HTMLElement>('.day.selected');
+			el?.focus({ preventScroll: true });
+		});
 	}
 
 	function backToToday() {
+		const start = windowStartFor(today, today);
+		const near = sameDay(start, stripStart);
 		select(today);
-		stripStart = windowStartFor(today, today);
-		requestAnimationFrame(() => scrollTo(presentX, true));
+		stripStart = start;
+		requestAnimationFrame(() => scrollTo(presentX, near));
 	}
 
 	let jumpOpen = $state(false);
@@ -200,7 +252,7 @@
 		onclick={() => (jumpOpen = !jumpOpen)}
 	>
 		<Calendar size={16} strokeWidth={1.75} />
-		<span>{month}</span>
+		<span><b>{shownWeekday}</b> {shownDate}</span>
 		<ChevronDown size={13} strokeWidth={2} />
 	</button>
 	<div
@@ -217,12 +269,12 @@
 		onscroll={() => (scrollX = stripEl?.scrollLeft ?? 0)}
 		onkeydown={onKey}
 	>
-		<div class="track" style:width="{WINDOW_DAYS * step}px">
+		<div class="track" style:width="{WINDOW_DAYS * STEP}px">
 			{#key stripStart.getTime()}
 				<span
 					class="marker"
-					style:transform="translateX({daysBetween(stripStart, selected) * step +
-						(step - CELL) / 2}px)"
+					style:transform="translateX({daysBetween(stripStart, selected) * STEP +
+						(STEP - CELL) / 2}px)"
 				></span>
 			{/key}
 			{#each days as d, i (d.getTime())}
@@ -237,7 +289,7 @@
 					type="button"
 					tabindex={on ? 0 : -1}
 					aria-pressed={on}
-					style:left="{i * step + (step - CELL) / 2}px"
+					style:left="{i * STEP + (STEP - CELL) / 2}px"
 					title={dayTitle(d)}
 					onclick={() => pick(d)}
 				>
@@ -248,15 +300,16 @@
 		</div>
 	</div>
 	<button
-		class="back"
-		class:show={!atPresent}
+		class="now"
+		class:selected={onToday && atPresent}
 		type="button"
-		title="Back to today"
-		aria-label="Back to today"
-		tabindex={atPresent ? -1 : 0}
+		title={dayTitle(today)}
+		aria-pressed={onToday}
+		bind:this={todayEl}
 		onclick={backToToday}
+		onkeydown={onKey}
 	>
-		<Undo2 size={16} strokeWidth={1.75} />
+		Today
 	</button>
 </div>
 
@@ -312,9 +365,8 @@
 		align-items: center;
 		gap: 8px;
 		flex: none;
-		width: 156px;
 		height: 40px;
-		padding: 0 10px 0 16px;
+		padding: 0 12px 0 16px;
 		border: none;
 		border-radius: 20px;
 		background: transparent;
@@ -326,11 +378,15 @@
 	}
 
 	.month span {
-		flex: 1;
-		text-align: left;
-		overflow: hidden;
 		white-space: nowrap;
-		text-overflow: ellipsis;
+		color: var(--color-ui-muted);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.month b {
+		margin-right: 4px;
+		font-weight: 500;
+		color: var(--color-text-primary);
 	}
 
 	.month :global(svg) {
@@ -350,28 +406,27 @@
 		overflow-x: auto;
 		overflow-y: hidden;
 		scrollbar-width: none;
-		border-radius: 0 20px 20px 0;
 		outline: none;
 		touch-action: none;
 		user-select: none;
 		-webkit-mask-image: linear-gradient(
 			to right,
 			transparent,
-			#000 8px,
+			#000 28px,
 			#000 calc(100% - var(--fade-end) * 2),
 			transparent calc(100% - var(--fade-end))
 		);
 		mask-image: linear-gradient(
 			to right,
 			transparent,
-			#000 8px,
+			#000 28px,
 			#000 calc(100% - var(--fade-end) * 2),
 			transparent calc(100% - var(--fade-end))
 		);
 	}
 
 	.days.away {
-		--fade-end: 40px;
+		--fade-end: 4px;
 	}
 
 	.days::-webkit-scrollbar {
@@ -471,43 +526,41 @@
 		box-shadow: inset 0 0 0 2px var(--color-text-primary);
 	}
 
-	.back {
-		position: absolute;
-		top: 6px;
-		right: 6px;
-		display: grid;
-		place-items: center;
-		width: 32px;
-		height: 32px;
-		padding: 0;
+	.now {
+		flex: none;
+		height: 36px;
+		margin-right: 2px;
+		padding: 0 15px;
 		border: none;
-		border-radius: 50%;
-		background: transparent;
-		color: var(--color-ui-muted);
-		opacity: 0;
-		scale: 0.8;
-		pointer-events: none;
+		border-radius: 18px;
+		outline: none;
+		background: color-mix(in srgb, var(--color-accent) 20%, transparent);
+		font: inherit;
+		font-size: 13.5px;
+		font-weight: 600;
+		color: var(--color-accent);
 		cursor: pointer;
 		transition:
-			opacity 140ms ease,
-			scale 140ms ease,
-			background-color 120ms ease;
+			background-color 160ms ease,
+			color 160ms ease;
 	}
 
-	.back.show {
-		opacity: 1;
-		scale: 1;
-		pointer-events: auto;
+	.now:hover {
+		background: color-mix(in srgb, var(--color-accent) 30%, transparent);
 	}
 
-	.back:hover {
-		background: var(--chip-bg-hover);
-		color: var(--color-text-primary);
+	.now.selected {
+		background: var(--color-accent);
+		color: var(--color-accent-contrast);
+	}
+
+	.now:focus-visible {
+		box-shadow: inset 0 0 0 2px var(--color-text-primary);
 	}
 
 	@media (prefers-reduced-motion: reduce) {
 		.marker,
-		.back {
+		.now {
 			transition: none;
 		}
 	}
