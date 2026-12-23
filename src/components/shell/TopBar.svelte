@@ -505,14 +505,15 @@
 				{/each}
 				<button
 					class="new-tab-btn"
-					title="New"
+					title="Find or create"
+					aria-label="Find or create"
 					tabindex="-1"
 					onclick={() => {
 						session.activate(ed);
 						palette.show();
 					}}
 				>
-					<Plus size={15} />
+					<Search size={14} />
 				</button>
 			</div>
 

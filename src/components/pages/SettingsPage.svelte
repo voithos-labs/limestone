@@ -2192,9 +2192,6 @@
 										</span>
 									{/each}
 								</div>
-								<p class="fine">
-									Attached files count toward storage. The text of your notes does not.
-								</p>
 								{#if storageError}
 									<div class="line">
 										<span class="line-error">{storageError}</span>

@@ -3,6 +3,7 @@
 	import { TabState } from '#lib/models/EditorState.svelte.js';
 	import View, { onAppViewChange, onViewFileChange } from '#lib/models/View.svelte.js';
 	import { ctxMenu, mark, palette, reportError, type CtxEntry } from '#lib/overlays.svelte.js';
+	import { folderIdPath, folderIdSource } from '#lib/models/Folder.js';
 	import { getViewIcon } from '#lib/views/filterDisplay.js';
 	import {
 		canMoveInto,
@@ -37,6 +38,26 @@
 	const groups = $derived(groupProjects(projects, shown));
 	const pinned = $derived(groups.pinned);
 	const others = $derived(groups.recent);
+	const inside = $derived.by(() => {
+		const content = session.active.focusedTab?.content;
+		let sourceId: string;
+		let path: string;
+		if (content?.type === 'markdown' || content?.type === 'pdf') {
+			path = content.handle.relPath;
+			sourceId = content.handle.source.id;
+		} else if (content?.type === 'view' && content.view.unit?.startsWith('folder:')) {
+			path = `${folderIdPath(content.view.unit)}/`;
+			sourceId = folderIdSource(content.view.unit);
+		} else return null;
+		let nearest: { id: string; depth: number } | null = null;
+		for (const v of projects) {
+			if (!v.unit?.startsWith('folder:') || folderIdSource(v.unit) !== sourceId) continue;
+			const dir = folderIdPath(v.unit);
+			if (dir && !path.startsWith(`${dir}/`)) continue;
+			if (!nearest || dir.length > nearest.depth) nearest = { id: v.id, depth: dir.length };
+		}
+		return nearest?.id ?? null;
+	});
 	let account = $state<{ url: string; email: string; id: string } | null>(null);
 	let name = $state('');
 
@@ -234,6 +255,7 @@
 		class:sliding={i >= 0 && dragId !== null}
 		class:dragged={dragId === v.id}
 		class:over={overId === v.id}
+		class:inside={inside === v.id && shown !== v.id}
 		style:transform={i >= 0 ? shift(v, i) : undefined}
 		title={v.slug}
 		tabindex="-1"
@@ -272,15 +294,6 @@
 		>
 			<Users size={16} />
 		</button>
-		<button
-			class="item"
-			class:active={editor.isTabFocused({ kind: 'sources' })}
-			title="Sources"
-			tabindex="-1"
-			{...press(() => openPage('sources'))}
-		>
-			<FolderInput size={16} />
-		</button>
 		<div class="rule"></div>
 		{#each pinned as v, i (v.id)}
 			{@render project(v, i)}
@@ -299,6 +312,15 @@
 		</button>
 	</div>
 	<div class="fixed">
+		<button
+			class="item"
+			class:active={editor.isTabFocused({ kind: 'sources' })}
+			title="Sources"
+			tabindex="-1"
+			{...press(() => openPage('sources'))}
+		>
+			<FolderInput size={16} />
+		</button>
 		<button
 			class="item"
 			class:active={editor.isTabFocused({ kind: 'account' })}
@@ -439,6 +461,21 @@
 	.item.active::after {
 		bottom: -5px;
 		background: radial-gradient(circle at 0 100%, transparent 4.5px, var(--color-surface) 5px);
+	}
+
+	.item.inside {
+		color: var(--color-ui-dulled);
+	}
+
+	.item.inside::before {
+		content: '';
+		position: absolute;
+		left: -6px;
+		top: 9px;
+		width: 3px;
+		height: 14px;
+		border-radius: 0 2px 2px 0;
+		background: var(--color-ui-muted);
 	}
 
 	.item.over {

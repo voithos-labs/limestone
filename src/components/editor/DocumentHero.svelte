@@ -29,7 +29,7 @@
 	import { tagId } from '#lib/models/Tag.js';
 	import { formatDateFriendly } from '#lib/views/dateFormat.js';
 	import { folderDir, fileName } from '#lib/views/fieldValue.js';
-	import { folderPath } from '#lib/views/FaceRows.svelte.js';
+	import { folderPath, openHow } from '#lib/views/FaceRows.svelte.js';
 	import { isValidSegment, nameGuard, segmentProblem } from '#lib/util/paths.js';
 	import type { MenuEntry } from '#lib/overlays.svelte.js';
 	import Menu from '../ui/Menu.svelte';
@@ -59,7 +59,6 @@
 		ArrowLeft,
 		ArrowRight,
 		X,
-		ArrowUpRight,
 		Bookmark,
 		Users
 	} from '@lucide/svelte';
@@ -124,6 +123,7 @@
 	} = $props();
 
 	const isNote = $derived(handle instanceof MarkdownHandle);
+	const soft = $derived(!bar);
 
 	let fmMenuOpen = $state(false);
 	let fmAnchor: HTMLElement | null = $state(null);
@@ -291,6 +291,7 @@
 
 		return folderId(source.id, dir);
 	});
+	const opensPlace = $derived(soft && !!onOpenFolder && showOpenFolder);
 	const locPlace = $derived.by(() => {
 		if (!hideFolders)
 			return { id: currentFolderId, name: dirParts.at(-1) ?? srcName, kind: 'folder' };
@@ -529,9 +530,9 @@
 	const syncInMenu = $derived(hasSync && (!showSync || actionsInMenu));
 
 	const menuItems: MenuEntry[] = $derived([
-		...(bar || actionsInMenu
+		...((isNote && (bar || actionsInMenu)) || showProps
 			? ([
-					...(isNote
+					...(isNote && (bar || actionsInMenu)
 						? [
 								{
 									value: 'history',
@@ -697,6 +698,7 @@
 		<div
 			class="head-row"
 			class:bar
+			class:soft
 			class:stacked
 			class:hosted={!!metaHost}
 			bind:this={headEl}
@@ -739,7 +741,6 @@
 									sourceId={source.id}
 									{relPath}
 									docId={handle.id}
-									text={!bar}
 									onOpen={() => (shareOpen = true)}
 								/>
 							{/if}
@@ -752,28 +753,16 @@
 								<button
 									class="props-chip history-chip"
 									class:open={historyOpen}
-									title={historyOpen ? 'Hide history' : 'Show history'}
+									title="Last updated. {historyOpen ? 'Hide' : 'Show'} history"
 									onclick={() => (historyOpen = !historyOpen)}
 								>
-									<History size={12} strokeWidth={1.75} />
-									<span>Updated {formatDateFriendly(handle.updatedAt)}</span>
+									{formatDateFriendly(handle.updatedAt)}
 								</button>
 							{:else}
 								<span class="props-chip history-chip meta-off">
-									<History size={12} strokeWidth={1.75} />
-									<span>{bar ? '' : 'Updated '}{formatDateFriendly(handle.updatedAt)}</span>
+									{#if bar}<History size={12} strokeWidth={1.75} />{/if}
+									<span>{formatDateFriendly(handle.updatedAt)}</span>
 								</span>
-							{/if}
-							{#if showProps && !bar}
-								<button
-									class="props-chip"
-									class:open={propsOpen}
-									title={propsOpen ? 'Hide properties' : 'Show properties'}
-									onclick={() => (propsOpen = !propsOpen)}
-								>
-									<SlidersHorizontal size={12} strokeWidth={1.75} />
-									<span class="props-count">{propCount}</span>
-								</button>
 							{/if}
 						</span>
 					{/if}
@@ -811,41 +800,36 @@
 			</div>
 
 			<div class="meta-row" bind:this={metaRow}>
-				<span class="loc-stack" class:stacked={!!onOpenFolder && showOpenFolder}>
-					<button
-						class="loc-chip"
-						class:icon-only={bar}
-						bind:this={pickAnchor}
-						title={guest ? fullPath : `Move document from ${fullPath}`}
-						disabled={guest}
-						onclick={() => (folderOpen = !folderOpen)}
-					>
-						{#if project?.emoji}
-							<span class="loc-emoji">{project.emoji}</span>
-						{:else if project}
-							<Bookmark size={12} />
-						{:else}
-							<FolderInput size={12} />
-						{/if}
-						{#if !bar}
-							<span class="loc-part src">{project?.slug ?? srcName}</span>
-							{#each locParts as part}
-								<span class="crumb-sep">/</span>
-								<span class="loc-part">{part}</span>
-							{/each}
-						{/if}
-					</button>
-					{#if onOpenFolder && showOpenFolder}
-						<button
-							class="loc-open"
-							type="button"
-							title="Open {locPlace.kind} in a new tab"
-							onclick={() => onOpenFolder(locPlace.id, locPlace.name, true)}
-						>
-							<ArrowUpRight size={12} />
-						</button>
+				<button
+					class="loc-chip"
+					class:icon-only={bar}
+					bind:this={pickAnchor}
+					title={opensPlace
+						? `Open ${fullPath}`
+						: guest
+							? fullPath
+							: `Move document from ${fullPath}`}
+					disabled={guest && !opensPlace}
+					onclick={(e) => {
+						if (opensPlace) onOpenFolder?.(locPlace.id, locPlace.name, !!openHow(e));
+						else folderOpen = !folderOpen;
+					}}
+				>
+					{#if project?.emoji}
+						<span class="loc-emoji">{project.emoji}</span>
+					{:else if project}
+						<Bookmark size={soft ? 14 : 12} strokeWidth={soft ? 1.75 : 2} />
+					{:else}
+						<FolderInput size={soft ? 14 : 12} strokeWidth={soft ? 1.75 : 2} />
 					{/if}
-				</span>
+					{#if !bar}
+						<span class="loc-part src">{project?.slug ?? srcName}</span>
+						{#each locParts as part}
+							<span class="crumb-sep">/</span>
+							<span class="loc-part">{part}</span>
+						{/each}
+					{/if}
+				</button>
 				<span
 					class="tags-chip"
 					class:has-tags={chipTags.length > 0}
@@ -866,7 +850,7 @@
 								onclick={(e) => e.stopPropagation()}
 								onpointerleave={() => (confirmingId = null)}
 							>
-								<TagIcon size={11} />{t.slug}
+								<TagIcon size={soft ? 12 : 11} strokeWidth={soft ? 1.75 : 2} />{t.slug}
 								<button class="tag-yes" type="button" onclick={() => toggleTag(t)}>Confirm</button>
 								<button
 									class="tag-x"
@@ -880,24 +864,28 @@
 							</span>
 						{:else}
 							<span class="tag">
-								<TagIcon size={11} />{t.slug}
-								<button
-									class="tag-x"
-									type="button"
-									tabindex="-1"
-									aria-label="Remove {t.slug}"
-									onclick={(e) => {
-										e.stopPropagation();
-										askToggle(t);
-									}}
-								>
-									<X size={9} strokeWidth={2.5} />
-								</button>
+								<TagIcon size={soft ? 12 : 11} strokeWidth={soft ? 1.75 : 2} />{t.slug}
+								{#if !soft || tagMenuOpen}
+									<button
+										class="tag-x"
+										type="button"
+										tabindex="-1"
+										aria-label="Remove {t.slug}"
+										onclick={(e) => {
+											e.stopPropagation();
+											askToggle(t);
+										}}
+									>
+										<X size={soft ? 11 : 9} strokeWidth={soft ? 2 : 2.5} />
+									</button>
+								{/if}
 							</span>
 						{/if}
 					{/each}
 					{#if !chipTags.length}
-						<span class="add-tags"><Plus size={11} />tag</span>
+						<span class="add-tags">
+							<Plus size={soft ? 14 : 11} strokeWidth={soft ? 1.75 : 2} />{soft ? 'Tag' : 'tag'}
+						</span>
 					{/if}
 				</span>
 				{#each textOnlyTags as t (t.slug)}
@@ -908,17 +896,19 @@
 						title="Tagged in the text. Click to find it"
 						onclick={() => onTextTag?.(t.slug)}
 					>
-						<TagIcon size={11} />{t.slug}
+						<TagIcon size={soft ? 12 : 11} strokeWidth={soft ? 1.75 : 2} />{t.slug}
 					</button>
 				{/each}
 				{#if isTodo}
-					<span class="meta-sep" data-sep></span>
-					<TodoCard {handle} version={tagsSaved} onRemove={removeTodo} />
+					{#if !soft}<span class="meta-sep" data-sep></span>{/if}
+					<TodoCard {handle} version={tagsSaved} onRemove={removeTodo} {soft} />
 				{/if}
 				<DocProperties
 					{handle}
 					open={propsOpen}
 					inline
+					{soft}
+					place={project?.unit}
 					onCount={(n) => (propCount = n)}
 					{onError}
 				/>
@@ -1264,11 +1254,6 @@
 		color: var(--color-ui-muted);
 	}
 
-	.loc-stack {
-		display: inline-flex;
-		min-width: 0;
-	}
-
 	.loc-chip {
 		display: inline-flex;
 		align-items: center;
@@ -1288,32 +1273,6 @@
 	}
 
 	.loc-chip:hover {
-		color: var(--color-text-primary);
-	}
-
-	.loc-stack.stacked .loc-chip {
-		border-radius: 6px 0 0 6px;
-	}
-
-	.loc-open {
-		display: inline-flex;
-		align-items: center;
-		flex-shrink: 0;
-		height: 24px;
-		margin-left: 1px;
-		padding: 0 6px;
-		border: none;
-		border-radius: 0 6px 6px 0;
-		background: var(--chip-bg);
-		color: var(--color-ui-muted);
-		cursor: pointer;
-		transition:
-			background-color 120ms ease,
-			color 120ms ease;
-	}
-
-	.loc-open:hover {
-		background: var(--chip-bg-hover);
 		color: var(--color-text-primary);
 	}
 
@@ -1431,13 +1390,78 @@
 		overflow-wrap: anywhere;
 	}
 
-	.props-count {
-		color: var(--color-ui-dulled);
+	.head-row.soft .title-ghost,
+	.head-row.soft .title-input {
+		font-size: 22px;
+		line-height: 30px;
+		letter-spacing: -0.016em;
 	}
 
-	.props-chip:hover .props-count,
-	.props-chip.open .props-count {
-		color: var(--color-text-secondary);
+	.head-row.soft .props-chip.history-chip:not(:hover):not(.open) {
+		background: transparent;
+	}
+
+	.head-row.soft .meta-row {
+		gap: 2px;
+		margin: 6px 0 0 -8px;
+		font-size: 13px;
+		line-height: 24px;
+	}
+
+	.head-row.soft .loc-chip {
+		gap: 6px;
+		background: transparent;
+		font-size: 13px;
+	}
+
+	.head-row.soft .loc-chip:enabled:hover {
+		background: var(--chip-bg-hover);
+	}
+
+	.head-row.soft .loc-emoji {
+		display: inline-flex;
+		justify-content: center;
+		width: 14px;
+		font-size: 12px;
+	}
+
+	.head-row.soft .tag {
+		gap: 4px;
+		height: 22px;
+		padding: 0 9px;
+		font-size: 12px;
+		line-height: 22px;
+	}
+
+	.head-row.soft .tag-x {
+		width: 16px;
+		height: 16px;
+		margin: 0 -5px 0 0;
+	}
+
+	.head-row.soft .tags-chip {
+		order: 1;
+		margin-left: 8px;
+	}
+
+	.head-row.soft .tag.from-text {
+		order: 1;
+		margin-left: 8px;
+	}
+
+	.head-row.soft .add-tags {
+		gap: 6px;
+		margin-left: -8px;
+		padding: 0 8px;
+		border-radius: 6px;
+		background: transparent;
+		color: var(--color-ui-dulled);
+		font-size: 13px;
+	}
+
+	.head-row.soft .tags-chip:hover .add-tags {
+		background: var(--chip-bg-hover);
+		color: var(--color-text-primary);
 	}
 
 	/* ── Tags ── */

@@ -34,6 +34,7 @@
 		handle,
 		draft,
 		version = 0,
+		soft = false,
 		editOpen = $bindable(false),
 		onDraft,
 		onRemove
@@ -41,6 +42,7 @@
 		handle?: Doc;
 		draft?: string;
 		version?: number;
+		soft?: boolean;
 		editOpen?: boolean;
 		onDraft?: (properties: string) => void;
 		onRemove: () => void;
@@ -184,10 +186,12 @@
 
 {#if view && row}
 	{@const TodoIcon = tagIcon(TODO)}
-	<div class="todo" class:done bind:this={chipEl} use:ctxMenu={menu}>
-		{#if handle}<span class="label"><TodoIcon size={12} strokeWidth={1.75} />todo</span>{/if}
+	<div class="todo" class:done class:soft bind:this={chipEl} use:ctxMenu={menu}>
+		{#if handle && !soft}<span class="label">
+				<TodoIcon size={12} strokeWidth={1.75} />todo
+			</span>{/if}
 		{#if !handle || dateOf(schedField)}
-			{#if handle}<span class="sep"></span>{/if}
+			{#if handle && !soft}<span class="sep"></span>{/if}
 			<button
 				class="date"
 				class:set={!!dateOf(schedField)}
@@ -196,12 +200,13 @@
 				aria-label={dateOf(schedField) ? `Scheduled ${dateOf(schedField)}` : 'Scheduled'}
 				onclick={(e) => edit(e, schedField)}
 			>
-				<CalendarClock size={12} strokeWidth={1.75} />
+				<CalendarClock size={soft ? 14 : 12} strokeWidth={1.75} />
+				{#if soft}<span class="date-label">Scheduled</span>{/if}
 				{#if dateOf(schedField)}<span class="date-value">{dateOf(schedField)}</span>
 				{:else if !handle}Schedule{/if}
 			</button>
 		{/if}
-		<span class="sep"></span>
+		{#if !soft}<span class="sep"></span>{/if}
 		<button
 			class="date"
 			class:set={!!dateOf(dueField)}
@@ -212,11 +217,12 @@
 			aria-label={dateOf(dueField) ? `Due ${dateOf(dueField)}` : 'Due'}
 			onclick={(e) => edit(e, dueField)}
 		>
-			<Calendar size={12} strokeWidth={1.75} />
+			<Calendar size={soft ? 14 : 12} strokeWidth={1.75} />
+			{#if soft}<span class="date-label">Due</span>{/if}
 			{#if dateOf(dueField)}<span class="date-value">{dateOf(dueField)}</span>
 			{:else if !handle}Due{/if}
 		</button>
-		<span class="sep"></span>
+		{#if !soft}<span class="sep"></span>{/if}
 		{#if handle}
 			<button
 				class="check"
@@ -227,7 +233,8 @@
 				title={done ? 'Todo: done' : 'Todo: not done'}
 				onclick={() => doneField && write(doneField, !done)}
 			>
-				<span class="box"><Check size={8} strokeWidth={3.5} /></span>
+				<span class="box"><Check size={soft ? 10 : 8} strokeWidth={soft ? 3 : 3.5} /></span>
+				{#if soft}{done ? 'Done' : 'Todo'}{/if}
 			</button>
 		{:else if statusField}
 			<button
@@ -389,6 +396,33 @@
 	.date:hover:not(.today):not(.overdue) {
 		background: var(--chip-bg-hover);
 		color: var(--color-text-primary);
+	}
+
+	.todo.soft {
+		gap: 2px;
+		background: transparent;
+		font-size: 13px;
+	}
+
+	.todo.soft .date {
+		gap: 6px;
+		padding: 0 8px;
+	}
+
+	.todo.soft .date.set:not(.today):not(.overdue) .date-label {
+		color: var(--color-ui-muted);
+	}
+
+	.todo.soft .check {
+		order: -1;
+		gap: 6px;
+		padding: 0 8px;
+		font-weight: 400;
+		color: var(--color-text-secondary);
+	}
+
+	.todo.soft .check:hover {
+		background: var(--chip-bg-hover);
 	}
 
 	/* a pressing date keeps its colour on hover; only its wash deepens */

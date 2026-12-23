@@ -22,7 +22,7 @@
 	import CellEditor from '../views/editors/CellEditor.svelte';
 	import CellTextEditor from '../views/editors/CellTextEditor.svelte';
 	import { registerFlush } from '#lib/services/platform.js';
-	import { Box, Eraser } from '@lucide/svelte';
+	import { Box, Check, Eraser } from '@lucide/svelte';
 	import { onMount, onDestroy, untrack } from 'svelte';
 
 	// The toggle lives in the document header's meta bar, so open state and the
@@ -31,12 +31,16 @@
 		handle,
 		open = false,
 		inline = false,
+		soft = false,
+		place,
 		onCount,
 		onError = reportError
 	}: {
 		handle: Doc;
 		open?: boolean;
 		inline?: boolean;
+		soft?: boolean;
+		place?: string;
 		onCount?: (n: number) => void;
 		onError?: ReportError;
 	} = $props();
@@ -168,35 +172,47 @@
 </script>
 
 {#if open && entries.length > 0 && row}
-	<div class="doc-props" class:inline>
+	<div class="doc-props" class:inline class:soft>
 		{#each entries as entry (entry.view.id)}
-			{#if inline}<span class="row-sep" data-sep></span>{/if}
+			{#if inline && !soft}<span class="row-sep" data-sep></span>{/if}
 			<div class="view-row">
-				<span class="view-label">
-					{#if entry.view.emoji}
-						<span class="view-emoji">{entry.view.emoji}</span>
-					{:else}
-						<Box size={12} strokeWidth={1.75} />
-					{/if}
-					<span class="view-name">{entry.view.slug}</span>
-				</span>
+				{#if !soft || entry.view.unit !== place}
+					<span class="view-label">
+						{#if entry.view.emoji}
+							<span class="view-emoji">{entry.view.emoji}</span>
+						{:else}
+							<Box size={soft ? 14 : 12} strokeWidth={1.75} />
+						{/if}
+						<span class="view-name">{entry.view.slug}</span>
+					</span>
+				{/if}
 				{#each entry.fields as field (field.id)}
 					{@const Icon = getFieldIcon(field.type)}
 					{@const raw = rawStatefulValue(row!, field)}
 					{@const filled = raw != null && raw !== '' && !(Array.isArray(raw) && raw.length === 0)}
-					<span class="sep"></span>
+					{@const pill =
+						soft && filled && (field.type === 'select' || field.type === 'multiselect')}
+					{#if !soft}<span class="sep"></span>{/if}
 					<button
 						class="prop"
+						class:empty={!filled}
+						class:pill
 						type="button"
 						title={fieldLabel(field)}
 						use:ctxMenu={() => propMenu(entry.view, field)}
 						onclick={(e) => onCellClick(e, entry.view, field)}
 					>
-						<Icon size={12} strokeWidth={1.75} />
-						{#if !filled || listPrefixed(field.type)}
+						{#if soft && field.type === 'boolean'}
+							<span class="box" class:on={raw === true}><Check size={10} strokeWidth={3} /></span>
+						{:else if !pill}
+							<Icon size={soft ? 14 : 12} strokeWidth={1.75} />
+						{/if}
+						{#if soft ? !pill : !filled || listPrefixed(field.type)}
 							<span class="prop-label">{fieldLabel(field)}</span>
 						{/if}
-						<span class="prop-value"><CellValue {field} row={row!} /></span>
+						{#if !soft || (filled && field.type !== 'boolean')}
+							<span class="prop-value"><CellValue {field} row={row!} /></span>
+						{/if}
 					</button>
 				{/each}
 			</div>
@@ -336,6 +352,62 @@
 	.prop-value :global(.pill) {
 		padding: 0 8px;
 		border-radius: 6px;
+	}
+
+	.soft .view-row {
+		gap: 2px;
+		background: transparent;
+		font-size: 13px;
+	}
+
+	.soft .view-label {
+		gap: 6px;
+		font-weight: 400;
+	}
+
+	.soft .view-emoji {
+		display: inline-flex;
+		justify-content: center;
+		width: 14px;
+		font-size: 12px;
+	}
+
+	.soft .prop-value :global(.pill),
+	.soft .prop-value :global(.status-pill) {
+		height: 22px;
+		font-size: 12px;
+		line-height: 22px;
+	}
+
+	.box {
+		box-sizing: border-box;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 14px;
+		height: 14px;
+		border: 1.5px solid var(--color-ui-muted);
+		border-radius: 4px;
+		color: transparent;
+	}
+
+	.box.on {
+		background: var(--color-accent);
+		border-color: var(--color-accent);
+		color: #fff;
+	}
+
+	.soft .prop {
+		gap: 6px;
+		padding: 0 8px;
+	}
+
+	.soft .prop-label::first-letter {
+		text-transform: uppercase;
+	}
+
+	.soft .prop.empty .prop-label {
+		color: var(--color-ui-dulled);
 	}
 
 	.prop:hover {
