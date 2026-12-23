@@ -453,6 +453,9 @@
 	let slugDraft = $state(untrack(() => view.slug));
 	let titleEl: HTMLInputElement | null = $state(null);
 
+	let noteBar: NoteBar | undefined = $state();
+	export const startNote = (field?: ViewField, value?: unknown) => noteBar?.start(field, value);
+
 	export async function focusTitle() {
 		if (view.subfolder) {
 			view.state.folder = undefined;
@@ -1146,6 +1149,7 @@
 				<div bind:this={dayBox}></div>
 			{:else if canNote}
 				<NoteBar
+					bind:this={noteBar}
 					draftKey="note-draft-{view.id}"
 					into={noteTo}
 					float

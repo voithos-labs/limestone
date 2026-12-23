@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+	import type { ViewField } from '#lib/models/View.svelte.js';
 	import SyncMark from '../ui/SyncMark.svelte';
 	import { reportError, toasts } from '#lib/overlays.svelte.js';
 	import SourceRemoval from '../dialogs/SourceRemoval.svelte';
@@ -707,6 +708,7 @@
 	const fabShown = $derived(showNewFab && !docked && canAdd && fabItems.length > 0);
 
 	const canNote = $derived(showNewFab && canAdd && fabItems.length > 0);
+	const newIn = (field?: ViewField, value?: unknown) => void header?.startNote(field, value);
 	const coverShown = $derived(!!view.cover && !view.coverHidden && !!coverUrl);
 	const covered = $derived(coverShown && !openDocId);
 	let scrolled = $state(false);
@@ -1048,6 +1050,7 @@
 							face={activeFace}
 							scope={quickScope}
 							{onOpenRow}
+							onNew={canNote ? newIn : undefined}
 						/>
 					{:else if activeFace?.type === 'masonry'}
 						<MasonryFace
@@ -1075,6 +1078,7 @@
 							face={activeFace}
 							scope={quickScope}
 							{onOpenRow}
+							onNew={canNote ? newIn : undefined}
 						/>
 					{:else if activeFace?.type === 'dashboard'}
 						<DashboardFace
@@ -1106,6 +1110,7 @@
 							face={activeFace}
 							scope={quickScope}
 							{onOpenRow}
+							onNew={canNote ? newIn : undefined}
 						/>
 					{/if}
 				</div>

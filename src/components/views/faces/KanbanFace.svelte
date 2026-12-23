@@ -1,12 +1,12 @@
 <script lang="ts">
 	import type View from '#lib/models/View.svelte.js';
-	import type { FilterNode, MemberRow, ViewFace } from '#lib/models/View.svelte.js';
+	import type { FilterNode, MemberRow, ViewField, ViewFace } from '#lib/models/View.svelte.js';
 	import { isStatusField, isManualSort, saveStatuses } from '#lib/models/View.svelte.js';
 	import { contextMenu, type CtxEntry } from '#lib/overlays.svelte.js';
 	import { statusOf } from '#lib/views/fieldValue.js';
 	import { history, PreviewCache, type Preview } from '#lib/views/FaceRows.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
-	import { FaceRows, PastedImages } from '#lib/views/FaceRows.svelte.js';
+	import { FaceRows, RowPlaces, cardDate } from '#lib/views/FaceRows.svelte.js';
 	import {
 		rawStatefulValue,
 		statefulValue,
@@ -20,7 +20,6 @@
 	import ScrollThumb from '../../ui/ScrollThumb.svelte';
 	import {
 		Plus,
-		CornerDownLeft,
 		ChevronDown,
 		Ellipsis,
 		Pencil,
@@ -36,14 +35,14 @@
 		view,
 		face,
 		onOpenRow,
-		createSignal = 0,
+		onNew,
 		scope = null,
 		editable = true
 	}: {
 		view: View;
 		face: ViewFace;
 		onOpenRow?: (rowId: string, newTab?: boolean | 'side') => void;
-		createSignal?: number;
+		onNew?: (field?: ViewField, value?: unknown) => void;
 		scope?: FilterNode | null;
 		editable?: boolean;
 	} = $props();
@@ -169,7 +168,15 @@
 		const opt = optionOf(col);
 		const isCollapsed = collapsed.has(col.key);
 		const common: CtxEntry[] = [
-			{ label: makesTodo ? 'New todo' : 'New note', icon: Plus, action: () => summon(col.key) },
+			...(onNew
+				? [
+						{
+							label: makesTodo ? 'New todo' : 'New note',
+							icon: Plus,
+							action: () => startIn(col)
+						}
+					]
+				: []),
 			{
 				label: isCollapsed ? 'Expand' : 'Collapse',
 				icon: isCollapsed ? UnfoldHorizontal : FoldHorizontal,
@@ -327,89 +334,16 @@
 		return { inline: l.inline.filter((f) => f.id !== id), meta: l.meta.filter((f) => f.id !== id) };
 	});
 	const checkField = $derived(rows.checkField);
+	const places = new RowPlaces(() => view, rows);
+	const shows = (type: string) => rows.shown.some((f) => f.type === type);
 	// the draft only claims to be a todo when a card made here will carry the tag
 	const makesTodo = $derived(rows.createCtx.tagGroupIds.includes('tag:todo'));
 
-	// ── Create: a column's "+" summons a draft card at its top ──────────────────
-	let summoned: string | null = $state(null);
-	let newTitle = $state('');
-	let newEl: HTMLInputElement | null = $state(null);
-	let creating = false;
-	const pasted = new PastedImages();
-
-	function seedFor(col: Col): Record<string, unknown> {
-		const f = colField;
-		if (!f) return {};
-		if (f.type === 'boolean') return { [f.name]: col.value };
-		return col.key ? { [f.name]: col.key } : {};
+	function startIn(col: Col) {
+		if (collapsed.has(col.key)) toggleCol(col.key);
+		if (colField) onNew?.(colField, col.value);
+		else onNew?.();
 	}
-
-	async function summon(key: string) {
-		if (collapsed.has(key)) toggleCol(key);
-		summoned = key;
-		await tick();
-		newEl?.focus();
-	}
-
-	async function createCard(title: string, open: boolean, values: Record<string, unknown> = {}) {
-		if (creating) return;
-		creating = true;
-		try {
-			const id = await rows.create(title, values, open ? [] : pasted.blobs);
-			if (!id) return;
-			newTitle = '';
-			if (!open) pasted.clear();
-			if (open) onOpenRow?.(id);
-			else {
-				await tick();
-				newEl?.focus();
-			}
-		} finally {
-			creating = false;
-		}
-	}
-
-	let titleTaken = $state(false);
-	let takenTimer: ReturnType<typeof setTimeout> | null = null;
-	$effect(() => {
-		const title = newTitle.trim();
-		if (takenTimer) clearTimeout(takenTimer);
-		if (!title) {
-			titleTaken = false;
-			return;
-		}
-		takenTimer = setTimeout(async () => {
-			const taken = await rows.titleTaken(title);
-			if (newTitle.trim() === title) titleTaken = taken;
-		}, 150);
-	});
-
-	function onNewKey(e: KeyboardEvent, values: Record<string, unknown>) {
-		if (e.key === 'Enter') {
-			e.preventDefault();
-			if (newTitle.trim()) createCard(newTitle, false, values);
-		} else if (e.key === 'Escape') {
-			newTitle = '';
-			pasted.clear();
-			(e.currentTarget as HTMLInputElement).blur();
-		} else if (e.key === 'Backspace' && !newTitle) {
-			pasted.remove(pasted.items.length - 1);
-		}
-	}
-
-	// the bar's "+" still creates and opens
-	let lastCreateSignal = -1;
-	$effect(() => {
-		const sig = createSignal;
-		if (lastCreateSignal === -1) {
-			lastCreateSignal = sig;
-			return;
-		}
-		if (sig !== lastCreateSignal) {
-			lastCreateSignal = sig;
-			createCard('', true);
-		}
-	});
 
 	// ── Loading ────────────────────────────────────────────────────────────────
 	let reloadTimer: ReturnType<typeof setTimeout> | null = null;
@@ -442,7 +376,7 @@
 	let boardEl: HTMLDivElement | null = $state(null);
 	let boardH = $state(0);
 	let avail = $state(Infinity);
-	const need = $derived(columns.reduce((w, c) => w + (collapsed.has(c.key) ? 36 : 220) + 12, -12));
+	const need = $derived(columns.reduce((w, c) => w + (collapsed.has(c.key) ? 36 : 220) + 8, -8));
 	const tight = $derived(need > avail);
 	let bodyEls: Record<string, HTMLElement> = $state({});
 
@@ -1118,6 +1052,12 @@
 													inline={lanes.inline}
 													meta={lanes.meta}
 													editMode={editable}
+													quiet
+													tagged={shows('tags')}
+													place={shows('folder') ? places.of(cell.row) : null}
+													date={shows('updated_at') || shows('created_at')
+														? cardDate(view, face, cell.row)
+														: undefined}
 													body="brief"
 													preview={face.config.no_preview ? undefined : previews[cell.row.id]}
 													onOpen={onOpenRow}
@@ -1127,69 +1067,16 @@
 											{/if}
 										{/each}
 									</div>
-									{#if !rows.loading}
-										{#if summoned === col.key}
-											{@const values = seedFor(col)}
-											<label class="card new">
-												<span class="new-mark">
-													{#if makesTodo}<span class="dashed"></span>{:else}<Plus
-															size={16}
-															strokeWidth={1.75}
-														/>{/if}
-												</span>
-												<span class="new-field">
-													<span class="new-ghost">
-														{newTitle || (makesTodo ? 'New todo' : 'New note')}
-													</span>
-													<input
-														class="new-input"
-														class:taken={titleTaken}
-														type="text"
-														placeholder={makesTodo ? 'New todo' : 'New note'}
-														bind:value={newTitle}
-														bind:this={newEl}
-														use:nameGuard
-														onkeydown={(e) => onNewKey(e, values)}
-														onpaste={(e) => pasted.take(e)}
-														onblur={() => {
-															if (!newTitle.trim() && !pasted.items.length) summoned = null;
-														}}
-													/>
-												</span>
-												{#if pasted.items.length}
-													<span class="new-pics">
-														{#each pasted.items as pic, i (pic.url)}
-															<button
-																class="new-pic"
-																type="button"
-																tabindex="-1"
-																title="Remove image"
-																aria-label="Remove image"
-																onmousedown={(e) => e.preventDefault()}
-																onclick={() => pasted.remove(i)}
-															>
-																<img src={pic.url} alt="" />
-															</button>
-														{/each}
-													</span>
-												{/if}
-												{#if newTitle.trim() && !titleTaken}
-													<span class="new-hint">
-														<CornerDownLeft size={12} strokeWidth={1.75} />
-													</span>
-												{/if}
-											</label>
-										{:else}
-											<button
-												class="new-row"
-												type="button"
-												tabindex="-1"
-												onclick={() => summon(col.key)}
-											>
-												<Plus size={14} strokeWidth={2} />
-												<span>New</span>
-											</button>
-										{/if}
+									{#if onNew && !rows.loading}
+										<button
+											class="new-row"
+											type="button"
+											tabindex="-1"
+											onclick={() => startIn(col)}
+										>
+											<Plus size={14} strokeWidth={2} />
+											<span>New</span>
+										</button>
 									{/if}
 									<ScrollThumb scroller={bodyEls[col.key]} top={40} />
 								</section>
@@ -1296,7 +1183,7 @@
 		display: flex;
 		align-items: flex-start;
 		height: 100%;
-		gap: 12px;
+		gap: 8px;
 		padding-bottom: 14px;
 	}
 
@@ -1476,30 +1363,47 @@
 		color: var(--color-text-primary);
 	}
 
+	.col {
+		--fill: hsl(var(--tag-h, 0) var(--tag-s, 0%) var(--tag-bg-l, 90%) / var(--area-alpha, 0.4));
+		--thumb: hsl(var(--tag-h, 0) var(--tag-s, 0%) var(--tag-bg-l, 90%));
+	}
+
+	.col.tag-c0 {
+		--fill: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+		--thumb: color-mix(in srgb, var(--color-text-primary) 24%, transparent);
+	}
+
 	.col .col-body :global(.card) {
-		background: hsl(var(--tag-h, 0) var(--tag-s, 0%) var(--tag-bg-l, 90%) / var(--area-alpha, 0.4));
-		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-		transition:
-			background-color 80ms ease,
-			box-shadow 80ms ease;
+		background: var(--fill);
+		box-shadow: none;
 	}
 
-	.col .col-body :global(.card:hover),
-	.col .col-body :global(.card:focus-within) {
-		background: hsl(var(--tag-h, 0) var(--tag-s, 0%) var(--tag-bg-l, 90%) / var(--area-alpha, 0.4));
-		box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+	.col .col-body :global(.card:is(:hover, :focus-within)) {
+		background: linear-gradient(var(--chip-bg), var(--chip-bg)), var(--fill);
 	}
 
-	.col.tag-c0 .col-body :global(.card) {
-		background: var(--chip-bg);
-		background: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+	.col .col-body :global(.card-btn) {
+		background: linear-gradient(var(--fill), var(--fill)), var(--color-surface);
+	}
+
+	.col > :global(.scroll-thumb::before) {
+		right: 0;
+		width: 4px;
+		background: var(--thumb);
+		opacity: 0;
+		transition: opacity 160ms ease;
+	}
+
+	.col > :global(.scroll-thumb:is(.scrolling, :hover)::before) {
+		background: var(--thumb);
+		opacity: 1;
 	}
 
 	.hole {
 		flex: 0 0 auto;
 		box-sizing: border-box;
 		border: 1.5px dashed var(--color-border);
-		border-radius: 10px;
+		border-radius: 8px;
 	}
 
 	/* a collapsed column is a strip with its name read downward */
@@ -1533,115 +1437,6 @@
 	.strip-label :global(.pill) {
 		writing-mode: vertical-rl;
 		padding: 8px 1px;
-	}
-
-	/* the draft card: a card-shaped row with a dashed mark and a bare input */
-	.card.new {
-		flex: 0 0 auto;
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		min-height: 32px;
-		margin: 6px 8px 8px;
-		padding: 0 10px;
-		border-radius: 8px;
-		background: var(--chip-bg);
-		cursor: text;
-	}
-
-	.new-mark {
-		flex: 0 0 auto;
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 16px;
-		color: var(--color-ui-muted);
-	}
-
-	.dashed {
-		box-sizing: border-box;
-		width: 16px;
-		height: 16px;
-		border: 1.5px dashed var(--color-ui-muted);
-		border-radius: 4px;
-	}
-
-	.card.new:focus-within .dashed {
-		border-color: var(--color-text-secondary);
-	}
-
-	.new-field {
-		position: relative;
-		display: inline-flex;
-		align-items: center;
-		flex: 1 1 auto;
-		min-width: 0;
-		height: 100%;
-	}
-
-	.new-ghost {
-		font-size: 14px;
-		white-space: pre;
-		visibility: hidden;
-	}
-
-	.new-input {
-		position: absolute;
-		inset: 0;
-		width: 100%;
-		padding: 0;
-		border: 0;
-		background: transparent;
-		font: inherit;
-		font-size: 14px;
-		letter-spacing: -0.005em;
-		color: var(--color-text-primary);
-		outline: none;
-	}
-
-	.new-input::placeholder {
-		color: var(--color-ui-muted);
-	}
-
-	.new-input.taken {
-		text-decoration: underline;
-		text-decoration-color: var(--error-fg);
-		text-underline-offset: 3px;
-	}
-
-	.new-pics {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-		flex-shrink: 0;
-	}
-
-	.new-pic {
-		width: 20px;
-		height: 20px;
-		padding: 0;
-		border: 1px solid var(--color-border);
-		border-radius: 4px;
-		background: var(--chip-bg);
-		overflow: hidden;
-		cursor: pointer;
-	}
-
-	.new-pic img {
-		display: block;
-		width: 100%;
-		height: 100%;
-		object-fit: cover;
-	}
-
-	.new-pic:hover img {
-		opacity: 0.5;
-	}
-
-	.new-hint {
-		flex: 0 0 auto;
-		display: inline-flex;
-		color: var(--color-ui-dulled);
 	}
 
 	.foot {

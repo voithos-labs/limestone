@@ -50,6 +50,7 @@
 		face,
 		onOpenRow,
 		createSignal = 0,
+		onNew,
 		scope = null,
 		onTotal,
 		autoFocus = true,
@@ -62,6 +63,7 @@
 		face: ViewFace;
 		onOpenRow?: (rowId: string, newTab?: boolean | 'side') => void;
 		createSignal?: number;
+		onNew?: (field?: ViewField, value?: unknown) => void;
 		scope?: FilterNode | null;
 		onTotal?: (n: number) => void; // how many rows the current search and scope leave
 		autoFocus?: boolean; // the first row takes focus once loaded, if nothing else has it
@@ -261,6 +263,9 @@
 		const done = view.fields.find((f) => f.id === TODO_DONE);
 		return !done || ctx.fieldValues[done.name] !== true;
 	});
+	const addsHere = $derived(
+		openTodos || (!!onNew && !rows.createCtx.tagGroupIds.includes('tag:todo'))
+	);
 	const lanes = $derived(rows.lanes);
 
 	// cards carry a preview; rows don't
@@ -830,6 +835,13 @@
 	let creating = false;
 	const pasted = new PastedImages();
 
+	function startIn(key: string) {
+		if (collapsedGroups.has(key)) toggleGroup(key);
+		if (!onNew) void createNote('', true, seedFor(key));
+		else if (selectGroups) onNew(groupField!, key || null);
+		else onNew();
+	}
+
 	async function expandSlot(key: string) {
 		openSlot = key;
 		await tick();
@@ -903,15 +915,16 @@
 </script>
 
 {#snippet addTo(g: { key: string; label: string })}
-	{#if selectGroups && !rows.loading && openTodos}
+	{#if (selectGroups || g.key === newGroup) && !rows.loading && addsHere}
 		<button
 			class="add"
 			type="button"
 			tabindex="-1"
-			aria-label="New todo in {g.label}"
-			title="New todo"
-			onclick={() => createNote('', true, seedFor(g.key))}
+			aria-label="{checkField ? 'New todo' : 'New note'} in {g.label}"
+			title={checkField ? 'New todo' : 'New note'}
+			onclick={() => startIn(g.key)}
 		>
+			<span>New</span>
 			<Plus size={14} strokeWidth={2} />
 		</button>
 	{/if}
@@ -926,7 +939,12 @@
 {/snippet}
 
 {#snippet newRow(g: { key: string } | null)}
-	{#if !rows.loading && openTodos}
+	{#if onNew && !rows.loading && openTodos}
+		<button class="row new" type="button" tabindex="-1" onclick={() => onNew()}>
+			<span class="new-mark"><Plus size={16} strokeWidth={1.75} /></span>
+			<span>{checkField ? 'New todo' : 'New note'}</span>
+		</button>
+	{:else if !rows.loading && openTodos}
 		{@const values = g ? seedFor(g.key) : {}}
 		<label class="row new">
 			<span class="new-mark">
@@ -1038,7 +1056,7 @@
 			{/if}
 		{/each}
 		{#if !rows.loading && openTodos}
-			<button class="new-card" type="button" onclick={() => createNote('', true)}>
+			<button class="new-card" type="button" onclick={() => startIn('')}>
 				<Plus size={16} strokeWidth={2} />
 				<span>{checkField ? 'New todo' : 'New note'}</span>
 			</button>
@@ -1070,7 +1088,7 @@
 			{@const open = dated || !collapsedGroups.has(g.key)}
 			<div
 				class="group"
-				class:slotted={open && selectGroups && openSlot !== g.key}
+				class:slotted={open && selectGroups && !onNew && openSlot !== g.key}
 				class:dragging={groupDragKey === g.key}
 				data-group={g.key}
 			>
@@ -1101,6 +1119,7 @@
 									</span>
 								{/if}
 							{/snippet}
+							{#snippet trail()}{#if onNew}{@render addTo(g)}{/if}{/snippet}
 						</SectionHead>
 					</div>
 				{/if}
@@ -1267,9 +1286,9 @@
 							</button>
 						</div>
 					{/each}
-					{#if g.key === newGroup}
+					{#if !onNew && g.key === newGroup}
 						{@render newRow(null)}
-					{:else if selectGroups && !rows.loading && openTodos}
+					{:else if !onNew && selectGroups && !rows.loading && openTodos}
 						{#if openSlot === g.key}
 							{@render newRow(g)}
 						{:else}
@@ -1500,29 +1519,22 @@
 		margin-top: 8px;
 	}
 
-	/* the grid header's add: hidden like the caret until the head is hovered, and pulled in
-	   so the rule runs up close to it */
 	.add {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		width: 20px;
-		height: 20px;
-		margin-left: -12px;
-		padding: 0;
+		gap: 5px;
+		height: 24px;
+		margin: 0 -7px 0 -8px;
+		padding: 0 7px 0 9px;
 		border: 0;
-		border-radius: 5px;
+		border-radius: 6px;
 		background: transparent;
+		font: inherit;
+		font-size: 13px;
 		color: var(--color-ui-muted);
-		opacity: 0;
 		cursor: pointer;
-		transition:
-			opacity 80ms ease,
-			color 80ms ease;
-	}
-
-	.group-head:hover .add {
-		opacity: 1;
+		transition: color 80ms ease;
 	}
 
 	.add:hover {
@@ -1808,6 +1820,19 @@
 
 	.row.new:hover {
 		background: transparent;
+	}
+
+	button.row.new {
+		width: calc(100% + 20px);
+		border: 0;
+		background: transparent;
+		font: inherit;
+		color: var(--color-ui-muted);
+		cursor: pointer;
+	}
+
+	button.row.new:hover {
+		color: var(--color-text-primary);
 	}
 
 	/* the draft mark is the checkbox's ghost: same size, same corner, dashed */

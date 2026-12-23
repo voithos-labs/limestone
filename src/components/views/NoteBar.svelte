@@ -23,6 +23,7 @@
 	import {
 		TODO,
 		ViewFace,
+		isStatusField,
 		type FilterNode,
 		type MemberRow,
 		type ViewField
@@ -45,7 +46,7 @@
 		noteTarget,
 		stripMd
 	} from '#lib/views/FaceRows.svelte.js';
-	import { fieldLabel, seedProperties } from '#lib/views/fieldValue.js';
+	import { fieldLabel, seedProperties, statusIsDone } from '#lib/views/fieldValue.js';
 	import { stampTitle } from '#lib/views/dateFormat.js';
 	import { nameGuard } from '#lib/util/paths.js';
 	import TodoCard from '../editor/TodoCard.svelte';
@@ -134,7 +135,10 @@
 	});
 	const todo = $derived(picked === undefined ? seedTodo : picked);
 
-	const extras = $derived(into?.fields ?? []);
+	const extras = $derived([
+		...(into?.fields ?? []),
+		...(into?.view.fields.filter((f) => f.id in values && !into.fields.includes(f)) ?? [])
+	]);
 	const valueOf = (f: ViewField) => (f.id in values ? values[f.id] : seed?.fieldValues[f.name]);
 	const isSet = (f: ViewField) => {
 		const v = valueOf(f);
@@ -173,6 +177,7 @@
 	let editorMenu = false;
 	let filing = false;
 	let alive = true;
+	let preset: [ViewField, unknown] | null = null;
 	const importing = new Set<Promise<unknown>>();
 	let composerEl: HTMLElement | null = $state(null);
 	let instance: EditorInstance | undefined = $state();
@@ -405,6 +410,7 @@
 		images = [];
 		picked = undefined;
 		values = {};
+		preset = null;
 		projectId = null;
 		open = false;
 		if (alive && was.body) setBody('');
@@ -456,7 +462,8 @@
 			void file();
 		} else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
 			e.preventDefault();
-			void file().then(() => focusBody());
+			const again = preset;
+			void file().then(() => (again ? start(...again) : focusBody()));
 		} else if (inTitle && (e.key === 'Enter' || e.key === 'ArrowDown')) {
 			e.preventDefault();
 			void focusBody(0);
@@ -470,6 +477,29 @@
 		e.preventDefault();
 		open = true;
 		void focusBody();
+	}
+
+	export async function start(field?: ViewField, value?: unknown) {
+		while (importing.size) await new Promise((r) => setTimeout(r, 30));
+		if (searching) closeSearch();
+		preset = field ? [field, value] : null;
+		if (field?.unit === TODO) {
+			const set: Record<string, unknown> = { [field.name]: value };
+			if (isStatusField(field)) set.done = statusIsDone(field, String(value));
+			const was = JSON.parse(todo || '{}');
+			picked = JSON.stringify({ views: { ...was.views, todo: { ...was.views?.todo, ...set } } });
+			stash();
+		} else if (field && value === null) {
+			const { [field.id]: _, ...rest } = values;
+			values = rest;
+			stash();
+		} else if (field) {
+			setValue(field, value);
+		}
+		open = true;
+		await tick();
+		if (todo !== null && !title && !body.trim()) titleEl?.focus();
+		else await focusBody();
 	}
 
 	async function openSearch() {
@@ -622,6 +652,7 @@
 					<button
 						class="where"
 						class:unset={!isSet(f)}
+						class:chip={isSet(f) && ['select', 'multiselect'].includes(f.type)}
 						type="button"
 						title={fieldLabel(f)}
 						onmousedown={(e) => e.preventDefault()}
@@ -916,6 +947,23 @@
 
 	.where:hover {
 		background: var(--chip-bg-hover);
+	}
+
+	.where.chip,
+	.where.chip:hover {
+		padding: 0;
+		background: transparent;
+	}
+
+	.where.chip :global(.pill) {
+		height: 24px;
+		padding: 0 9px;
+		border-radius: 5px;
+		font-size: 12px;
+	}
+
+	.where.chip:hover :global(.pill) {
+		filter: brightness(1.1);
 	}
 
 	.hint {
