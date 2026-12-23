@@ -115,8 +115,11 @@
 		Scale,
 		Plus,
 		UserRound,
+		KeyRound,
+		LogOut,
+		ArrowRight,
 		Monitor,
-		Send,
+		MonitorX,
 		Cloud,
 		HardDrive,
 		Trash2,
@@ -537,6 +540,9 @@
 	let deleteOpen = $state(false);
 
 	const codeStep = $derived(authMode === 'reset-code' || authMode === 'code-enter');
+	const withPassword = $derived(
+		authMode === 'sign-in' || authMode === 'sign-up' || authMode === 'reset-code'
+	);
 
 	const authReady = $derived.by(() => {
 		const email = authEmail.trim().length > 0;
@@ -550,20 +556,11 @@
 
 	const planLabel = $derived(`${status?.plan_name ?? 'Very Human'} plan`);
 
-	const storageShare = $derived(
-		status && status.storage.limit > 0 ? Math.min(1, status.storage.used / status.storage.limit) : 0
-	);
-
-	const storagePercent = $derived(
-		storageShare > 0 && storageShare < 0.01 ? '<1%' : `${Math.round(storageShare * 100)}%`
-	);
-
-	let storageOpen = $state(false);
 	let storage: StorageOverview | null = $state(null);
 	let storageError = $state('');
 	let allFiles = $state(false);
 	let trashAskOpen = $state(false);
-	const FILES_SHOWN = 6;
+	const FILES_SHOWN = 5;
 
 	async function loadStorage() {
 		try {
@@ -647,20 +644,15 @@
 		}
 	}
 
-	function openStorage() {
-		storageOpen = true;
-		allFiles = false;
-		void loadStorage();
-	}
-
 	async function emptyTrash() {
+		let failed = '';
 		try {
 			await clearStorageTrash();
 		} catch (e) {
-			storageError = describeAuth(e);
+			failed = describeAuth(e);
 		}
-		await loadStorage();
-		void loadStatus();
+		await loadStatus();
+		if (failed) storageError = failed;
 	}
 
 	const storageParts = $derived.by(() => {
@@ -736,6 +728,9 @@
 		accountLoaded = true;
 		if (account) return loadStatus();
 		status = null;
+		storage = null;
+		storageError = '';
+		allFiles = false;
 		sessions = [];
 		passwordDone = false;
 		deleteOpen = false;
@@ -762,6 +757,7 @@
 		}
 		if (status) {
 			void loadName();
+			if (status.confirmed) void loadStorage();
 			return loadSessions();
 		}
 		await loadAccount();
@@ -982,7 +978,6 @@
 	function selectSection(section: string) {
 		if (!hosts(section)) return settingsRequest.open(section);
 		activeSection = section;
-		storageOpen = false;
 		stuckSource = null;
 		searchQuery = '';
 		confirmingReset = false;
@@ -1314,6 +1309,24 @@
 	{/each}
 {/snippet}
 
+{#snippet identity()}
+	<Avatar seed={account?.id ?? ''} name={nameSaved || (account?.email ?? '')} size={26} />
+	<span class="who-name">{nameSaved || account?.email}</span>
+	{#if nameSaved}<span class="who-email">{account?.email}</span>{/if}
+{/snippet}
+
+{#snippet sendArrow(label: string)}
+	<button
+		class="go"
+		type="submit"
+		title={label}
+		aria-label={label}
+		disabled={authBusy || !authReady}
+	>
+		<ArrowRight size={18} strokeWidth={2} />
+	</button>
+{/snippet}
+
 {#snippet addSourceButton()}
 	<button class="chip-btn" type="button" onclick={addSource}>
 		<FolderPlus size={13} strokeWidth={1.75} />
@@ -1326,68 +1339,74 @@
 	onfocus={() => activeSection === ACCOUNT && statusError && void loadStatus()}
 />
 
-<div class="settings-page" class:solo={!!page}>
+<div class="settings-page" class:solo={!!page} class:headed={page === ACCOUNT && !!account}>
 	{#if !page}
-	<div class="settings-top">
-		<div
-			class="bar"
-			class:narrow={headerWidth > 0 && headerWidth < 760}
-			bind:clientWidth={headerWidth}
-		>
-			<div class="section-tabs">
-				{#each sectionItems as item (item.value)}
-					{@const Icon = item.icon}
-					<button
-						class="section-tab"
-						class:active={activeSection === item.value && !isSearching}
-						type="button"
-						onclick={() => selectSection(item.value)}
-					>
-						{#if Icon}<Icon size={14} strokeWidth={1.75} />{/if}
-						<span>{item.label}</span>
-					</button>
-				{/each}
-			</div>
-			<button
-				class="section-select"
-				type="button"
-				bind:this={sectionAnchor}
-				onclick={() => (sectionMenuOpen = !sectionMenuOpen)}
+		<div class="settings-top">
+			<div
+				class="bar"
+				class:narrow={headerWidth > 0 && headerWidth < 760}
+				bind:clientWidth={headerWidth}
 			>
-				{#if currentItem?.icon}
-					{@const Icon = currentItem.icon}
-					<Icon size={14} strokeWidth={1.75} />
-				{/if}
-				<span>{currentItem?.label ?? ''}</span>
-				<ChevronDown size={13} strokeWidth={2} />
-			</button>
+				<div class="section-tabs">
+					{#each sectionItems as item (item.value)}
+						{@const Icon = item.icon}
+						<button
+							class="section-tab"
+							class:active={activeSection === item.value && !isSearching}
+							type="button"
+							onclick={() => selectSection(item.value)}
+						>
+							{#if Icon}<Icon size={14} strokeWidth={1.75} />{/if}
+							<span>{item.label}</span>
+						</button>
+					{/each}
+				</div>
+				<button
+					class="section-select"
+					type="button"
+					bind:this={sectionAnchor}
+					onclick={() => (sectionMenuOpen = !sectionMenuOpen)}
+				>
+					{#if currentItem?.icon}
+						{@const Icon = currentItem.icon}
+						<Icon size={14} strokeWidth={1.75} />
+					{/if}
+					<span>{currentItem?.label ?? ''}</span>
+					<ChevronDown size={13} strokeWidth={2} />
+				</button>
 
-			<label class="search-chip">
-				<Search size={14} strokeWidth={1.75} />
-				<input
-					class="search-input"
-					type="text"
-					placeholder="Search settings"
-					bind:value={searchQuery}
-					onkeydown={(e) => {
-						if (e.key !== 'Escape') return;
-						if (searchQuery) searchQuery = '';
-						else e.currentTarget.blur();
-					}}
-				/>
-				{#if searchQuery}
-					<button
-						class="search-clear"
-						type="button"
-						aria-label="Clear search"
-						onclick={() => (searchQuery = '')}
-					>
-						<X size={12} strokeWidth={2} />
-					</button>
-				{/if}
-			</label>
+				<label class="search-chip">
+					<Search size={14} strokeWidth={1.75} />
+					<input
+						class="search-input"
+						type="text"
+						placeholder="Search settings"
+						bind:value={searchQuery}
+						onkeydown={(e) => {
+							if (e.key !== 'Escape') return;
+							if (searchQuery) searchQuery = '';
+							else e.currentTarget.blur();
+						}}
+					/>
+					{#if searchQuery}
+						<button
+							class="search-clear"
+							type="button"
+							aria-label="Clear search"
+							onclick={() => (searchQuery = '')}
+						>
+							<X size={12} strokeWidth={2} />
+						</button>
+					{/if}
+				</label>
+			</div>
 		</div>
-	</div>
+	{/if}
+
+	{#if page === ACCOUNT && account}
+		<header class="who">
+			<div class="who-inner">{@render identity()}</div>
+		</header>
 	{/if}
 
 	<div class="settings-body" bind:this={contentEl}>
@@ -1774,167 +1793,177 @@
 				{/if}
 			{:else if activeSection === ACCOUNT}
 				{#if accountLoaded && !account}
-					<section class="group">
-						<div class="tiles">
-							<div class="tile perks">
-								<pre class="art" aria-hidden="true">{SYNC_ART}</pre>
-								<div class="perk-text">
-									<span class="perk-title">Turn on Sync!</span>
-									<!-- <span class="perk-desc">Your notes, projects, etc., but everywhere!</span> -->
+					<div class="welcome">
+						<pre class="art" aria-hidden="true">{SYNC_ART}</pre>
+						<h1 class="welcome-title">Your notes, on every device</h1>
+						<p class="welcome-lead">
+							{#if authMode === 'code-request'}
+								Enter your email to sign in or create an account.
+							{:else if authMode === 'sign-in'}
+								Sign in with your email and password.
+							{:else if authMode === 'sign-up'}
+								Create an account with a password. Your notes stay on this device either way.
+							{:else if authMode === 'reset-request'}
+								Enter your email and a code to reset your password will be sent to it.
+							{:else if authMode === 'code-enter'}
+								Enter the code from the email to sign in.
+							{:else}
+								Enter the code from the email and choose a new password.
+							{/if}
+						</p>
+						<form class="auth" novalidate onsubmit={submitAuth}>
+							<div class="auth-line">
+								{#if codeStep}
+									<input
+										class="auth-input code"
+										type="text"
+										inputmode="numeric"
+										autocomplete="one-time-code"
+										placeholder="000000"
+										aria-label="Code"
+										value={authCode}
+										oninput={(e) => onCodeInput(e, false)}
+									/>
+								{:else}
+									<input
+										class="auth-input"
+										type="email"
+										autocomplete="username"
+										placeholder="Email"
+										aria-label="Email"
+										bind:value={authEmail}
+									/>
+								{/if}
+								{#if !withPassword}
+									{@render sendArrow(authMode === 'code-enter' ? 'Sign in' : 'Send code')}
+								{/if}
+							</div>
+							{#if withPassword}
+								<div class="auth-line">
+									<input
+										class="auth-input"
+										type="password"
+										autocomplete={authMode === 'sign-in' ? 'current-password' : 'new-password'}
+										placeholder={authMode === 'sign-in'
+											? 'Password'
+											: `New password, at least ${PASSWORD_MIN} characters`}
+										aria-label={authMode === 'sign-in' ? 'Password' : 'New password'}
+										bind:value={authPassword}
+									/>
+									{@render sendArrow(
+										authMode === 'sign-in'
+											? 'Sign in'
+											: authMode === 'sign-up'
+												? 'Create account'
+												: 'Set password and sign in'
+									)}
 								</div>
-							</div>
-							<div class="tile sign">
-								<p class="account-lead">
-									{#if authMode === 'code-request'}
-										Enter your email to sign in <u>or</u> create an account.
-									{:else if authMode === 'sign-in'}
-										Sign in with your email and password.
-									{:else if authMode === 'sign-up'}
-										Create an account with a password. Your notes stay on this device either way.
-									{:else if authMode === 'reset-request'}
-										Enter your email and a code to reset your password will be sent to it.
-									{:else if authMode === 'code-enter'}
-										Enter the code from the email to sign in.
-									{:else}
-										Enter the code from the email and choose a new password.
-									{/if}
-								</p>
-								<form class="auth" novalidate onsubmit={submitAuth}>
+							{/if}
+							{#if authError}
+								<p class="auth-msg error">{authError}</p>
+							{:else if authNotice}
+								<p class="auth-msg">{authNotice}</p>
+							{/if}
+							<div class="auth-actions">
+								{#if authMode === 'sign-in'}
+									<button class="text-btn" type="button" onclick={() => setAuthMode('sign-up')}>
+										Create an account
+									</button>
+									<button
+										class="text-btn"
+										type="button"
+										onclick={() => setAuthMode('code-request')}
+									>
+										Email me a code instead
+									</button>
+									<button
+										class="text-btn"
+										type="button"
+										onclick={() => setAuthMode('reset-request')}
+									>
+										Forgot password?
+									</button>
+								{:else if authMode === 'code-request'}
+									<button class="text-btn" type="button" onclick={() => setAuthMode('sign-in')}>
+										Use a password instead
+									</button>
+								{:else}
 									{#if codeStep}
-										<label class="field">
-											<span>Code</span>
-											<input
-												class="code"
-												type="text"
-												inputmode="numeric"
-												autocomplete="one-time-code"
-												placeholder="000000"
-												value={authCode}
-												oninput={(e) => onCodeInput(e, false)}
-											/>
-										</label>
-									{:else}
-										<label class="field">
-											<input
-												type="email"
-												autocomplete="username"
-												placeholder="Email"
-												aria-label="Email"
-												bind:value={authEmail}
-											/>
-										</label>
-									{/if}
-									{#if authMode === 'sign-in' || authMode === 'sign-up' || authMode === 'reset-code'}
-										<label class="field">
-											<span>{authMode === 'reset-code' ? 'New password' : 'Password'}</span>
-											<input
-												type="password"
-												autocomplete={authMode === 'sign-in' ? 'current-password' : 'new-password'}
-												bind:value={authPassword}
-											/>
-											{#if authMode !== 'sign-in'}
-												<span class="field-hint">At least {PASSWORD_MIN} characters.</span>
-											{/if}
-										</label>
-									{/if}
-									{#if authError}
-										<p class="auth-msg error">{authError}</p>
-									{:else if authNotice}
-										<p class="auth-msg">{authNotice}</p>
-									{/if}
-									<div class="auth-actions">
-										<button
-											class="chip-btn primary"
-											type="submit"
-											disabled={authBusy || !authReady}
-										>
-											{#if authMode === 'sign-in'}
-												Sign in
-											{:else if authMode === 'sign-up'}
-												Create account
-											{:else if authMode === 'reset-request' || authMode === 'code-request'}
-												<Send size={13} strokeWidth={2.25} />
-												Send code
-											{:else if authMode === 'code-enter'}
-												Sign in
-											{:else}
-												Set password and sign in
-											{/if}
+										<button class="text-btn" type="button" onclick={resendCode}>
+											Send a new code
 										</button>
-										{#if authMode === 'sign-in'}
-											<button class="text-btn" type="button" onclick={() => setAuthMode('sign-up')}>
-												Create an account
-											</button>
-											<button
-												class="text-btn"
-												type="button"
-												onclick={() => setAuthMode('code-request')}
-											>
-												Email me a code instead
-											</button>
-											<button
-												class="text-btn"
-												type="button"
-												onclick={() => setAuthMode('reset-request')}
-											>
-												Forgot password?
-											</button>
-										{:else if authMode === 'code-request'}
-											<button
-												class="text-btn end"
-												type="button"
-												onclick={() => setAuthMode('sign-in')}
-											>
-												Use a password instead
-											</button>
-										{:else}
-											{#if codeStep}
-												<button class="text-btn" type="button" onclick={resendCode}>
-													Send a new code
-												</button>
-											{/if}
-											<button
-												class="text-btn"
-												type="button"
-												onclick={() =>
-													setAuthMode(authMode === 'code-enter' ? 'code-request' : 'sign-in')}
-											>
-												Back
-											</button>
-										{/if}
-									</div>
-								</form>
+									{/if}
+									<button
+										class="text-btn"
+										type="button"
+										onclick={() =>
+											setAuthMode(authMode === 'code-enter' ? 'code-request' : 'sign-in')}
+									>
+										Back
+									</button>
+								{/if}
 							</div>
-						</div>
-					</section>
-				{:else if account && storageOpen}
-					<section class="group">
-						<div class="sub-head">
-							<button
-								class="icon-btn"
-								type="button"
-								title="Back to account"
-								onclick={() => (storageOpen = false)}
-							>
-								<ArrowLeft size={14} strokeWidth={1.75} />
-							</button>
-							<span class="sub-title">Storage</span>
-						</div>
-						{#if storageError}
-							<p class="source-error">{storageError}</p>
-						{/if}
-						{#if storage}
-							<div class="usage">
+						</form>
+					</div>
+				{:else if account}
+					{#if !page}
+						<div class="who-inline">{@render identity()}</div>
+					{/if}
+					<div class="account">
+						<div class="account-main">
+							{#if statusError}
+								<div class="line">
+									<span class="line-error">{statusError}</span>
+									<button class="pill-btn" type="button" onclick={loadStatus}>
+										<RotateCw size={14} strokeWidth={2} />
+										Retry
+									</button>
+								</div>
+							{:else if !status}
+								<p class="empty">Checking account…</p>
+							{/if}
+							{#if status && !status.confirmed}
+								<h2 class="lead-title">Confirm your email</h2>
+								<p class="lead-text">
+									Enter the 6-digit code sent to {account.email}. Syncing starts once it's
+									confirmed.
+								</p>
+								<div class="auth-line">
+									<input
+										class="auth-input code"
+										type="text"
+										inputmode="numeric"
+										autocomplete="one-time-code"
+										placeholder="000000"
+										aria-label="Code"
+										value={authCode}
+										oninput={(e) => onCodeInput(e, true)}
+										onkeydown={(e) => e.key === 'Enter' && submitCode()}
+									/>
+									<button
+										class="go"
+										type="button"
+										title="Confirm"
+										aria-label="Confirm"
+										disabled={authBusy || authCode.length !== 6}
+										onclick={submitCode}
+									>
+										<ArrowRight size={18} strokeWidth={2} />
+									</button>
+								</div>
+								{#if authError}
+									<p class="auth-msg error">{authError}</p>
+								{:else if authNotice}
+									<p class="auth-msg">{authNotice}</p>
+								{/if}
+								<button class="text-btn resend" type="button" onclick={resendCode}>
+									Send a new code
+								</button>
+							{:else if status}
 								<div class="usage-line">
-									<span class="usage-used">{byteSize(storage.used)}</span>
-									<span class="usage-of">
-										of {byteSize(storage.limit)} used{storage.plan
-											? ` on the ${storage.plan.name} plan`
-											: ''}
-									</span>
-									<span class="usage-free">
-										{byteSize(Math.max(0, storage.limit - storage.used))} free
-									</span>
+									<span class="usage-used">{byteSize((storage ?? status.storage).used)}</span>
+									<span class="usage-of">of {byteSize((storage ?? status.storage).limit)}</span>
+									<span class="usage-plan">{planLabel}</span>
 								</div>
 								<div class="usage-bar">
 									{#each storageParts as part (part.id)}
@@ -1950,309 +1979,145 @@
 								<div class="usage-key">
 									{#each storageParts as part (part.id)}
 										<span class="key">
-											<span class="key-icon" class:trash={part.trash} style:opacity={part.shade}>
-												{#if part.trash}
-													<Trash2 size={11} strokeWidth={2} />
-												{:else}
-													<FolderInput size={11} strokeWidth={2} />
-												{/if}
-											</span>
-											{part.title}
-											<span class="key-size">{byteSize(part.bytes)}</span>
+											<span class="key-dot" class:trash={part.trash} style:opacity={part.shade}
+											></span>
+											<span class="key-name">{part.title}</span>
+											{#if part.trash}
+												<button
+													class="text-btn"
+													type="button"
+													title="Deleted files go for good after 30 days"
+													onclick={() => (trashAskOpen = true)}
+												>
+													Empty
+												</button>
+											{/if}
+											<span class="aside">{byteSize(part.bytes)}</span>
 										</span>
 									{/each}
 								</div>
-								<p class="row-desc">
+								<p class="fine">
 									Attached files count toward storage. The text of your notes does not.
 								</p>
-							</div>
-						{:else if !storageError}
-							<p class="empty">Loading storage…</p>
-						{/if}
-					</section>
-					{#if storage}
-						<section class="group">
-							{@render groupHead('Sources')}
-							{#each storage.sources as x (x.id)}
-								<div class="row source">
-									<span class="source-icon"><Cloud size={14} strokeWidth={1.75} /></span>
-									<div class="row-info">
-										<span class="row-label">{x.title || 'Untitled'}</span>
-										<span class="row-desc">
-											{x.files}
-											{x.files === 1 ? 'file' : 'files'}{x.trash > 0
-												? `, ${byteSize(x.trash)} in trash`
-												: ''}
-										</span>
+								{#if storageError}
+									<div class="line">
+										<span class="line-error">{storageError}</span>
+										<button class="pill-btn" type="button" onclick={loadStorage}>
+											<RotateCw size={14} strokeWidth={2} />
+											Retry
+										</button>
 									</div>
-									<div class="row-control">
-										<span class="count">{byteSize(x.bytes)}</span>
-										<span class="progress storage narrow">
-											<span
-												class="progress-bar"
-												style:width="{storage.used > 0 ? (x.bytes / storage.used) * 100 : 0}%"
-											></span>
-										</span>
-									</div>
-								</div>
-							{:else}
-								<p class="empty">No cloud sources yet</p>
-							{/each}
-						</section>
-						<section class="group">
-							{#snippet showAll()}
-								{#if storage && storage.largest.length > FILES_SHOWN}
-									<button class="chip-btn" type="button" onclick={() => (allFiles = !allFiles)}>
-										{allFiles ? 'Show fewer' : `Show all ${storage.largest.length}`}
-									</button>
 								{/if}
-							{/snippet}
-							{@render groupHead('Largest files', undefined, showAll)}
-							{#each storageFiles as f (f.source_id + f.rel_path)}
-								<div class="row source">
-									<span class="source-icon"><Paperclip size={14} strokeWidth={1.75} /></span>
-									<div class="row-info">
-										<span class="row-label">
-											<span class="file-name" title={f.rel_path}>{f.name}</span>
-											{#if f.trashed}
-												<span class="trash-pill">In trash</span>
-											{/if}
-										</span>
-										<span class="row-desc path" title={f.place}>{f.place}</span>
-									</div>
-									<div class="row-control">
-										<span class="count">{byteSize(f.size)}</span>
-									</div>
-								</div>
-							{:else}
-								<p class="empty">No attached files yet</p>
-							{/each}
-						</section>
-						<section class="group">
-							{@render groupHead('Trash')}
-							<div class="row">
-								<div class="row-info">
-									<span class="row-label">Deleted files</span>
-									<span class="row-desc">
-										Files from deleted notes are kept for 30 days, then removed for good.
-									</span>
-								</div>
-								<div class="row-control">
-									<span class="count">{byteSize(storage.trash)}</span>
-									<button
-										class="chip-btn danger"
-										type="button"
-										disabled={storage.trash === 0}
-										onclick={() => (trashAskOpen = true)}
-									>
-										Empty trash
-									</button>
-								</div>
-							</div>
-						</section>
-					{/if}
-				{:else if account}
-					<section class="group">
-						{@render groupHead('Account')}
-						<div class="row">
-							<Avatar seed={account.id} name={nameSaved || account.email} />
-							<div class="row-info">
-								<span class="row-label">{nameSaved || account.email}</span>
-								{#if statusError}
-									<span class="row-desc conflict">{statusError}</span>
-								{:else if !status}
-									<span class="row-desc">Checking account…</span>
-								{:else}
-									<span class="row-desc">
-										{nameSaved ? `${account.email} · ` : ''}{status.confirmed
-											? planLabel
-											: 'Email not confirmed'}
-									</span>
-								{/if}
-							</div>
-							<div class="row-control">
-								{#if statusError}
-									<button class="chip-btn" type="button" onclick={loadStatus}>
-										<RotateCw size={13} strokeWidth={2} />
-										Retry
-									</button>
-								{/if}
-								{#if status}
-									<button
-										class="chip-btn quiet"
-										class:on-hover={!!nameSaved}
-										type="button"
-										onclick={() => (nameOpen = true)}
-									>
-										{nameSaved ? 'Edit name' : 'Add a name'}
-									</button>
-								{/if}
-								<button class="chip-btn" type="button" disabled={authBusy} onclick={signOutAction}>
-									Sign out
-								</button>
-							</div>
-						</div>
-						{#if status && !status.confirmed}
-							<div class="row">
-								<div class="row-info">
-									<span class="row-label">Confirm your email</span>
-									{#if authError}
-										<span class="row-desc conflict">{authError}</span>
-									{:else if authNotice}
-										<span class="row-desc">{authNotice}</span>
-									{:else}
-										<span class="row-desc">
-											Enter the 6-digit code sent to {account.email}. Syncing starts once it's
-											confirmed.
-										</span>
-									{/if}
-								</div>
-								<div class="row-control">
-									<button class="chip-btn quiet" type="button" onclick={resendCode}>
-										Send a new code
-									</button>
-									<span class="chip-input code">
-										<input
-											type="text"
-											inputmode="numeric"
-											autocomplete="one-time-code"
-											placeholder="000000"
-											value={authCode}
-											oninput={(e) => onCodeInput(e, true)}
-											onkeydown={(e) => e.key === 'Enter' && submitCode()}
-										/>
-									</span>
-									<button
-										class="chip-btn primary"
-										type="button"
-										disabled={authBusy || authCode.length !== 6}
-										onclick={submitCode}
-									>
-										Confirm
-									</button>
-								</div>
-							</div>
-						{:else if status}
-							<button
-								class="row row-btn"
-								type="button"
-								title="Manage storage"
-								onclick={openStorage}
-							>
-								<span class="row-info">
-									<span class="row-label">Storage</span>
-									<span class="row-desc">
-										{byteSize(status.storage.used)} of {byteSize(status.storage.limit)} used
-									</span>
-								</span>
-								<span class="row-control">
-									<span class="count">{storagePercent}</span>
-									<span class="progress storage">
-										<span class="progress-bar" style:width="{Math.round(storageShare * 100)}%"
-										></span>
-									</span>
-								</span>
-							</button>
-						{/if}
-					</section>
-
-					{#if status}
-						<section class="group">
-							{@render groupHead('Security')}
-							<div class="row">
-								<div class="row-info">
-									<span class="row-label">Password</span>
-									{#if passwordDone}
-										<span class="row-desc">
-											Password changed. Your other devices were signed out.
-										</span>
-									{:else}
-										<span class="row-desc">Changing it signs out your other devices.</span>
-									{/if}
-								</div>
-								<div class="row-control">
-									<button class="chip-btn" type="button" onclick={() => (passwordOpen = true)}>
-										Change password
-									</button>
-								</div>
-							</div>
-						</section>
-
-						{#if status.confirmed}
-							<section class="group">
-								{@render groupHead('Sync')}
-								<div class="row">
-									<div class="row-info">
-										<span class="row-label">Sync settings</span>
-										<span class="row-desc">
-											Shortcuts and general preferences follow your account.<br />
-											Mode, accent, text size, widths, window style and scale stay on this device.
-										</span>
-									</div>
-									<div class="row-control">
-										<Toggle
-											bind:checked={
-												() => settings.get<boolean>('sync.settings') ?? true,
-												(v) => settings.set('sync.settings', v)
-											}
-										/>
-									</div>
-								</div>
-							</section>
-						{/if}
-
-						{#snippet endOthersButton()}
-							{#if sessions.length > 1}
-								<button
-									class="chip-btn"
-									type="button"
-									disabled={manageBusy}
-									onclick={() => endSessions()}
-								>
-									Sign out everywhere else
-								</button>
-							{/if}
-						{/snippet}
-
-						<section class="group">
-							{@render groupHead('Devices', undefined, endOthersButton)}
-							{#if sessionsError}
-								<p class="source-error">{sessionsError}</p>
-							{/if}
-							{#each sessions as s (s.id)}
-								<div class="row">
-									<span class="source-icon"><Monitor size={14} strokeWidth={1.75} /></span>
-									<div class="row-info">
-										<span class="row-label">
-											{deviceName(s.agent)}
-											{#if s.current}
-												<span class="default-pill">This device</span>
-											{/if}
-										</span>
-										<span class="row-desc">Signed in {dayLabel(s.createdAt)}</span>
-									</div>
-									<div class="row-control">
-										{#if !s.current}
-											<button
-												class="chip-btn quiet on-hover"
-												type="button"
-												disabled={manageBusy}
-												onclick={() => endSessions(s.id)}
-											>
-												Sign out
+								{#if storage?.largest.length}
+									<h2 class="label">
+										Largest files
+										{#if storage.largest.length > FILES_SHOWN}
+											<button class="text-btn" type="button" onclick={() => (allFiles = !allFiles)}>
+												{allFiles ? 'Show fewer' : `Show all ${storage.largest.length}`}
 											</button>
 										{/if}
-									</div>
-								</div>
-							{/each}
-						</section>
-
-						<div class="foot">
-							<button class="text-btn" type="button" onclick={() => (deleteOpen = true)}>
-								Delete account
-							</button>
+									</h2>
+									{#each storageFiles as f (f.source_id + f.rel_path)}
+										<div class="line" title={f.rel_path}>
+											<Paperclip size={15} strokeWidth={1.75} />
+											<span class="line-name">{f.name}</span>
+											<span class="line-place">{f.place}{f.trashed ? ', in trash' : ''}</span>
+											<span class="aside">{byteSize(f.size)}</span>
+										</div>
+									{/each}
+								{/if}
+							{/if}
 						</div>
-					{/if}
+						<div class="account-side">
+							{#if status}
+								<section>
+									<h2 class="label">Devices</h2>
+									{#if sessionsError}<p class="line-error">{sessionsError}</p>{/if}
+									{#each sessions as s (s.id)}
+										<div class="line">
+											<Monitor size={15} strokeWidth={1.75} />
+											<span class="line-text">{deviceName(s.agent)}</span>
+											{#if s.current}
+												<span class="line-place">This device</span>
+											{:else}
+												<span class="line-place">since {dayLabel(s.createdAt)}</span>
+												<button
+													class="icon-btn end"
+													type="button"
+													title="Sign out this device"
+													disabled={manageBusy}
+													onclick={() => endSessions(s.id)}
+												>
+													<LogOut size={14} strokeWidth={1.75} />
+												</button>
+											{/if}
+										</div>
+									{/each}
+								</section>
+								{#if status.confirmed}
+									<section>
+										<h2 class="label">Settings</h2>
+										<div class="line">
+											<span class="line-text">Sync my settings</span>
+											<span class="aside">
+												<Toggle
+													bind:checked={
+														() => settings.get<boolean>('sync.settings') ?? true,
+														(v) => settings.set('sync.settings', v)
+													}
+												/>
+											</span>
+										</div>
+										<p class="fine">
+											Mode, accent, text size, widths, window style and scale stay on this device.
+										</p>
+									</section>
+								{/if}
+							{/if}
+							<section>
+								<h2 class="label">Account</h2>
+								{#if status}
+									<button class="line act" type="button" onclick={() => (nameOpen = true)}>
+										<PenLine size={15} strokeWidth={1.75} />
+										{nameSaved ? 'Edit name' : 'Add a name'}
+									</button>
+									<button
+										class="line act"
+										type="button"
+										title="Changing it signs out your other devices"
+										onclick={() => (passwordOpen = true)}
+									>
+										<KeyRound size={15} strokeWidth={1.75} />
+										Change password
+									</button>
+									{#if passwordDone}
+										<p class="fine">Password changed. Your other devices were signed out.</p>
+									{/if}
+									{#if sessions.length > 1}
+										<button
+											class="line act"
+											type="button"
+											disabled={manageBusy}
+											onclick={() => endSessions()}
+										>
+											<MonitorX size={15} strokeWidth={1.75} />
+											Sign out other devices
+										</button>
+									{/if}
+								{/if}
+								<button class="line act" type="button" disabled={authBusy} onclick={signOutAction}>
+									<LogOut size={15} strokeWidth={1.75} />
+									Sign out
+								</button>
+								{#if status}
+									<button class="line act danger" type="button" onclick={() => (deleteOpen = true)}>
+										<Trash2 size={15} strokeWidth={1.75} />
+										Delete account
+									</button>
+								{/if}
+							</section>
+						</div>
+					</div>
 				{/if}
 			{:else if activeCategory}
 				{#each categoryGroups as group, i (group.label)}
@@ -2394,6 +2259,7 @@
 <style>
 	.settings-page {
 		position: relative;
+		container-type: inline-size;
 		display: flex;
 		flex-direction: column;
 		height: 100%;
@@ -2616,16 +2482,6 @@
 		transition: background-color 80ms ease;
 	}
 
-	.row-btn {
-		width: calc(100% + 20px);
-		border: 0;
-		background: none;
-		font: inherit;
-		color: var(--color-ui-muted);
-		text-align: left;
-		cursor: pointer;
-	}
-
 	.row:hover {
 		background: var(--row-hover-bg, rgba(127, 127, 127, 0.06));
 	}
@@ -2757,15 +2613,6 @@
 	.chip-btn.quiet {
 		background: transparent;
 		color: var(--color-ui-muted);
-	}
-
-	.chip-btn.on-hover {
-		opacity: 0;
-	}
-
-	.row:hover .chip-btn.on-hover,
-	.chip-btn.on-hover:focus-visible {
-		opacity: 1;
 	}
 
 	.chip-btn.quiet:hover:not(:disabled) {
@@ -2926,177 +2773,14 @@
 		color: var(--color-ui-muted);
 	}
 
-	.tiles {
-		display: grid;
-		gap: 12px;
-		margin-top: 4px;
-	}
-
-	.tile {
-		min-width: 0;
-		padding: 16px;
-	}
-
-	.tile.perks {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		gap: 14px;
-		text-align: center;
-	}
-
-	.tile.sign {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-	}
-
-	.tile.sign .account-lead {
-		width: 300px;
-		max-width: 100%;
-		margin-top: 0;
-	}
-
 	.art {
 		margin: 0;
 		font-family: var(--font-mono);
-		font-size: clamp(6px, min(1.6vw, 2vh), 11px);
+		font-size: clamp(7px, min(1.8vw, 2vh), 13px);
 		line-height: 1.15;
 		text-align: left;
 		color: var(--color-ui-muted);
 		user-select: none;
-	}
-
-	.perk-text {
-		display: flex;
-		flex-direction: column;
-		gap: 1px;
-		min-width: 0;
-	}
-
-	.perk-title {
-		font-size: 13px;
-		font-weight: 500;
-		color: var(--color-ui-muted);
-		white-space: nowrap;
-	}
-
-	.perk-desc {
-		font-size: 12px;
-		color: var(--color-ui-muted);
-	}
-
-	.account-lead u {
-		text-underline-offset: 2px;
-	}
-
-	.account-lead {
-		max-width: 440px;
-		margin: 4px 0 14px;
-		font-size: 13px;
-		line-height: 1.5;
-		color: var(--color-text-secondary);
-	}
-
-	.auth {
-		display: flex;
-		flex-direction: column;
-		gap: 10px;
-		width: 300px;
-		max-width: 100%;
-	}
-
-	.field {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		font-size: 11px;
-		font-weight: 500;
-		color: var(--color-ui-muted);
-	}
-
-	.field input {
-		height: 32px;
-		padding: 0 10px;
-		border: 0;
-		outline: none;
-		border-radius: 6px;
-		background: var(--chip-bg);
-		font-family: var(--font-ui);
-		font-size: 13px;
-		color: var(--color-text-primary);
-		transition: background-color 120ms ease;
-	}
-
-	.field input:hover,
-	.field input:focus {
-		background: var(--chip-bg-hover);
-	}
-
-	.field input::placeholder {
-		color: var(--color-ui-muted);
-		opacity: 0.6;
-	}
-
-	.field input.code,
-	.chip-input.code input {
-		font-family: var(--font-mono);
-		letter-spacing: 0.14em;
-	}
-
-	.chip-input.code {
-		width: 96px;
-	}
-
-	.chip-input.code input {
-		text-align: center;
-	}
-
-	.field-hint {
-		font-weight: 400;
-	}
-
-	.auth-msg {
-		margin: 0;
-		font-size: 12px;
-		line-height: 1.4;
-		color: var(--color-ui-muted);
-	}
-
-	.auth-msg.error {
-		color: var(--error-fg);
-	}
-
-	.auth-actions {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 10px 14px;
-		margin-top: 4px;
-	}
-
-	.auth-actions > * {
-		white-space: nowrap;
-	}
-
-	.auth-actions .end {
-		margin-left: auto;
-		padding-right: 8px;
-	}
-
-	.auth-actions .chip-btn {
-		height: 32px;
-		padding: 0 14px;
-	}
-
-	.progress.storage {
-		margin-top: 0;
-	}
-
-	.progress.narrow {
-		width: 90px;
 	}
 
 	/* ── Storage ── */
@@ -3120,40 +2804,225 @@
 		color: var(--color-text-primary);
 	}
 
-	.usage {
+	/* ── Account ── */
+	.settings-page.headed .settings-inner {
+		box-sizing: border-box;
+		width: var(--page-width);
+		max-width: none;
+		padding: 34px 0 72px;
+	}
+
+	.who {
+		flex-shrink: 0;
+		box-sizing: border-box;
+		height: 55px;
+		border-bottom: 1px solid var(--color-bg);
+	}
+
+	.who-inner,
+	.who-inline {
+		display: flex;
+		align-items: center;
+		gap: 9px;
+		min-width: 0;
+	}
+
+	.who-inner {
+		width: var(--page-width);
+		height: 100%;
+		margin: 0 auto;
+	}
+
+	.who-inline {
+		margin: 14px 0 28px;
+	}
+
+	.who-name {
+		font-size: 15px;
+		font-weight: 600;
+		white-space: nowrap;
+	}
+
+	.who-email {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 13px;
+		color: var(--color-ui-muted);
+	}
+
+	.account {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) clamp(240px, 32%, 320px);
+		gap: 44px;
+	}
+
+	.account-main,
+	.account-side {
+		min-width: 0;
+	}
+
+	.account-side {
 		display: flex;
 		flex-direction: column;
+		gap: 30px;
+	}
+
+	.label {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		margin: 0 0 6px;
+		font-size: 12px;
+		font-weight: 400;
+		line-height: 18px;
+		color: var(--color-ui-muted);
+	}
+
+	.account-main .label {
+		margin-top: 34px;
+	}
+
+	.line {
+		display: flex;
+		align-items: center;
 		gap: 10px;
-		padding: 4px 0 2px;
+		width: 100%;
+		min-height: 34px;
+		font-size: 14px;
+		color: var(--color-text-secondary);
+	}
+
+	.line > :global(svg) {
+		flex-shrink: 0;
+		color: var(--color-ui-muted);
+	}
+
+	.line-name,
+	.line-place {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.line-name {
+		flex-shrink: 1;
+		color: var(--color-text-primary);
+	}
+
+	.line-place {
+		flex-shrink: 3;
+		font-size: 12px;
+		color: var(--color-ui-muted);
+	}
+
+	.line-text {
+		min-width: 0;
+	}
+
+	.line-error {
+		margin: 0;
+		font-size: 13px;
+		color: var(--error-fg);
+	}
+
+	.aside {
+		flex-shrink: 0;
+		margin-left: auto;
+		font-size: 12px;
+		color: var(--color-ui-muted);
+		white-space: nowrap;
+	}
+
+	.icon-btn.end {
+		flex-shrink: 0;
+		margin: 0 -7px 0 auto;
+	}
+
+	.line.act {
+		padding: 0;
+		border: 0;
+		background: none;
+		font-family: var(--font-ui);
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.line.act:hover:not(:disabled),
+	.line.act:hover:not(:disabled) > :global(svg) {
+		color: var(--color-text-primary);
+	}
+
+	.line.act.danger:hover,
+	.line.act.danger:hover > :global(svg) {
+		color: var(--error-fg);
+	}
+
+	.line.act:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
+
+	.fine {
+		margin: 2px 0 0;
+		font-size: 12px;
+		line-height: 17px;
+		color: var(--color-ui-muted);
+	}
+
+	.pill-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 7px;
+		flex-shrink: 0;
+		height: 30px;
+		margin-left: auto;
+		padding: 0 13px;
+		border: 0;
+		border-radius: 999px;
+		background: var(--chip-bg);
+		font-family: var(--font-ui);
+		font-size: 13px;
+		color: var(--color-text-primary);
+		cursor: pointer;
+		transition: background-color 120ms ease;
+	}
+
+	.pill-btn:hover {
+		background: var(--chip-bg-hover);
 	}
 
 	.usage-line {
 		display: flex;
 		align-items: baseline;
-		gap: 7px;
+		gap: 9px;
 	}
 
 	.usage-used {
-		font-size: 22px;
-		font-weight: 600;
+		font-size: 30px;
+		font-weight: 500;
+		line-height: 36px;
 		letter-spacing: -0.01em;
-		color: var(--color-text-primary);
 	}
 
-	.usage-of,
-	.usage-free {
+	.usage-of {
+		font-size: 15px;
+		color: var(--color-text-secondary);
+	}
+
+	.usage-plan {
+		margin-left: auto;
 		font-size: 12px;
 		color: var(--color-ui-muted);
-	}
-
-	.usage-free {
-		margin-left: auto;
 	}
 
 	.usage-bar {
 		display: flex;
 		gap: 2px;
 		height: 8px;
+		margin: 8px 0 10px;
 		border-radius: 4px;
 		background: var(--chip-divider);
 		overflow: hidden;
@@ -3164,51 +3033,170 @@
 		background: var(--color-accent);
 	}
 
-	.usage-part.trash {
+	.usage-part.trash,
+	.key-dot.trash {
 		background: var(--color-ui-muted);
 	}
 
 	.usage-key {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 4px 14px;
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 0 32px;
+		margin-bottom: 8px;
 	}
 
 	.key {
-		display: inline-flex;
+		display: flex;
 		align-items: center;
-		gap: 6px;
-		font-size: 12px;
-		color: var(--color-text-primary);
+		gap: 8px;
+		min-width: 0;
+		font-size: 13px;
+		line-height: 23px;
 	}
 
-	.key-icon {
-		display: inline-flex;
-		color: var(--color-accent);
+	.key-dot {
+		flex-shrink: 0;
+		width: 8px;
+		height: 8px;
+		border-radius: 2px;
+		background: var(--color-accent);
 	}
 
-	.key-icon.trash {
-		color: var(--color-ui-muted);
-	}
-
-	.key-size {
-		color: var(--color-ui-muted);
-	}
-
-	.file-name {
+	.key-name {
+		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 
-	.trash-pill {
-		flex-shrink: 0;
-		padding: 1px 7px;
-		border-radius: 999px;
-		background: var(--chip-bg);
-		color: var(--color-ui-muted);
-		font-size: 11px;
+	.lead-title {
+		margin: 0 0 4px;
+		font-size: 20px;
 		font-weight: 500;
+		line-height: 28px;
+	}
+
+	.lead-text {
+		margin: 0 0 18px;
+		font-size: 14px;
+		line-height: 1.5;
+		color: var(--color-text-secondary);
+	}
+
+	.resend {
+		margin-top: 14px;
+	}
+
+	/* ── Signed out ── */
+	.welcome {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		padding-top: clamp(16px, 9vh, 110px);
+		text-align: center;
+	}
+
+	.welcome-title {
+		margin: 26px 0 4px;
+		font-size: 20px;
+		font-weight: 500;
+		line-height: 28px;
+	}
+
+	.welcome-lead {
+		margin: 0;
+		font-size: 14px;
+		line-height: 1.5;
+		color: var(--color-text-secondary);
+	}
+
+	.auth {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		width: 472px;
+		max-width: 100%;
+		margin-top: 26px;
+	}
+
+	.auth-line {
+		display: flex;
+		gap: 8px;
+	}
+
+	.auth-input {
+		flex: 1;
+		min-width: 0;
+		height: 44px;
+		padding: 0 20px;
+		border: 0;
+		outline: none;
+		border-radius: 22px;
+		background: var(--chip-bg);
+		font-family: var(--font-ui);
+		font-size: 15px;
+		color: var(--color-text-primary);
+		transition: background-color 120ms ease;
+	}
+
+	.auth-input:is(:hover, :focus) {
+		background: var(--chip-bg-hover);
+	}
+
+	.auth-input::placeholder {
+		color: var(--color-ui-muted);
+	}
+
+	.auth-input.code {
+		font-family: var(--font-mono);
+		letter-spacing: 0.14em;
+	}
+
+	.go {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		flex-shrink: 0;
+		width: 44px;
+		height: 44px;
+		padding: 0;
+		border: 0;
+		border-radius: 50%;
+		background: var(--color-accent);
+		color: var(--color-accent-contrast);
+		cursor: pointer;
+		transition: opacity 120ms ease;
+	}
+
+	.go:disabled {
+		opacity: 0.45;
+		cursor: default;
+	}
+
+	.auth-msg {
+		margin: 6px 0 0;
+		font-size: 13px;
+		line-height: 1.4;
+		color: var(--color-ui-muted);
+	}
+
+	.auth-msg.error {
+		color: var(--error-fg);
+	}
+
+	.auth-actions {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 10px 18px;
+		margin-top: 10px;
+	}
+
+	@container (max-width: 860px) {
+		.account {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 34px;
+		}
 	}
 
 	/* ── Accent ── */

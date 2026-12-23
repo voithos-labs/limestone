@@ -487,6 +487,17 @@
 		font-variant-numeric: tabular-nums;
 	}
 
+	.day.first::before {
+		content: '';
+		position: absolute;
+		top: 9px;
+		left: -4px;
+		width: 1px;
+		height: 18px;
+		background: color-mix(in srgb, var(--color-text-primary) 16%, transparent);
+		pointer-events: none;
+	}
+
 	.day.first .weekday {
 		font-weight: 600;
 		color: var(--color-text-primary);
