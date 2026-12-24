@@ -5,6 +5,7 @@ import {
 	type Checkpoint,
 	type StateDelta
 } from '#lib/services/history.js';
+import { myself, type PersonRef } from '#lib/views/people.js';
 import type MarkdownHandle from './MarkdownHandle.js';
 
 export interface HistoryVersion {
@@ -27,6 +28,15 @@ export default class DocHistory {
 
 	get count(): number {
 		return this.checkpoints.length;
+	}
+
+	get shared(): boolean {
+		const me = myself()?.id;
+		return this.checkpoints.some((cp) => cp.by.some((p) => p.key !== me));
+	}
+
+	by(cp: Checkpoint | null): PersonRef[] {
+		return cp && this.shared ? cp.by : [];
 	}
 
 	get atPresent(): boolean {
@@ -62,12 +72,13 @@ export default class DocHistory {
 		let v = this.cache.get(key);
 		if (!v) {
 			this.loading = true;
-			const prev = cps[idx - 1];
+			const prev = cps[idx - 1] ?? null;
 			const [text, delta] = await Promise.all([
 				historyTextAt(this.doc, cp),
-				prev ? historyDelta(this.doc, prev, cp) : null
+				historyDelta(this.doc, prev, cp)
 			]);
-			v = { text, delta: delta ?? { inserts: [{ from: 0, to: text.length }], removals: [] } };
+			if (!this.shared) for (const ins of delta.inserts) ins.by = undefined;
+			v = { text, delta };
 			this.cache.set(key, v);
 			if (seq !== this.seq) return;
 			this.loading = false;

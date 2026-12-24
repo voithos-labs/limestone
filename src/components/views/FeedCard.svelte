@@ -128,7 +128,8 @@
 	const ROOM = 40;
 	const WIDER = 28;
 	const TALLEST = 0.6;
-	const LIFT_MS = 190;
+	const LIFT_MS = 175;
+	const LIFT_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 	const DROP_MS = 150;
 	const EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
 	let layerEl: HTMLElement | null = $state(null);
@@ -149,26 +150,43 @@
 
 	const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-	function slideTo(from: DOMRect, to: DOMRect, back: boolean) {
+	function growFrom(from: DOMRect, to: DOMRect) {
+		const right = to.width - from.width;
+		const bottom = to.height - from.height;
+		moving?.cancel();
+		moving = cardEl!.animate(
+			[
+				{
+					transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)`,
+					clipPath: `inset(0px ${right}px ${bottom}px 0px round 8px)`
+				},
+				{ transform: 'none', clipPath: 'inset(-60px -60px -60px -60px round 20px)' }
+			],
+			{ duration: still() ? 0 : LIFT_MS, easing: LIFT_EASE }
+		);
+		moving.finished.catch(() => {});
+	}
+
+	function shrinkTo(to: DOMRect, from: DOMRect) {
 		const away = {
-			transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)`,
-			width: `${from.width}px`,
-			height: `${from.height}px`,
+			transform: `translate(${to.left - from.left}px, ${to.top - from.top}px)`,
+			width: `${to.width}px`,
+			height: `${to.height}px`,
 			borderRadius: '8px',
 			overflow: 'hidden'
 		};
 		const home = {
 			transform: 'none',
-			width: `${to.width}px`,
-			height: `${to.height}px`,
+			width: `${from.width}px`,
+			height: `${from.height}px`,
 			borderRadius: '20px',
 			overflow: 'hidden'
 		};
 		moving?.cancel();
-		moving = cardEl!.animate(back ? [home, away] : [away, home], {
-			duration: still() ? 0 : back ? DROP_MS : LIFT_MS,
+		moving = cardEl!.animate([home, away], {
+			duration: still() ? 0 : DROP_MS,
 			easing: EASE,
-			fill: back ? 'forwards' : 'none'
+			fill: 'forwards'
 		});
 		return moving.finished.catch(() => {});
 	}
@@ -241,7 +259,7 @@
 		if (!cardEl || !active) return;
 		if (!ghost || source) {
 			const swapped = !!source && cover(source, from, area);
-			void slideTo(from, cardEl.getBoundingClientRect(), false);
+			growFrom(from, cardEl.getBoundingClientRect());
 			if (source && !swapped && !still())
 				cardEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 90 });
 		}
@@ -301,7 +319,7 @@
 			});
 		}
 		held = height;
-		await slideTo(new DOMRect(slot.x, slot.y, slot.width, height), from, true);
+		await shrinkTo(new DOMRect(slot.x, slot.y, slot.width, height), from);
 		if (active || !el || !layerEl) return;
 		el.appendChild(layerEl);
 		lifted = false;
@@ -318,7 +336,7 @@
 			duration,
 			fill: 'forwards'
 		});
-		if (to) await slideTo(to, from, true);
+		if (to) await shrinkTo(to, from);
 		else await fade.finished.catch(() => {});
 		ghost?.onDone();
 	}
@@ -717,7 +735,9 @@
 	.scrim {
 		position: absolute;
 		inset: 0;
-		background: rgba(0, 0, 0, 0.45);
+		background: var(--scrim);
+		-webkit-backdrop-filter: var(--scrim-blur);
+		backdrop-filter: var(--scrim-blur);
 		animation: dim 160ms ease;
 	}
 

@@ -31,6 +31,7 @@
 	import './editor-tokens.css';
 	import { EDITOR_PLUGINS, EDITOR_SYNTAX, logPluginError } from './editor-plugins';
 	import { noteEditor } from './note-editor-plugin';
+	import { historyNames } from './history-marks';
 	import { ARRIVED, liveCarets } from './live-carets';
 
 	// app-wide models and services
@@ -803,6 +804,7 @@
 			if (!swaps) {
 				shownVersion = shown;
 				instance?.repaint();
+				nameWriters();
 			}
 		});
 	}
@@ -824,11 +826,32 @@
 	$effect(() => {
 		const inst = instance;
 		if (!inst) return;
-		return inst.on('load', () => {
+		const off = inst.on('load', () => {
 			shownVersion = swappingTo;
 			inst.repaint();
+			nameWriters();
 		});
+		return () => {
+			off();
+			clearNames?.();
+			clearNames = null;
+		};
 	});
+
+	let clearNames: (() => void) | null = null;
+
+	function nameWriters() {
+		clearNames?.();
+		clearNames =
+			instance && history && shownVersion
+				? historyNames(
+						instance,
+						shownVersion.text,
+						shownVersion.delta,
+						history.by(history.selected)
+					)
+				: null;
+	}
 
 	/* -------------------------------------------------------------------------- */
 	/*                          Tags written in the text                          */
@@ -1722,5 +1745,38 @@
 
 	.doc-editor :global(.hist-block) {
 		box-shadow: inset 3px 0 0 var(--color-accent);
+	}
+
+	.doc-editor :global(.hist-ins[style*='--hue']) {
+		background: hsl(var(--hue) 65% 50% / 0.22);
+	}
+
+	.doc-editor :global(.hist-block[style*='--hue']) {
+		box-shadow: inset 3px 0 0 hsl(var(--hue) 65% 50%);
+	}
+
+	.doc-editor :global(.hist-name) {
+		left: var(--x) !important;
+		white-space: nowrap;
+	}
+
+	.doc-editor :global(.hist-name > span) {
+		position: absolute;
+		bottom: 100%;
+		left: 0;
+		padding: 0 5px;
+		border-radius: 2px;
+		background: linear-gradient(hsl(var(--hue) 65% 50% / 0.22) 0 0), var(--color-bg);
+		color: var(--color-text);
+		font-family: var(--font-ui);
+		font-size: 10px;
+		line-height: 14px;
+	}
+
+	.doc-editor :global(.hist-name.beside > span) {
+		top: 0;
+		bottom: auto;
+		font-size: 12px;
+		line-height: var(--editor-pin-height);
 	}
 </style>
