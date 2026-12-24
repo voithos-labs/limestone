@@ -181,7 +181,7 @@ class Session {
 	}
 
 	get railed(): boolean {
-		return this.settings.get<boolean>('appearance.sidebar') ?? false;
+		return this.settings.get<boolean>('appearance.sidebar') ?? true;
 	}
 
 	settlePlaces() {

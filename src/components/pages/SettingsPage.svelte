@@ -160,7 +160,7 @@
 	const registryTabs = SETTINGS_REGISTRY.filter((c) => c.id !== SOURCES);
 	const sourcesCategory = SETTINGS_REGISTRY.find((c) => c.id === SOURCES);
 	const sectionIds = [GENERAL, ...registryTabs.map((c) => c.id), SHORTCUTS, SOURCES, ACCOUNT];
-	const railed = $derived(settings.get<boolean>('appearance.sidebar') ?? false);
+	const railed = $derived(settings.get<boolean>('appearance.sidebar') ?? true);
 
 	function hosts(section: string): boolean {
 		if (page) return page === section;

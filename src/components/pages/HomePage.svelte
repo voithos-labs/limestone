@@ -43,7 +43,7 @@
 		onAddSource
 	}: { editor: EditorState; settings: SettingsState; onAddSource?: () => void } = $props();
 
-	const railed = $derived(settings.get<boolean>('appearance.sidebar') ?? false);
+	const railed = $derived(settings.get<boolean>('appearance.sidebar') ?? true);
 
 	const header = $derived(settings.get<string>('home.header') ?? 'date');
 	let homeEl: HTMLElement | null = $state(null);

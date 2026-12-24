@@ -32,7 +32,7 @@
 	const tab = $derived(editor.focusedTab);
 	const active = $derived(session.active === editor);
 	const railed = $derived(
-		(session.settings.get<boolean>('appearance.sidebar') ?? false) &&
+		(session.settings.get<boolean>('appearance.sidebar') ?? true) &&
 			resolveWindowStyle(session.settings.get<string>('appearance.window_style') ?? null) !==
 				'macos'
 	);
