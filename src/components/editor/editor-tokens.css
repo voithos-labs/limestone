@@ -66,3 +66,37 @@
 .doc-editor.flow > .editor > .editor-tail {
 	margin-bottom: 48px;
 }
+
+.live-caret {
+	width: 2px;
+	height: var(--editor-pin-height);
+	margin-left: -1px;
+	border-radius: 1px;
+	background: hsl(var(--hue) 65% 50%);
+	pointer-events: none;
+}
+
+.live-name {
+	position: absolute;
+	bottom: 100%;
+	left: 0;
+	padding: 1px 6px 2px;
+	border-radius: 4px 4px 4px 0;
+	background: hsl(var(--hue) 60% 40%);
+	color: #fff;
+	font-family: var(--font-ui);
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 15px;
+	white-space: nowrap;
+	opacity: 0;
+	transition: opacity 150ms ease;
+}
+
+.live-caret.named .live-name {
+	opacity: 1;
+}
+
+.live-selection {
+	background: hsl(var(--hue) 65% 50% / 0.22);
+}

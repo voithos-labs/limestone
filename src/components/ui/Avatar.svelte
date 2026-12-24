@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { avatarHash } from '#lib/util/avatarHue.js';
+
 	let { seed, name, size = 30 }: { seed: string; name: string; size?: number } = $props();
 
 	const FACES = [
@@ -19,11 +21,7 @@
 	];
 
 	const letter = $derived([...name.trim()][0]?.toUpperCase() ?? '?');
-	const hash = $derived.by(() => {
-		let h = 2166136261;
-		for (const ch of `${seed}:${letter}`) h = Math.imul(h ^ ch.codePointAt(0)!, 16777619);
-		return h >>> 0;
-	});
+	const hash = $derived(avatarHash(seed, name));
 	const hue = $derived(hash % 360);
 	const face = $derived(FACES[(hash >>> 9) % FACES.length]);
 	const fontSize = $derived(

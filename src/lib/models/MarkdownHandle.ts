@@ -367,6 +367,8 @@ class MarkdownHandle extends Doc {
 		// console.debug('=== PROPS ===');
 		// console.debug(this.properties);
 
+		await settleHistory(this.id);
+		const gen = historyGen(this.id);
 		let raw: string;
 		try {
 			raw = await invoke<string>('read_document', {
@@ -384,14 +386,14 @@ class MarkdownHandle extends Doc {
 
 		await this.adoptFrontmatter(frontmatter, !!error);
 
-		if (!passive) await this.engage(body);
+		if (!passive) await this.engage(body, gen);
 		return body;
 	}
 
-	async engage(body: string): Promise<void> {
+	async engage(body: string, gen?: number): Promise<void> {
 		if (this.unlisted) return;
+		this.recordHistory(body, gen);
 		await this.markAccessed();
-		this.recordHistory(body);
 	}
 
 	private recordHistory(body: string, gen?: number): void {

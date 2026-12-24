@@ -31,6 +31,7 @@
 	import './editor-tokens.css';
 	import { EDITOR_PLUGINS, EDITOR_SYNTAX, logPluginError } from './editor-plugins';
 	import { noteEditor } from './note-editor-plugin';
+	import { ARRIVED, liveCarets } from './live-carets';
 
 	// app-wide models and services
 	import {
@@ -53,7 +54,14 @@
 		MIME_EXTS,
 		encodeDestination
 	} from '#lib/services/assets.js';
-	import { lastHistoryText, registerLiveBody } from '#lib/services/history.js';
+	import {
+		afterHistory,
+		historyGen,
+		historyText,
+		lastHistoryText,
+		registerLiveBody
+	} from '#lib/services/history.js';
+	import { sitDown, type Seated } from '#lib/services/together.js';
 	import { joinRel } from '#lib/services/links.svelte.js';
 	import { registerFlush } from '#lib/services/platform.js';
 	import { currentThemeType } from '#lib/services/theme.svelte.js';
@@ -204,14 +212,24 @@
 		void h.engage(untrack(() => instance?.doc.text ?? editorText.text)).catch(() => {});
 	});
 
+	async function readBody(h: MarkdownHandle): Promise<string> {
+		let gen = historyGen(h.id);
+		let body = await h.loadContent(!engaged);
+		while (gen !== historyGen(h.id)) {
+			gen = historyGen(h.id);
+			body = await historyText(h).catch(() => body);
+		}
+		return body;
+	}
+
 	async function open(h: MarkdownHandle) {
 		let c = '';
 		try {
-			c = await h.loadContent(!engaged).catch(async (e) => {
+			c = await readBody(h).catch(async (e) => {
 				const moved =
 					readErrorKind(e) === 'not_found' && (await h.refreshPath().catch(() => false));
 				if (!moved) throw e;
-				return h.loadContent(!engaged);
+				return readBody(h);
 			});
 		} catch (e) {
 			const kind = readErrorKind(e);
@@ -260,7 +278,7 @@
 		await h.refreshPath().catch(() => false);
 		let c: string;
 		try {
-			c = await h.loadContent(!engaged);
+			c = await readBody(h);
 		} catch (e) {
 			if (h !== handle || !unavailable) return;
 			const settling = settle && !unavailable.settled && unavailable.held !== null;
@@ -519,8 +537,8 @@
 	$effect(() => {
 		const h = handle;
 		if (!h) return;
-		const reload = () => void (unavailable ? retry(h) : reloadFromDisk(h));
-		const offDisk = onDocChanged(h, reload);
+		const reload = (outside = false) => void (unavailable ? retry(h) : reloadFromDisk(h, outside));
+		const offDisk = onDocChanged(h, () => reload(true));
 		const offSelf = onSelfWrite((sourceId, relPath) => {
 			if (sourceId === h.source.id && relPath === h.relPath) reload();
 		});
@@ -530,10 +548,31 @@
 		};
 	});
 
+	let landing: string | null = null;
+
+	function bringIn(text: string) {
+		const from = landing ?? instance?.doc.text;
+		if (instance && from !== undefined && !swappingTo && !remoteSwap) {
+			if (from === text || (text === '' && from === '\n')) return;
+			landing = text;
+			try {
+				instance.applyChanges([{ from: 0, to: from.length, insert: text }], { origin: ARRIVED });
+				return;
+			} catch (e) {
+				console.error('taking in a change failed', e);
+				landing = null;
+			}
+		}
+		const shown = instance?.doc.text;
+		remoteSwap = shown === undefined || shown === text ? null : { from: shown, to: text };
+		swapContent(text, null);
+	}
+
 	let remoteSwaps = 0;
 	let remoteSwap: { from: string; to: string } | null = null;
 
 	function shownBody(editor: EditorInstance | null | undefined): string | null {
+		if (landing !== null) return landing;
 		const shown = editor?.doc.text ?? null;
 		if (remoteSwap && shown === remoteSwap.from) return remoteSwap.to;
 		remoteSwap = null;
@@ -552,11 +591,40 @@
 					liveBody = text;
 					return;
 				}
-				const from = instance?.doc.text;
-				remoteSwap = from === undefined || from === text ? null : { from, to: text };
-				swapContent(text, null);
+				bringIn(text);
 			}
 		});
+	});
+
+	let seated: Seated | null = null;
+	const carets = liveCarets();
+
+	$effect(() => {
+		const h = handle;
+		const inst = instance;
+		if (readOnly || !h || !inst || !loaded || deleted || unavailable) return;
+		if (!cloudStatus.synced.has(h.source.id)) return;
+		const seat = sitDown({
+			ref: h,
+			read: () => ({
+				text: inst.doc.text,
+				at: inst.selection && [inst.selection.anchor, inst.selection.head]
+			}),
+			show: (text, peers) => {
+				if (liveBody === null && peers.length && text && text !== inst.doc.text) return false;
+				if (liveBody === null && peers.length) carets.show(inst, peers);
+				else carets.clear();
+				return true;
+			}
+		});
+		seated = seat;
+		const offLoad = inst.on('load', () => seat.refresh());
+		return () => {
+			offLoad();
+			if (seated === seat) seated = null;
+			seat.leave();
+			carets.clear();
+		};
 	});
 
 	/** Whether an edit here is still on its way to disk, so nothing from disk may replace it. */
@@ -566,11 +634,12 @@
 		return live !== undefined && savedBody !== null && live !== savedBody;
 	}
 
-	async function reloadFromDisk(h: MarkdownHandle) {
+	async function reloadFromDisk(h: MarkdownHandle, outside = false) {
 		if (deleted || liveBody !== null || hasUnsavedEdits()) return;
+		const swaps = remoteSwaps;
 		let fromDisk: string;
 		try {
-			fromDisk = await h.loadContent(!engaged);
+			fromDisk = await h.loadContent(true);
 		} catch (e) {
 			if (deleted || h !== handle || !instance) return;
 			const held = instance.doc.text;
@@ -578,11 +647,13 @@
 			return;
 		}
 		if (deleted || h !== handle || !instance || liveBody !== null || hasUnsavedEdits()) return;
+		if (swaps !== remoteSwaps) return;
 		frontmatterError = h.frontmatterError;
 		if (fromDisk === instance.doc.text) return;
 		// Marked saved before the re-seed, so the swap cannot schedule a write of what just came in.
 		savedBody = fromDisk;
-		swapContent(fromDisk, null);
+		bringIn(fromDisk);
+		if (outside && engaged) void h.engage(fromDisk, historyGen(h.id)).catch(() => {});
 	}
 
 	/* ----------------------- Repairing the frontmatter ------------------------ */
@@ -890,6 +961,7 @@
 	// since the editor reads its plugins when it mounts; the getters follow the tab's note
 	const notePlugins = [
 		...EDITOR_PLUGINS,
+		carets.plugin,
 		noteEditor({
 			vault: () => (handle ? { id: handle.source.id, path: handle.source.path } : null),
 			currentId: () => handle?.id ?? null,
@@ -926,13 +998,20 @@
 		// any edit commits the paste ledger, not just the paste's own. so an unrelated edit landing
 		// between an image's import and its insertion clears it, which errs toward leaving a stray
 		// file behind rather than deleting one the note still points at
-		const offEdit = instance.on('edit', () => {
+		const offEdit = instance.on('edit', ({ origin }) => {
+			if (origin === ARRIVED) {
+				landing = null;
+				seated?.refresh();
+				return;
+			}
 			pasteImports.commit();
 			scheduleSave();
+			seated?.edited();
 		});
 		const offSelection = instance.on('selection', () => {
 			const selection = savedSelection();
 			if (restored && selection) tab.state.selection = selection;
+			seated?.moved();
 		});
 		const offError = instance.on('error', (err) => {
 			console.error('[editor]', err.origin, err.error, err.context);
@@ -1266,9 +1345,30 @@
 	/*                            When the tab closes                             */
 	/* -------------------------------------------------------------------------- */
 
+	async function finishSaving(h: MarkdownHandle, body: string, write: Promise<void> | null) {
+		let text = body;
+		const release = registerLiveBody(h.id, { read: () => text, write: (next) => (text = next) });
+		try {
+			await write;
+			await afterHistory(h, async () => {
+				if (text !== body) await h.saveContent(text);
+			});
+		} catch (e) {
+			console.error('saving a closed note failed', e);
+		} finally {
+			release();
+		}
+	}
+
 	onDestroy(() => {
 		unregisterFlush();
-		flushSave();
+		const h = handle;
+		const body =
+			engaged && loaded && !deleted && !unavailable
+				? (liveBody ?? shownBody(instance ?? pendingEditor))
+				: null;
+		const write = flushSave() ?? saving;
+		if (h && body !== null) void finishSaving(h, body, write);
 		const selection = restored ? savedSelection() : null;
 		if (selection) tab.state.selection = selection;
 	});
