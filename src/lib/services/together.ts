@@ -5,7 +5,7 @@ const TICK_MS = 50;
 
 type Peer = Omit<NonNullable<LiveMessage['here']>, 'doc'>;
 
-export type PlacedPeer = Omit<Peer, 'at'> & { at: [number, number] | null };
+export type PlacedPeer = Omit<Peer, 'at'> & { at: [number, number] | null; said: string };
 
 export interface Seat {
 	ref: DocRef;
@@ -74,7 +74,7 @@ class Room {
 		)
 			.then(({ text, places }) => {
 				const placed = peers
-					.map((p, i) => ({ ...p, at: places[i] }))
+					.map((p, i) => ({ ...p, at: places[i], said: String(p.at) }))
 					.filter((p) => this.peers.has(p.id));
 				const shown = [...this.seats].map((seat) => seat.show(text, placed));
 				if (shown.includes(false)) this.retry ??= setTimeout(() => this.show(), TICK_MS);

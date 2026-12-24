@@ -10,6 +10,7 @@ const NAME_MS = 2000;
 interface Person {
 	anchor: number;
 	head: number;
+	said: string;
 	hue: number;
 	el: HTMLElement;
 	pin: Pin | null;
@@ -83,15 +84,25 @@ export function liveCarets() {
 			painted ||= person.anchor !== person.head;
 			drop(id, person);
 		}
-		for (const { id, user, name, at } of peers) {
+		for (const { id, user, name, at, said } of peers) {
 			if (!at) continue;
 			const [anchor, head] = at;
 			let person = people.get(id);
 			if (!person) {
 				const hue = avatarHue(user, name);
-				person = { anchor: -1, head: -1, hue, el: caret(name, hue), pin: null, timer: null };
+				person = {
+					anchor: -1,
+					head: -1,
+					said,
+					hue,
+					el: caret(name, hue),
+					pin: null,
+					timer: null
+				};
 				people.set(id, person);
 			}
+			if (person.pin && person.said === said) continue;
+			person.said = said;
 			if (person.pin && person.anchor === anchor && person.head === head) continue;
 			painted ||= person.anchor !== person.head || anchor !== head;
 			person.anchor = anchor;
