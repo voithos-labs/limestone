@@ -90,6 +90,8 @@ pub struct SourceRecord {
     pub accessed_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub synced: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -100,6 +102,7 @@ pub struct Source {
     pub created_at: DateTime<Utc>,
     pub accessed_at: DateTime<Utc>,
     pub synced: bool,
+    pub account: Option<String>,
     pub note_location: String,
     pub asset_location: String,
     pub ignore: Vec<String>,
@@ -115,6 +118,7 @@ impl Source {
             created_at: now,
             accessed_at: now,
             synced: false,
+            account: None,
         };
         Self::from_parts(record, SourceConfig::default())
     }
@@ -127,6 +131,7 @@ impl Source {
             created_at: record.created_at,
             accessed_at: record.accessed_at,
             synced: record.synced,
+            account: record.account,
             note_location: config.note_location,
             asset_location: config.asset_location,
             ignore: config.ignore,
@@ -141,6 +146,7 @@ impl Source {
             created_at: self.created_at,
             accessed_at: self.accessed_at,
             synced: self.synced,
+            account: self.account.clone(),
         }
     }
 
@@ -1041,7 +1047,7 @@ fn read_seeds(
     source_path: &Path,
     db_docs: &HashMap<String, (String, i64)>,
 ) -> HashMap<String, (String, i64)> {
-    let mut seeds: HashMap<String, (String, i64)> = HashMap::new();
+    let mut seeds: HashMap<String, (bool, i64, String)> = HashMap::new();
     for entry in fs::read_dir(docs_root(source_path))
         .into_iter()
         .flatten()
@@ -1054,14 +1060,101 @@ fn read_seeds(
         let Some(meta) = read_meta(&entry.path()) else {
             continue;
         };
-        let seed = seeds
-            .entry(meta.rel_path)
-            .or_insert((String::new(), i64::MIN));
-        if meta.created_at > seed.1 {
-            *seed = (id, meta.created_at);
+        let found = (!meta.sync.is_null(), meta.created_at, id);
+        let seed = seeds.entry(meta.rel_path).or_default();
+        if seed.2.is_empty() || found > *seed {
+            *seed = found;
         }
     }
     seeds
+        .into_iter()
+        .map(|(path, (_, created_at, id))| (path, (id, created_at)))
+        .collect()
+}
+
+pub async fn reroll_ids(
+    db: &SqlitePool,
+    root: &Path,
+    old: &str,
+    new: &str,
+) -> Result<HashMap<String, String>, Box<dyn std::error::Error + Send + Sync>> {
+    let mut ids: HashMap<String, String> =
+        sqlx::query_scalar("SELECT id FROM documents WHERE source_id = ?1")
+            .bind(old)
+            .fetch_all(db)
+            .await?
+            .into_iter()
+            .map(|id: String| (id, Uuid::new_v4().to_string()))
+            .collect();
+
+    let mut tx = db.begin().await?;
+    sqlx::raw_sql(
+        "PRAGMA defer_foreign_keys = ON;
+         CREATE TEMP TABLE reroll (old text primary key, new text not null);",
+    )
+    .execute(&mut *tx)
+    .await?;
+    for (from, to) in &ids {
+        sqlx::query("INSERT INTO reroll VALUES (?1, ?2)")
+            .bind(from)
+            .bind(to)
+            .execute(&mut *tx)
+            .await?;
+    }
+    for sql in [
+        "UPDATE sources SET id = ?2 WHERE id = ?1",
+        "UPDATE folders SET source_id = ?2, id = 'folder:' || ?2 || substr(id, length('folder:' || ?1) + 1),
+         parent_id = 'folder:' || ?2 || substr(parent_id, length('folder:' || ?1) + 1) WHERE source_id = ?1",
+        "UPDATE documents SET source_id = ?2, id = (SELECT new FROM reroll WHERE old = id),
+         folder_id = 'folder:' || ?2 || substr(folder_id, length('folder:' || ?1) + 1) WHERE source_id = ?1",
+    ] {
+        sqlx::query(sql).bind(old).bind(new).execute(&mut *tx).await?;
+    }
+    sqlx::raw_sql(
+        "UPDATE document_tags SET document_id = (SELECT new FROM reroll WHERE old = document_id)
+         WHERE document_id IN (SELECT old FROM reroll);
+         UPDATE asset_refs SET document_id = (SELECT new FROM reroll WHERE old = document_id)
+         WHERE document_id IN (SELECT old FROM reroll);
+         UPDATE documents_fts SET doc_id = (SELECT new FROM reroll WHERE old = doc_id)
+         WHERE doc_id IN (SELECT old FROM reroll);
+         UPDATE pdf_text_fts SET doc_id = (SELECT new FROM reroll WHERE old = doc_id)
+         WHERE doc_id IN (SELECT old FROM reroll);
+         DROP TABLE reroll;",
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    let mut moved = Vec::new();
+    for entry in fs::read_dir(docs_root(root))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let id = entry.file_name().to_string_lossy().into_owned();
+        if Uuid::parse_str(&id).is_err() {
+            continue;
+        }
+        let to = ids
+            .entry(id)
+            .or_insert_with(|| Uuid::new_v4().to_string())
+            .clone();
+        let (from, to) = (entry.path(), doc_dir(root, &to));
+        if let Err(e) = fs::rename(&from, &to) {
+            for (from, to) in moved {
+                let _ = fs::rename(to, from);
+            }
+            return Err(e.into());
+        }
+        moved.push((from, to));
+    }
+    if let Err(e) = tx.commit().await {
+        for (from, to) in moved {
+            let _ = fs::rename(to, from);
+        }
+        return Err(e.into());
+    }
+    ids.insert(old.to_string(), new.to_string());
+    Ok(ids)
 }
 
 pub async fn reconcile_source(
@@ -1156,11 +1249,31 @@ pub async fn reconcile_source(
     };
     let diff = diff_against_db(&db_entries, &fs_entries);
 
-    let seeds = if diff.new_paths.is_empty() {
+    let mut seeds = if diff.new_paths.is_empty() {
         HashMap::new()
     } else {
         read_seeds(source_path, &db_docs)
     };
+    if !seeds.is_empty() {
+        let elsewhere: HashSet<String> =
+            sqlx::query_scalar("SELECT id FROM documents WHERE source_id <> ?1")
+                .bind(source_id)
+                .fetch_all(db)
+                .await?
+                .into_iter()
+                .collect();
+        for (path, _) in &diff.new_paths {
+            let Some((id, _)) = seeds.get_mut(path).filter(|(id, _)| elsewhere.contains(id)) else {
+                continue;
+            };
+            let own = Uuid::new_v4().to_string();
+            if fs::rename(doc_dir(source_path, id), doc_dir(source_path, &own)).is_ok() {
+                *id = own;
+            } else {
+                seeds.remove(path);
+            }
+        }
+    }
     let covered = |path: &str| {
         renames.iter().any(|(from, to)| {
             [from, to].iter().any(|r| {
@@ -1632,5 +1745,134 @@ mod tests {
         assert_eq!(folder_parent_and_slug("a/b/c"), (Some("a/b"), "c"));
         assert_eq!(folder_id("src", ""), "folder:src:");
         assert_eq!(folder_id("src", "a/b"), "folder:src:a/b");
+    }
+
+    #[test]
+    fn a_synced_history_outranks_a_newer_leftover() {
+        let root = std::env::temp_dir().join(format!("limestone-seed-{}", Uuid::new_v4()));
+        let (synced, leftover) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+        for (id, created_at, sync) in [
+            (&synced, 1, serde_json::json!({ "rev": 3 })),
+            (&leftover, 2, serde_json::Value::Null),
+        ] {
+            fs::create_dir_all(doc_dir(&root, id)).unwrap();
+            let meta = crate::services::fs::DocMeta {
+                rel_path: "n.md".into(),
+                created_at,
+                sync,
+                ..Default::default()
+            };
+            crate::services::fs::write_meta(&doc_dir(&root, id), &meta).unwrap();
+        }
+        assert_eq!(read_seeds(&root, &HashMap::new())["n.md"], (synced, 1));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_copied_folder_indexes_beside_its_original() {
+        tauri::async_runtime::block_on(async {
+            let tmp = std::env::temp_dir().join(format!("limestone-copy-{}", Uuid::new_v4()));
+            let note = Uuid::new_v4().to_string();
+            let meta = crate::services::fs::DocMeta {
+                rel_path: "n.md".into(),
+                created_at: 1,
+                ..Default::default()
+            };
+            for side in ["a", "b"] {
+                fs::create_dir_all(doc_dir(&tmp.join(side), &note)).unwrap();
+                fs::write(tmp.join(side).join("n.md"), "text").unwrap();
+                crate::services::fs::write_meta(&doc_dir(&tmp.join(side), &note), &meta).unwrap();
+                fs::write(doc_dir(&tmp.join(side), &note).join("chunk"), side).unwrap();
+            }
+            let db = crate::create_pool(&tmp.join("index.db")).await.unwrap();
+            let mut ids = Vec::new();
+            for side in ["a", "b"] {
+                let source = Source::new(side.into(), tmp.join(side));
+                reconcile_source(&source, &db, &["md"], 512, &[])
+                    .await
+                    .unwrap();
+                let id: String =
+                    sqlx::query_scalar("SELECT id FROM documents WHERE source_id = ?1")
+                        .bind(source.id.to_string())
+                        .fetch_one(&db)
+                        .await
+                        .unwrap();
+                let chunk = doc_dir(&source.path, &id).join("chunk");
+                assert_eq!(fs::read_to_string(chunk).unwrap(), side);
+                ids.push(id);
+            }
+            assert_eq!(ids[0], note);
+            assert_ne!(ids[1], note);
+            assert!(!doc_dir(&tmp.join("b"), &note).exists());
+            db.close().await;
+            let _ = fs::remove_dir_all(&tmp);
+        });
+    }
+
+    #[test]
+    fn reroll_gives_every_row_and_folder_a_new_id() {
+        tauri::async_runtime::block_on(async {
+            let root = std::env::temp_dir().join(format!("limestone-reroll-{}", Uuid::new_v4()));
+            let note = Uuid::new_v4().to_string();
+            let gone = Uuid::new_v4().to_string();
+            fs::create_dir_all(doc_dir(&root, &note)).unwrap();
+            fs::write(doc_dir(&root, &note).join("chunk"), "h").unwrap();
+            let db = crate::create_pool(&root.join("index.db")).await.unwrap();
+            for sql in [
+            "INSERT INTO sources (id, title, path) VALUES ('a', 'a', '/a'), ('b', 'b', '/b')".into(),
+            "INSERT INTO folders (id, source_id, slug, parent_id) VALUES ('folder:a:', 'a', '', NULL), \
+             ('folder:a:x', 'a', 'x', 'folder:a:'), ('folder:b:', 'b', '', NULL)"
+                .into(),
+            format!(
+                "INSERT INTO documents (id, title, source_id, rel_path, folder_id, deleted_at) VALUES \
+                 ('{note}', 'n', 'a', 'x/n.md', 'folder:a:x', NULL), \
+                 ('{gone}', 'g', 'a', 'g.md', 'folder:a:', 5), ('other', 'o', 'b', 'o.md', 'folder:b:', NULL)"
+            ),
+            "INSERT INTO tags (id, slug) VALUES ('tag:t', 't')".into(),
+            format!("INSERT INTO document_tags VALUES ('{note}', 'tag:t')"),
+            format!("INSERT INTO asset_refs VALUES ('{note}', 'assets/i.png')"),
+            format!("INSERT INTO documents_fts (rowid, doc_id, body) VALUES (1, '{note}', 'hello')"),
+        ] {
+            sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&db).await.unwrap();
+        }
+
+            let ids = reroll_ids(&db, &root, "a", "c").await.unwrap();
+
+            let rows: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(
+                "SELECT id, source_id, folder_id, deleted_at FROM documents ORDER BY rel_path",
+            )
+            .fetch_all(&db)
+            .await
+            .unwrap();
+            assert_eq!(
+                rows,
+                vec![
+                    (ids[&gone].clone(), "c".into(), "folder:c:".into(), Some(5)),
+                    ("other".into(), "b".into(), "folder:b:".into(), None),
+                    (ids[&note].clone(), "c".into(), "folder:c:x".into(), None),
+                ]
+            );
+            let parent: String =
+                sqlx::query_scalar("SELECT parent_id FROM folders WHERE id = 'folder:c:x'")
+                    .fetch_one(&db)
+                    .await
+                    .unwrap();
+            assert_eq!(parent, "folder:c:");
+            for sql in [
+                "SELECT document_id FROM document_tags",
+                "SELECT document_id FROM asset_refs",
+                "SELECT doc_id FROM documents_fts WHERE documents_fts MATCH 'hello'",
+            ] {
+                let id: String = sqlx::query_scalar(sql).fetch_one(&db).await.unwrap();
+                assert_eq!(id, ids[&note]);
+            }
+            assert!(!doc_dir(&root, &note).exists());
+            assert_eq!(
+                fs::read(doc_dir(&root, &ids[&note]).join("chunk")).unwrap(),
+                b"h"
+            );
+            db.close().await;
+            let _ = fs::remove_dir_all(&root);
+        });
     }
 }

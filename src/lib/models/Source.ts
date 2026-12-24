@@ -11,6 +11,7 @@ export interface Source {
 	created_at: string;
 	accessed_at: string;
 	synced: boolean;
+	account?: string | null;
 	note_location: string;
 	asset_location: string;
 	ignore: string[];
@@ -30,6 +31,15 @@ export function defaultNoteDir(source: Pick<Source, 'note_location'>): string {
 	return source.note_location.replace(/^[\\/]+|[\\/]+$/g, '');
 }
 
+export function syncedTo(source: Source, account: string | null | undefined): boolean {
+	return source.synced && (!source.account || source.account === account);
+}
+
+function known(source: Source): Source {
+	paths.set(source.id, source.path);
+	return { ...source, synced: syncedTo(source, cloudStatus.me) };
+}
+
 const paths = new Map<string, string>();
 
 export function knownSourcePath(id: string): string | undefined {
@@ -39,14 +49,11 @@ export function knownSourcePath(id: string): string | undefined {
 export async function getSource(id: string): Promise<Source> {
 	const result = await invoke<Source | null>('get_source_by_id', { id });
 	if (!result) throw new Error(`Source not found: ${id}`);
-	paths.set(result.id, result.path);
-	return result;
+	return known(result);
 }
 
 export async function listSources(): Promise<Source[]> {
-	const sources = await invoke<Source[]>('get_sources');
-	for (const s of sources) paths.set(s.id, s.path);
-	return sources;
+	return (await invoke<Source[]>('get_sources')).map(known);
 }
 
 export async function externalSync(path: string): Promise<string | null> {

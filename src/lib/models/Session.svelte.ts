@@ -97,6 +97,11 @@ async function updateAppState(partial: Partial<AppState>): Promise<void> {
 	}
 }
 
+export async function rewriteAppState(rewrite: (text: string) => string): Promise<void> {
+	await updateAppState(JSON.parse(rewrite(JSON.stringify(await loadAppState()))));
+	await (await getAppStore()).save();
+}
+
 // ── Session ──────────────────────────────────────────────────────────────────────────
 
 class Session {

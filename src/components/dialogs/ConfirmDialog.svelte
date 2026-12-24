@@ -7,6 +7,8 @@
 		body,
 		action,
 		danger = false,
+		other,
+		onOther,
 		onConfirm
 	}: {
 		open: boolean;
@@ -14,6 +16,8 @@
 		body: string;
 		action: string;
 		danger?: boolean;
+		other?: string;
+		onOther?: () => unknown;
 		onConfirm: () => unknown;
 	} = $props();
 
@@ -23,11 +27,11 @@
 		node.focus();
 	}
 
-	async function confirm() {
+	async function confirm(run: () => unknown) {
 		if (busy) return;
 		busy = true;
 		try {
-			if ((await onConfirm()) !== false) open = false;
+			if ((await run()) !== false) open = false;
 		} finally {
 			busy = false;
 		}
@@ -58,7 +62,18 @@
 				<button class="btn" type="button" disabled={busy} onclick={() => (open = false)} use:focus>
 					Cancel
 				</button>
-				<button class="btn primary" class:danger type="button" disabled={busy} onclick={confirm}>
+				{#if other && onOther}
+					<button class="btn" type="button" disabled={busy} onclick={() => confirm(onOther)}>
+						{other}
+					</button>
+				{/if}
+				<button
+					class="btn primary"
+					class:danger
+					type="button"
+					disabled={busy}
+					onclick={() => confirm(onConfirm)}
+				>
 					{action}
 				</button>
 			</div>
