@@ -149,7 +149,7 @@
 		inputEl?.focus();
 		const added = people.find((g) => direct(g) && g.email.toLowerCase() === to);
 		if (added && !added.user_id)
-			notice = `${to} has no account yet. Let them know: it appears once they sign up with this address.`;
+			notice = `${to} has no account yet. If they sign up, this item will be shared.`;
 	}
 
 	function choose(p: Person) {
@@ -175,8 +175,9 @@
 	}
 
 	function onInputKey(e: KeyboardEvent) {
-		if (e.key === 'ArrowDown' && suggesting) {
+		if (e.key === 'ArrowDown' && suggestions.length) {
 			e.preventDefault();
+			typing = true;
 			picked = (picked + 1) % suggestions.length;
 		} else if (e.key === 'ArrowUp' && suggesting) {
 			e.preventDefault();
@@ -268,12 +269,12 @@
 								spellcheck="false"
 								bind:this={inputEl}
 								bind:value={draft}
-								oninput={() => {
-									typing = true;
+								oninput={(e) => {
+									typing = !!e.currentTarget.value.trim();
 									picked = -1;
 									error = '';
 								}}
-								onfocus={() => (typing = true)}
+								onfocus={() => (typing = !!email)}
 								onblur={() => (typing = false)}
 								onkeydown={onInputKey}
 								use:focus
