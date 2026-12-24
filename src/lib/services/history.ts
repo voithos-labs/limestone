@@ -73,7 +73,7 @@ function loadChunks(ref: DocRef): Promise<string[]> {
 function loadChain(actor: string, root: string, chunks: string[]): [Doc, boolean] {
 	let doc = Automerge.loadIncremental(Automerge.init<DocHistoryShape>({ actor }), genesis(root));
 	const rootHeads = Automerge.getHeads(doc).join();
-	for (const chunk of chunks) doc = Automerge.loadIncremental(doc, fromBase64(chunk));
+	[doc] = Automerge.applyChanges(doc, chunks.map(fromBase64));
 	return [doc, chunks.length === 0 || Automerge.getHeads(doc).join() !== rootHeads];
 }
 
@@ -138,6 +138,8 @@ const gens = new Map<string, number>();
 export function historyGen(docId: string): number {
 	return gens.get(docId) ?? 0;
 }
+
+const bodyFor = (shown: string, doc: Doc) => (shown === '\n' && doc.text === '' ? '' : shown);
 
 export interface LiveBody {
 	read(): string | null;
@@ -207,6 +209,21 @@ export interface BodyFile {
 	arrived?(mine: string, merged: string): Promise<void>;
 }
 
+const MAX_STEPS = 50;
+
+function stepsTo(doc: Doc, from: string[], text: string): string[] {
+	const patches = Automerge.diff(doc, from, Automerge.getHeads(doc));
+	if (patches.length > MAX_STEPS) return [doc.text];
+	const steps: string[] = [];
+	for (const patch of patches) {
+		const at = patch.path[1] as number;
+		if (patch.action === 'splice') text = text.slice(0, at) + patch.value + text.slice(at);
+		if (patch.action === 'del') text = text.slice(0, at) + text.slice(at + (patch.length ?? 1));
+		steps.push(text);
+	}
+	return [...steps, doc.text];
+}
+
 export async function landHistory(
 	ref: DocRef,
 	at: string[] | null,
@@ -215,11 +232,14 @@ export async function landHistory(
 ): Promise<{ heads: string[]; inStep: boolean }> {
 	const entry = await historyEntry(ref);
 	const run = entry.chain.then(async () => {
+		const arriving = await Promise.all(
+			remote.map(fromBase64).map(async (bytes) => ({ hash: await changeHash(bytes), bytes }))
+		);
 		const onDisk = await file.read();
 		const live = [...(liveBodies.get(ref.id) ?? [])];
 		const shown = live.map((l) => l.read()).find((b) => b !== null);
-		const body = shown ?? onDisk;
 		let doc = entry.doc;
+		const body = shown == null ? onDisk : bodyFor(shown, doc);
 		const appends: { hash: string; bytes: Uint8Array }[] = [];
 		const stale =
 			shown === undefined &&
@@ -227,19 +247,21 @@ export async function landHistory(
 			!!at?.length &&
 			Automerge.hasHeads(doc, at) &&
 			Automerge.view(doc, at).text === onDisk;
-		const arriving = remote.map(fromBase64);
 		const differs = body !== null && body !== doc.text && !stale;
 		const delivered =
 			differs &&
 			arriving.length > 0 &&
-			Automerge.applyChanges(Automerge.clone(doc), arriving)[0].text === body;
+			Automerge.applyChanges(
+				Automerge.clone(doc),
+				arriving.map((a) => a.bytes)
+			)[0].text === body;
 		if (differs && !delivered) {
 			doc = Automerge.change(doc, (d) => Automerge.updateText(d, ['text'], body));
 			const bytes = Automerge.getLastLocalChange(doc)!;
-			appends.push({ hash: await changeHash(bytes), bytes });
+			appends.push({ hash: Automerge.getHeads(doc)[0], bytes });
 		}
-		for (const bytes of arriving) {
-			const hash = await changeHash(bytes);
+		const base = Automerge.getHeads(doc);
+		for (const { hash, bytes } of arriving) {
 			if (Automerge.hasHeads(doc, [hash])) continue;
 			appends.push({ hash, bytes });
 			[doc] = Automerge.applyChanges(doc, [bytes]);
@@ -247,9 +269,9 @@ export async function landHistory(
 		const merged = doc.text;
 		const mine = delivered ? entry.doc.text : (body ?? '');
 		const moved = body !== null && merged !== body;
+		if (moved) gens.set(ref.id, historyGen(ref.id) + 1);
 		if (moved && shown !== undefined) {
-			gens.set(ref.id, historyGen(ref.id) + 1);
-			for (const l of live) l.write(merged);
+			for (const step of stepsTo(doc, base, body)) for (const l of live) l.write(step);
 		}
 		entry.doc = doc;
 		try {
@@ -264,6 +286,48 @@ export async function landHistory(
 	});
 	entry.chain = run.catch(() => {});
 	return run;
+}
+
+export type Place = [string, string];
+
+const HIGH_SURROGATE = /[\uD800-\uDBFF]/;
+
+function cursorAt(doc: Doc, at: number): string {
+	return at <= 0 ? '' : Automerge.getCursor(doc, ['text'], at - 1, 'before');
+}
+
+function placeOf(doc: Doc, cursor: string): number | null {
+	if (!cursor) return 0;
+	try {
+		const at = Automerge.getCursorPosition(doc, ['text'], cursor);
+		return Math.min(doc.text.length, at + (HIGH_SURROGATE.test(doc.text[at] ?? '') ? 2 : 1));
+	} catch {
+		return null;
+	}
+}
+
+export async function livePlace(
+	ref: DocRef,
+	text: string,
+	[anchor, head]: [number, number]
+): Promise<Place | null> {
+	const doc = await historyDoc(ref);
+	if (bodyFor(text, doc) !== doc.text) return null;
+	return [cursorAt(doc, anchor), cursorAt(doc, head)];
+}
+
+export async function livePlaces(
+	ref: DocRef,
+	places: (Place | null)[]
+): Promise<{ text: string; places: ([number, number] | null)[] }> {
+	const doc = await historyDoc(ref);
+	return {
+		text: doc.text,
+		places: places.map((place) => {
+			const [anchor, head] = (place ?? []).map((cursor) => placeOf(doc, cursor));
+			return anchor == null || head == null ? null : [anchor, head];
+		})
+	};
 }
 
 export async function dropUnpushed(ref: DocRef, pushed: string[], file: BodyFile): Promise<void> {
@@ -421,6 +485,13 @@ export async function lastHistoryText(ref: DocRef): Promise<string | null> {
 export async function settleHistory(docId: string): Promise<void> {
 	const entry = entries.get(docId);
 	if (entry) await settled(entry);
+}
+
+export async function afterHistory(ref: DocRef, fn: () => Promise<void>): Promise<void> {
+	const entry = await historyEntry(ref);
+	const run = entry.chain.then(fn);
+	entry.chain = run.catch(() => {});
+	await run;
 }
 
 export async function retargetHistory(docId: string, newSourceId: string): Promise<void> {

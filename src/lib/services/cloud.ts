@@ -14,7 +14,8 @@ import {
 	releaseHistory,
 	unpushedHistory,
 	type BodyFile,
-	type DocRef
+	type DocRef,
+	type Place
 } from '#lib/services/history.js';
 import {
 	createSource,
@@ -107,10 +108,10 @@ type Saved = SyncState & Partial<At> & { refs?: string[] };
 
 const SYNC_DEBOUNCE_MS = 1000; // fuck w this for live, I think around 100ms is what google docs uses
 const SYNC_ALONE_MS = 5000;
-const SYNC_LIVE_MS = 100;
+const SYNC_LIVE_MS = 50;
 const SYNC_DEEP_POLLS = 5;
 const SYNC_POLL_MS = 60_000; // backup poll rate
-const LIVE_RETRY_MS = 10_000;
+const LIVE_RETRY_MS = 2_000;
 const REQUEST_MS = 60_000;
 const CLIENT = crypto.randomUUID(); // session id
 
@@ -1350,6 +1351,11 @@ export function requestSync(sourceId: string, edit = false): void {
 	schedule(sourceId, edit ? wait : SYNC_DEBOUNCE_MS);
 }
 
+export function syncEdit(sourceId: string, docId: string): void {
+	stores.get(sourceId)?.grown.add(docId);
+	requestSync(sourceId, true);
+}
+
 async function requestAll(deep = true): Promise<void> {
 	const cloud = await cloudConfig();
 	for (const store of stores.values()) {
@@ -2438,10 +2444,33 @@ let heard = false;
 let together = false;
 const strangers = new Set<string>();
 
+interface LiveListener {
+	up(): void;
+	down(): void;
+	hear(message: LiveMessage): void;
+}
+
+export interface LiveMessage {
+	here?: { doc: string; id: string; user: string; name: string; at: Place | null };
+	away?: { doc: string; id: string };
+}
+
+let liveListener: LiveListener | null = null;
+
+export function onLive(listener: LiveListener): void {
+	liveListener = listener;
+	if (heard) listener.up();
+}
+
+export function sayLive(message: object): void {
+	if (heard) socket?.send(JSON.stringify(message));
+}
+
 function hangUp(): void {
 	const ws = socket;
 	socket = null;
 	heard = together = false;
+	liveListener?.down();
 	ws?.close();
 }
 
@@ -2452,9 +2481,12 @@ async function listen(): Promise<void> {
 	socket = ws;
 	ws.onopen = () => ws.send(cloud.token);
 	ws.onmessage = (e) => {
-		const { ready, devices, source, assets, account, cursors, changes } = JSON.parse(e.data);
+		const message = JSON.parse(e.data);
+		if (message.here || message.away) return liveListener?.hear(message);
+		const { ready, devices, source, assets, account, cursors, changes } = message;
 		if (ready) {
 			heard = true;
+			liveListener?.up();
 			return void requestAll();
 		}
 		if (devices) {
@@ -2477,6 +2509,7 @@ async function listen(): Promise<void> {
 		if (socket !== ws) return;
 		socket = null;
 		heard = together = false;
+		liveListener?.down();
 		if (live) setTimeout(() => void listen(), LIVE_RETRY_MS);
 	};
 }
