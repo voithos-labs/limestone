@@ -47,16 +47,12 @@
 
 	const header = $derived(settings.get<string>('home.header') ?? 'date');
 	let homeEl: HTMLElement | null = $state(null);
-	let homeWidth = $state(0);
-	let homeHeight = $state(0);
 	const cover = new PageCover(
 		untrack(() => settings),
 		'home',
 		{
 			root: () => homeEl,
-			text: () => '.masthead .hero, .masthead .cat',
-			contrast: () => (header === 'clock' ? 3.5 : 4.5),
-			layout: () => [homeWidth, homeHeight, header]
+			contrast: () => (header === 'none' ? null : header === 'clock' ? 3.5 : 4.5)
 		}
 	);
 
@@ -135,8 +131,6 @@
 	class:full={cover.full}
 	class:adjusting={cover.adjusting}
 	bind:this={homeEl}
-	bind:clientWidth={homeWidth}
-	bind:clientHeight={homeHeight}
 	role="presentation"
 	onpointermove={(e) => cover.track(e)}
 	onpointerleave={() => (cover.nearTop = false)}

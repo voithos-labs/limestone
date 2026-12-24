@@ -6,12 +6,25 @@ import { globalCoverUrl } from '#lib/services/assets.js';
 import { readInk } from '#lib/util/coverInk.js';
 
 const COVER_HEIGHT = 198;
+const SIZES = [
+	[1000, 800],
+	[600, 800],
+	[1600, 1000],
+	[2400, 1300]
+];
+const TEXT = { top: 50, height: 130 };
+
+interface Tint {
+	ink: string;
+	toolInk: string;
+	dim: number;
+}
+
+const tints = new Map<string, Tint>();
 
 interface PageCoverOptions {
 	root: () => HTMLElement | null;
-	text: () => string;
-	contrast: () => number;
-	layout: () => unknown;
+	contrast: () => number | null;
 }
 
 export class PageCover {
@@ -32,9 +45,10 @@ export class PageCover {
 		this.page = page;
 		this.options = options;
 		$effect(() => {
-			options.layout();
-			void this.full;
-			this.read();
+			const tint = this.read();
+			this.ink = tint?.ink ?? '';
+			this.toolInk = tint?.toolInk ?? '';
+			this.dim = tint?.dim ?? 0;
 		});
 	}
 
@@ -87,41 +101,37 @@ export class PageCover {
 			.catch((e) => reportError(e, "That couldn't be saved."));
 	}
 
-	private read(): void {
-		const { x, y, z } = this.spec;
+	private read(): Tint | undefined {
 		const root = this.options.root();
+		if (!root || !this.url) return;
+		const { x, y, z } = this.spec;
 		const contrast = this.options.contrast();
-		if (!this.probe) {
-			this.ink = '';
-			this.dim = 0;
-			this.toolInk = '';
-			return;
-		}
-		const box = root?.querySelector('.banner')?.getBoundingClientRect();
-		const tools = root?.querySelector('.tools')?.getBoundingClientRect();
-		if (!root || !box || !tools) return;
-		const parts = [...root.querySelectorAll(this.options.text())]
-			.map((el) => el.getBoundingClientRect())
-			.filter((b) => b.width);
 		const surface = getComputedStyle(root).getPropertyValue('--color-surface');
-		const corner = readInk(this.probe, box, tools, x, y, z, 3, surface).best;
-		if (!parts.length) {
-			this.ink = '';
-			this.dim = 0;
-			this.toolInk = corner;
-			return;
-		}
-		const left = Math.min(...parts.map((b) => b.left));
-		const top = Math.min(...parts.map((b) => b.top));
-		const text = new DOMRect(
-			left,
-			top,
-			Math.max(...parts.map((b) => b.right)) - left,
-			Math.max(...parts.map((b) => b.bottom)) - top
-		);
-		const read = readInk(this.probe, box, text, x, y, z, contrast, surface);
-		this.ink = read.ink;
-		this.dim = read.dim;
-		this.toolInk = read.dim ? read.ink : corner;
+		const key = [this.url, x, y, z, this.full, contrast, surface].join(' ');
+		const known = tints.get(key);
+		const img = this.probe;
+		if (known || !img) return known;
+		const read = (w: number, h: number, part: DOMRect, against: number) =>
+			readInk(
+				img,
+				new DOMRect(0, 0, w, this.full ? h : COVER_HEIGHT),
+				part,
+				x,
+				y,
+				z,
+				against,
+				surface
+			);
+		const [w, h] = SIZES[0];
+		const corner = read(w, h, new DOMRect(w - 130, 8, 120, 34), 3).best;
+		const text =
+			contrast === null
+				? { ink: '', dim: 0 }
+				: SIZES.map(([w, h]) =>
+						read(w, h, new DOMRect(0, TEXT.top, w, TEXT.height), contrast)
+					).reduce((a, b) => (b.dim > a.dim ? b : a));
+		const tint = { ink: text.ink, toolInk: text.dim ? text.ink : corner, dim: text.dim };
+		tints.set(key, tint);
+		return tint;
 	}
 }

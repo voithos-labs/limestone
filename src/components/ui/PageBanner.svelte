@@ -36,7 +36,6 @@
 		position: absolute;
 		inset: 0;
 		background: rgba(0, 0, 0, var(--dim, 0));
-		transition: background-color 200ms ease;
 		pointer-events: none;
 	}
 </style>

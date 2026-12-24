@@ -113,7 +113,6 @@
 	const showSuggestions = $derived(settings.get<boolean>('today.suggestions') ?? true);
 	let pageEl: HTMLElement | null = $state(null);
 	let pageWidth = $state(0);
-	let pageHeight = $state(0);
 	const narrow = $derived(pageWidth > 0 && pageWidth < NARROW);
 
 	const view = View.create('Today');
@@ -238,6 +237,15 @@
 			.slice(0, MAX_SUGGESTIONS)
 			.map((s) => s.row)
 	);
+	const order = $derived(
+		new Map([...groups.flat(), ...suggestions].map((r, i) => [r.id, Math.min(i * 8, 90)]))
+	);
+	let opening = $state(true);
+	$effect(() => {
+		if (!loaded || (showNote && !noteTab)) return;
+		const timer = setTimeout(() => (opening = false), 300);
+		return () => clearTimeout(timer);
+	});
 
 	function away(day: string): number | null {
 		const d = parseDay(day);
@@ -445,9 +453,7 @@
 		'today',
 		{
 			root: () => pageEl,
-			text: () => 'h1 .date, .cat',
-			contrast: () => 4.5,
-			layout: () => [pageWidth, pageHeight, showNote, weekday, date]
+			contrast: () => 4.5
 		}
 	);
 
@@ -506,7 +512,6 @@
 	style:--ink={cover.ink || null}
 	bind:this={pageEl}
 	bind:clientWidth={pageWidth}
-	bind:clientHeight={pageHeight}
 	role="presentation"
 	onpointermove={(e) => cover.track(e)}
 	onpointerleave={() => (cover.nearTop = false)}
@@ -572,7 +577,7 @@
 				</button>
 			</div>
 
-			<div class="list">
+			<div class="list" class:opening>
 				{#each groups as group (group[0]?.id)}
 					<div class="group">
 						{#each group as row (row.id)}
@@ -584,6 +589,7 @@
 								class="row"
 								class:done={checked}
 								data-id={row.id}
+								style:--in-delay="{order.get(row.id)}ms"
 								role="group"
 								oncontextmenu={(e) => editors?.menu(e, row.id)}
 							>
@@ -651,6 +657,7 @@
 							class="row suggestion"
 							type="button"
 							data-id={row.id}
+							style:--in-delay="{order.get(row.id)}ms"
 							title="Add to today"
 							onclick={(e) => {
 								const how = openHow(e);
@@ -669,6 +676,7 @@
 			{#if showNote}
 				<div
 					class="note"
+					class:opening={opening && !!noteTab}
 					role="presentation"
 					bind:this={noteEl}
 					onclick={onNoteClick}
@@ -875,6 +883,15 @@
 		line-height: 44px;
 		color: var(--color-ui-dulled);
 		white-space: nowrap;
+		animation:
+			row-in 420ms ease backwards,
+			date-rise 420ms cubic-bezier(0.2, 0.7, 0.3, 1) backwards;
+	}
+
+	@keyframes date-rise {
+		from {
+			transform: translateY(5px);
+		}
 	}
 
 	h1 b {
@@ -974,6 +991,19 @@
 		margin: 0 -10px;
 		border-radius: 8px;
 		font-size: 14px;
+	}
+
+	.list.opening h2,
+	.list.opening .row,
+	.note.opening {
+		animation: row-in 140ms ease both;
+		animation-delay: var(--in-delay, 0ms);
+	}
+
+	@keyframes row-in {
+		from {
+			opacity: 0;
+		}
 	}
 
 	.row:hover,
