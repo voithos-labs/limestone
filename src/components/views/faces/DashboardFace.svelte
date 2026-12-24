@@ -746,29 +746,27 @@
 		line-clamp: 8;
 	}
 
-	@container (max-width: 860px) {
-		.dash,
-		.dash.feed {
-			grid-template-columns: minmax(0, var(--row-width));
-			justify-content: center;
-			gap: 20px;
-		}
+	:global(:where([data-narrow~='860'])) .dash,
+	:global(:where([data-narrow~='860'])) .dash.feed {
+		grid-template-columns: minmax(0, var(--row-width));
+		justify-content: center;
+		gap: 20px;
+	}
 
-		.side {
-			position: static;
-			margin-bottom: 0;
-			order: -1;
-			gap: 16px;
-			max-height: none;
-			padding-top: 0;
-		}
+	:global(:where([data-narrow~='860'])) .side {
+		position: static;
+		margin-bottom: 0;
+		order: -1;
+		gap: 16px;
+		max-height: none;
+		padding-top: 0;
+	}
 
-		.side .todo :global(.row:not(.new):nth-child(n + 4)) {
-			display: none;
-		}
+	:global(:where([data-narrow~='860'])) .side .todo :global(.row:not(.new):nth-child(n + 4)) {
+		display: none;
+	}
 
-		.side .about {
-			display: none;
-		}
+	:global(:where([data-narrow~='860'])) .side .about {
+		display: none;
 	}
 </style>

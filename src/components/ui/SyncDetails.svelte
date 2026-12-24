@@ -42,7 +42,9 @@
 	};
 
 	const sync = $derived(cloudStatus.summary(sourceId));
-	const entry = $derived(cloudStatus.synced.has(sourceId) ? cloudStatus.sources.get(sourceId) : undefined);
+	const entry = $derived(
+		cloudStatus.synced.has(sourceId) ? cloudStatus.sources.get(sourceId) : undefined
+	);
 	const share = $derived(cloudStatus.shares.get(sourceId));
 
 	const reason = $derived.by(() => {
@@ -77,7 +79,8 @@
 	const rows = $derived.by(() => {
 		const out: { label: string; value: string; warn?: boolean }[] = [];
 		if (entry) out.push({ label: 'Last synced', value: entry.at ? when(entry.at) : 'Not yet' });
-		if (notes) out.push({ label: 'Notes', value: notes, warn: !!entry?.at && entry.stuck.length > 0 });
+		if (notes)
+			out.push({ label: 'Notes', value: notes, warn: !!entry?.at && entry.stuck.length > 0 });
 		if (entry?.at) {
 			const blocked = entry.blocked.length;
 			out.push({
@@ -94,7 +97,11 @@
 {#snippet details()}
 	<div class="sync-card">
 		<div class="head">
-			<span class="badge" class:good={sync.kind === 'synced'} class:warn={sync.kind === 'attention'}>
+			<span
+				class="badge"
+				class:good={sync.kind === 'synced'}
+				class:warn={sync.kind === 'attention'}
+			>
 				<SyncMark {sourceId} size={15} cloud />
 			</span>
 			<div class="head-text">

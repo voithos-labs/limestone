@@ -296,12 +296,13 @@ function hexMix(hex: string, other: string, weight: number): string {
 	return '#' + mixed.map((v) => v.toString(16).padStart(2, '0')).join('');
 }
 
+function rgbChannels(hex: string): string {
+	return hexAlpha(hex, 1).slice(5, -3).replaceAll(',', '');
+}
+
 function setAccentTints(root: HTMLElement, accent: string, contrast: string) {
 	if (!HEX_RE.test(accent)) return;
-	root.style.setProperty(
-		'--color-accent-rgb',
-		hexAlpha(accent, 1).slice(5, -3).replaceAll(',', '')
-	);
+	root.style.setProperty('--color-accent-rgb', rgbChannels(accent));
 	root.style.setProperty('--accent-a9', hexAlpha(accent, 0.09));
 	root.style.setProperty('--accent-a14', hexAlpha(accent, 0.14));
 	root.style.setProperty('--accent-a22', hexAlpha(accent, 0.22));
@@ -386,6 +387,10 @@ export function applyTheme(theme: Theme) {
 		root.style.setProperty('--error-bg', hexAlpha(error, theme.type === 'dark' ? 0.13 : 0.09));
 		root.style.setProperty('--error-a18', hexAlpha(error, 0.18));
 	}
+	const text = theme.variables['color-text-primary'];
+	if (text && HEX_RE.test(text))
+		root.style.setProperty('--color-text-primary-rgb', rgbChannels(text));
+	else root.style.removeProperty('--color-text-primary-rgb');
 	const muted = theme.variables['color-ui-muted'];
 	if (muted && HEX_RE.test(muted)) root.style.setProperty('--ui-muted-a55', hexAlpha(muted, 0.55));
 	root.style.setProperty('--font-ui', theme.fontFamily ?? DEFAULT_FONT);

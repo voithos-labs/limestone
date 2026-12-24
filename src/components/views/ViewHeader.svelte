@@ -1283,14 +1283,12 @@
 		margin-inline: var(--edge) 24px;
 	}
 
-	@container (max-width: 860px) {
-		.one-note.sided {
-			--main: var(--row-width);
-			--edge: calc((100% - min(var(--row-width), 100% - 48px)) / 2);
-			justify-content: flex-start;
-			width: auto;
-			margin-inline: var(--edge) 24px;
-		}
+	:global(:where([data-narrow~='860'])) .one-note.sided {
+		--main: var(--row-width);
+		--edge: calc((100% - min(var(--row-width), 100% - 48px)) / 2);
+		justify-content: flex-start;
+		width: auto;
+		margin-inline: var(--edge) 24px;
 	}
 
 	.one-note > * {
@@ -1413,10 +1411,8 @@
 		color: var(--color-text-primary);
 	}
 
-	@container (max-width: 560px) {
-		.place-action span {
-			display: none;
-		}
+	:global(:where([data-narrow~='560'])) .place-action span {
+		display: none;
 	}
 
 	.place-tab {
@@ -1465,10 +1461,10 @@
 		--color-text-secondary: var(--bar-ink);
 		--color-ui-muted: var(--bar-ink);
 		--color-accent: var(--bar-ink);
-		--color-border: color-mix(in srgb, var(--bar-ink) 35%, transparent);
-		--chip-bg: color-mix(in srgb, var(--bar-ink) 12%, transparent);
-		--chip-bg-hover: color-mix(in srgb, var(--bar-ink) 20%, transparent);
-		--accent-a14: color-mix(in srgb, var(--bar-ink) 20%, transparent);
+		--color-border: rgb(var(--bar-ink-rgb) / 0.35);
+		--chip-bg: rgb(var(--bar-ink-rgb) / 0.12);
+		--chip-bg-hover: rgb(var(--bar-ink-rgb) / 0.2);
+		--accent-a14: rgb(var(--bar-ink-rgb) / 0.2);
 	}
 	.one.covered:not(.docked) .one-faces :global(:is(.face-pill.on:not(.plus), .face-switch)) {
 		--color-text-primary: var(--solid-text);

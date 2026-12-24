@@ -25,6 +25,8 @@
 		onAddSource: () => void;
 	} = $props();
 
+	const BREAKPOINTS = [1040, 860, 680, 560];
+
 	const tab = $derived(editor.focusedTab);
 	const active = $derived(session.active === editor);
 	const railed = $derived(
@@ -47,6 +49,7 @@
 			node.style.setProperty('--pane-left', `${r.left}px`);
 			node.style.setProperty('--pane-width', `${r.width}px`);
 			node.style.setProperty('--pane-height', `${r.height}px`);
+			node.dataset.narrow = BREAKPOINTS.filter((w) => r.width <= w).join(' ');
 		});
 		observer.observe(node);
 		return () => observer.disconnect();

@@ -519,38 +519,36 @@
 		right: 3px;
 	}
 
-	@container (max-width: 860px) {
-		.folders.list {
-			display: grid;
-			grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-			gap: 8px;
-		}
+	:global(:where([data-narrow~='860'])) .folders.list {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+		gap: 8px;
+	}
 
-		.list .folder {
-			height: 36px;
-			padding: 0 5px 0 11px;
-			border-radius: 8px;
-			background: var(--chip-bg);
-		}
+	:global(:where([data-narrow~='860'])) .list .folder {
+		height: 36px;
+		padding: 0 5px 0 11px;
+		border-radius: 8px;
+		background: var(--chip-bg);
+	}
 
-		.list .folder:is(:hover, :focus-visible, .over) {
-			background: var(--chip-bg-hover);
-		}
+	:global(:where([data-narrow~='860'])) .list .folder:is(:hover, :focus-visible, .over) {
+		background: var(--chip-bg-hover);
+	}
 
-		.list .name {
-			display: block;
-		}
+	:global(:where([data-narrow~='860'])) .list .name {
+		display: block;
+	}
 
-		.list .count,
-		.list .folder:is(:hover, :focus-within) .count {
-			margin-left: 6px;
-			font-size: 11px;
-			opacity: 1;
-		}
+	:global(:where([data-narrow~='860'])) .list .count,
+	:global(:where([data-narrow~='860'])) .list .folder:is(:hover, :focus-within) .count {
+		margin-left: 6px;
+		font-size: 11px;
+		opacity: 1;
+	}
 
-		.list .more {
-			position: static;
-		}
+	:global(:where([data-narrow~='860'])) .list .more {
+		position: static;
 	}
 
 	.folder.card {

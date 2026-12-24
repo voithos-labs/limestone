@@ -802,7 +802,7 @@
 	.card-preview span {
 		height: 7px;
 		border-radius: 4px;
-		background: color-mix(in srgb, var(--color-text-primary) 12%, transparent);
+		background: rgb(var(--color-text-primary-rgb) / 0.12);
 	}
 
 	.card-preview .short {

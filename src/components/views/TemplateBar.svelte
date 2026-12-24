@@ -50,7 +50,6 @@
 
 <style>
 	.dock {
-		container-type: inline-size;
 		position: absolute;
 		right: 0;
 		bottom: 20px;
@@ -119,9 +118,7 @@
 		filter: brightness(1.08);
 	}
 
-	@container (max-width: 680px) {
-		.label {
-			display: none;
-		}
+	:global(:where([data-narrow~='680'])) .label {
+		display: none;
 	}
 </style>

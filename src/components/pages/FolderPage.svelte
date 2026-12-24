@@ -734,7 +734,6 @@
 	}
 
 	.body {
-		container-type: inline-size;
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
@@ -770,25 +769,25 @@
 		flex-direction: column;
 	}
 
-	@container (max-width: 1040px) {
-		.column > :global(.list-face) {
-			margin-right: 38px;
-		}
+	:global(:where([data-narrow~='1040'])) .column > :global(.list-face) {
+		margin-right: 38px;
+	}
 
-		.column > :global(.list-face .row:is(.row, :hover, :focus)) {
-			margin-right: -24px;
-			padding-right: 24px;
-			border-radius: 8px;
-		}
+	:global(:where([data-narrow~='1040']))
+		.column
+		> :global(.list-face .row:is(.row, :hover, :focus)) {
+		margin-right: -24px;
+		padding-right: 24px;
+		border-radius: 8px;
+	}
 
-		.column > :global(.list-face .row::before) {
-			display: none;
-		}
+	:global(:where([data-narrow~='1040'])) .column > :global(.list-face .row::before) {
+		display: none;
+	}
 
-		.column > :global(.list-face .row-btn) {
-			left: calc(100% - 24px);
-			width: 24px;
-		}
+	:global(:where([data-narrow~='1040'])) .column > :global(.list-face .row-btn) {
+		left: calc(100% - 24px);
+		width: 24px;
 	}
 
 	.strip {

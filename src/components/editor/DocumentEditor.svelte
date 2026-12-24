@@ -1463,11 +1463,11 @@
 		from,
 		to {
 			border-color: transparent;
-			background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
+			background: rgb(var(--color-text-primary-rgb) / 0.05);
 		}
 		50% {
 			border-color: transparent;
-			background: color-mix(in srgb, var(--color-text-primary) 11%, transparent);
+			background: rgb(var(--color-text-primary-rgb) / 0.11);
 		}
 	}
 

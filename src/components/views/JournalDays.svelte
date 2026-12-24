@@ -539,7 +539,7 @@
 		left: -4px;
 		width: 1px;
 		height: 18px;
-		background: color-mix(in srgb, var(--color-text-primary) 16%, transparent);
+		background: rgb(var(--color-text-primary-rgb) / 0.16);
 		pointer-events: none;
 	}
 
@@ -588,7 +588,7 @@
 		border: none;
 		border-radius: 18px;
 		outline: none;
-		background: color-mix(in srgb, var(--color-accent) 20%, transparent);
+		background: rgb(var(--color-accent-rgb) / 0.2);
 		font: inherit;
 		font-size: 13.5px;
 		font-weight: 600;
@@ -600,7 +600,7 @@
 	}
 
 	.now:hover {
-		background: color-mix(in srgb, var(--color-accent) 30%, transparent);
+		background: rgb(var(--color-accent-rgb) / 0.3);
 	}
 
 	.now.selected {

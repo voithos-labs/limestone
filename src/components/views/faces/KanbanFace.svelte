@@ -1119,14 +1119,8 @@
 	/* the board sits in the page's column like any face, but once the pane is wider than the
 	   column it may grow out past the header on both sides, up to the pane's own padding */
 	.board-wrap {
-		--ext: 0px;
+		--ext: max(0px, (var(--pane-width, 100vw) - var(--view-max-width, 1000px)) / 2 + 24px);
 		margin: 0 calc(24px - var(--ext));
-	}
-
-	@supports (width: 1cqw) {
-		.board-wrap {
-			--ext: max(0px, (100cqw - var(--view-max-width, 1000px)) / 2 + 24px);
-		}
 	}
 
 	.board-wrap.tight {
@@ -1369,8 +1363,8 @@
 	}
 
 	.col.tag-c0 {
-		--fill: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
-		--thumb: color-mix(in srgb, var(--color-text-primary) 24%, transparent);
+		--fill: rgb(var(--color-text-primary-rgb) / 0.06);
+		--thumb: rgb(var(--color-text-primary-rgb) / 0.24);
 	}
 
 	.col .col-body :global(.card) {

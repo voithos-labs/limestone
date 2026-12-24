@@ -24,6 +24,7 @@ input[type='number']::-webkit-outer-spin-button {
 	--color-border: #d0d0d0;
 
 	--color-text-primary: #1a1c1d;
+	--color-text-primary-rgb: 26 28 29;
 	--color-text-secondary: #333333;
 
 	--color-ui-dulled: #a4a4a4;
@@ -39,11 +40,8 @@ input[type='number']::-webkit-outer-spin-button {
 	/* a project page's column until the setting lands; documents read at --page-max-width */
 	--page-max-width: 750px;
 	--view-max-width: 1000px;
-	--page-width: min(var(--view-max-width) - 48px, 100cqw - 48px);
 	--feed-width: 600px;
-	--row-width: min(var(--page-max-width) - 48px, var(--page-width));
 	--side-gap: 36px;
-	--side-width: clamp(250px, var(--page-width) - var(--feed-width) - var(--side-gap), 360px);
 	--nav-bar-height: 42px;
 	--font-mono: 'JetBrains Mono', ui-monospace, monospace;
 
@@ -76,7 +74,14 @@ input[type='number']::-webkit-outer-spin-button {
 	--focus-border: var(--color-ui-muted);
 }
 
+.content-area {
+	--page-width: min(var(--view-max-width) - 48px, var(--pane-width, 100vw) - 48px);
+	--row-width: min(var(--page-max-width) - 48px, var(--page-width));
+	--side-width: clamp(250px, var(--page-width) - var(--feed-width) - var(--side-gap), 360px);
+}
+
 :root[data-theme-type='dark'] {
+	--color-text-primary-rgb: 237 237 237;
 	--tag-bg-l: 26%;
 	--tag-fg-l: 82%;
 	--focus-ring: rgba(255, 255, 255, 0.34);

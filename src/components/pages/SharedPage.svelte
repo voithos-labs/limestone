@@ -430,7 +430,6 @@
 <style>
 	.shared-page {
 		position: relative;
-		container-type: inline-size;
 		display: flex;
 		flex-direction: column;
 		height: 100%;
@@ -450,7 +449,7 @@
 		display: flex;
 		align-items: center;
 		gap: 9px;
-		width: min(var(--page-max-width) - 48px, 100cqw - 48px);
+		width: min(var(--page-max-width) - 48px, 100% - 48px);
 		height: 100%;
 		margin: 0 auto;
 	}
@@ -530,7 +529,7 @@
 	}
 
 	.inner {
-		width: min(var(--page-max-width) - 48px, 100cqw - 48px);
+		width: min(var(--page-max-width) - 48px, 100% - 48px);
 		margin: 0 auto;
 		padding: 28px 0 72px;
 	}

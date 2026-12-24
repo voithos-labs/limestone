@@ -193,6 +193,7 @@
 	// ── Settings search ───────────────────────────────────────────────────────
 	let searchQuery = $state('');
 	let headerWidth = $state(0);
+	let bookWidths: Record<string, number> = $state({});
 	let isSearching = $derived(searchQuery.trim().length > 0);
 
 	function matchesQuery(haystack: string): boolean {
@@ -1918,6 +1919,8 @@
 									<button
 										class="book"
 										class:synced={b.synced}
+										class:slim={bookWidths[b.source.id] <= 44}
+										bind:clientWidth={bookWidths[b.source.id]}
 										type="button"
 										style:flex-grow={b.count}
 										style:--shade={b.shade}
@@ -2507,7 +2510,6 @@
 <style>
 	.settings-page {
 		position: relative;
-		container-type: inline-size;
 		display: flex;
 		flex-direction: column;
 		height: 100%;
@@ -3420,11 +3422,9 @@
 		margin-top: 10px;
 	}
 
-	@container (max-width: 860px) {
-		.account {
-			grid-template-columns: minmax(0, 1fr);
-			gap: 34px;
-		}
+	:global(:where([data-narrow~='860'])) .account {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 34px;
 	}
 
 	/* ── Accent ── */
@@ -3532,8 +3532,7 @@
 		border: 0;
 		border-radius: 6px;
 		overflow: hidden;
-		container-type: inline-size;
-		background: color-mix(in srgb, var(--color-text-primary) 15%, transparent);
+		background: rgb(var(--color-text-primary-rgb) / 0.15);
 		font-family: var(--font-ui);
 		font-size: 11.5px;
 		font-weight: 500;
@@ -3561,10 +3560,8 @@
 		white-space: nowrap;
 	}
 
-	@container (max-width: 44px) {
-		.book-name {
-			visibility: hidden;
-		}
+	.book.slim .book-name {
+		visibility: hidden;
 	}
 
 	.book-stuck {

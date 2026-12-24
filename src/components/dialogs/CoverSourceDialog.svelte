@@ -211,16 +211,16 @@
 	@keyframes breathe {
 		from,
 		to {
-			background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
+			background: rgb(var(--color-text-primary-rgb) / 0.05);
 		}
 		50% {
-			background: color-mix(in srgb, var(--color-text-primary) 11%, transparent);
+			background: rgb(var(--color-text-primary-rgb) / 0.11);
 		}
 	}
 
 	@media (prefers-reduced-motion: reduce) {
 		.drop.busy {
-			background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
+			background: rgb(var(--color-text-primary-rgb) / 0.05);
 			animation: none;
 		}
 	}

@@ -855,6 +855,7 @@
 			class="view-body"
 			class:flow={bodyFlow}
 			style:--bar-ink={ink || 'var(--color-text-primary)'}
+			style:--bar-ink-rgb={ink ? ink.slice(4, -1) : 'var(--color-text-primary-rgb)'}
 			class:covered
 			class:adjusting={covered && adjusting}
 			class:restoring={restoringScroll}
@@ -953,12 +954,7 @@
 						onNew={canNote ? newIn : undefined}
 					/>
 				{:else if activeFace?.type === 'masonry'}
-					<MasonryFace
-						bind:this={faceView}
-						{view}
-						face={activeFace}
-						{onOpenRow}
-					/>
+					<MasonryFace bind:this={faceView} {view} face={activeFace} {onOpenRow} />
 				{:else if activeFace?.type === 'feed'}
 					<FeedFace
 						bind:this={faceView}
@@ -1127,11 +1123,6 @@
 		overflow: hidden;
 	}
 
-	/* a face that wants more than the column (the board) measures the pane through this */
-	.view-body {
-		container-type: inline-size;
-	}
-
 	.view-body.restoring > :global(:not(.view-chrome)) {
 		opacity: 0;
 	}
@@ -1208,14 +1199,12 @@
 		pointer-events: none;
 	}
 
-	@supports (width: 1cqw) {
-		.view-inner.board {
-			--view-max-width: 100cqw;
-		}
+	.view-inner.board {
+		--view-max-width: var(--pane-width, 100vw);
+	}
 
-		.one-cover {
-			--corner: clamp(8px, (126px - (100cqw - var(--page-width)) / 2) * 1000, 28px);
-		}
+	.one-cover {
+		--corner: clamp(8px, (126px - (var(--pane-width, 100vw) - var(--page-width)) / 2) * 1000, 28px);
 	}
 
 	.cover-corner {
@@ -1246,25 +1235,30 @@
 		margin-inline: 0;
 	}
 
-	@container (max-width: 1040px) {
-		.view-body :global(:is(.view-inner, .projects-face) > .list-face) {
-			margin-right: 14px;
-		}
-
+	:global(:where([data-narrow~='1040']))
 		.view-body
-			:global(:is(.view-inner, .projects-face) > .list-face .row:is(.row, :hover, :focus)) {
-			margin-right: -24px;
-			padding-right: 24px;
-			border-radius: 8px;
-		}
+		:global(:is(.view-inner, .projects-face) > .list-face) {
+		margin-right: 14px;
+	}
 
-		.view-body :global(:is(.view-inner, .projects-face) > .list-face .row::before) {
-			display: none;
-		}
+	:global(:where([data-narrow~='1040']))
+		.view-body
+		:global(:is(.view-inner, .projects-face) > .list-face .row:is(.row, :hover, :focus)) {
+		margin-right: -24px;
+		padding-right: 24px;
+		border-radius: 8px;
+	}
 
-		.view-body :global(:is(.view-inner, .projects-face) > .list-face .row-btn) {
-			left: calc(100% - 24px);
-			width: 24px;
-		}
+	:global(:where([data-narrow~='1040']))
+		.view-body
+		:global(:is(.view-inner, .projects-face) > .list-face .row::before) {
+		display: none;
+	}
+
+	:global(:where([data-narrow~='1040']))
+		.view-body
+		:global(:is(.view-inner, .projects-face) > .list-face .row-btn) {
+		left: calc(100% - 24px);
+		width: 24px;
 	}
 </style>

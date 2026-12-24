@@ -48,15 +48,18 @@
 
 <style>
 	.avatar {
-		--tone: hsl(var(--hue) 65% 50%);
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
 		flex-shrink: 0;
 		box-sizing: border-box;
-		background: color-mix(in srgb, var(--tone) 18%, transparent);
-		color: color-mix(in srgb, var(--tone) 65%, var(--color-text-primary));
+		background: hsl(var(--hue) 65% 50% / 0.18);
+		color: hsl(var(--hue) 59% 36%);
 		line-height: 1;
 		user-select: none;
+	}
+
+	:global(:root[data-theme-type='dark']) .avatar {
+		color: hsl(var(--hue) 60% 65%);
 	}
 </style>
