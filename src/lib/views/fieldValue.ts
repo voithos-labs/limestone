@@ -131,6 +131,8 @@ export function valueFor(field: ViewField, row: MemberRow): string {
 			return readPerson(rawStatefulValue(row, field))?.name ?? '';
 		case 'repeat':
 			return repeatLabel(rawStatefulValue(row, field));
+		case 'subtasks':
+			return isTodoDone(row) ? '' : (row.subtasks ?? '');
 		case 'folder':
 			return folderDir(row.rel_path).split('/').filter(Boolean).join(' / ');
 		case 'tags':
@@ -199,7 +201,7 @@ export function fieldLabel(field: ViewField): string {
 // The list has two lanes after the title. Fields that say what a note is sit right after it as
 // pills; fields that say when or how much pack to the right. A face can override the lane per
 // field (config.right); this is the default when it hasn't.
-const INLINE: ReadonlySet<string> = new Set(['tags', 'select', 'multiselect']);
+const INLINE: ReadonlySet<string> = new Set(['tags', 'select', 'multiselect', 'subtasks']);
 
 export function listInlineByDefault(type: ViewFieldType): boolean {
 	return INLINE.has(type);
@@ -213,6 +215,7 @@ const BARE: ReadonlySet<string> = new Set([
 	'multiselect',
 	'person',
 	'repeat',
+	'subtasks',
 	'updated_at'
 ]);
 

@@ -151,6 +151,10 @@ export function readBoxes(body: string): Box[] {
 	return out;
 }
 
+export function countBoxes(boxes: Box[]): string {
+	return boxes.length ? `${boxes.filter((b) => b.on).length}/${boxes.length}` : '';
+}
+
 export function clearBoxes(body: string): string {
 	return mapBoxes(body, () => false);
 }

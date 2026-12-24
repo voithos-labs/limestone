@@ -50,7 +50,7 @@
 			: null
 	);
 
-	const filterFields = $derived(view.fields);
+	const filterFields = $derived(view.fields.filter((f) => VIEW_FIELD_OPS[f.type].length));
 	const fieldsById = $derived(new Map(filterFields.map((f: ViewField) => [f.id, f])));
 	const leaves = $derived(
 		filter.children.filter((n: FilterNode): n is FilterLeaf => 'field_id' in n)

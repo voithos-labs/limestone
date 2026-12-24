@@ -20,6 +20,7 @@ import View, {
 	isManualSort,
 	isStatusField,
 	MANUAL_SORT,
+	TODO,
 	TODO_DONE,
 	TODO_DUE,
 	TODO_REPEAT,
@@ -55,6 +56,7 @@ import {
 	type Turn,
 	type Write
 } from '#lib/views/repeating.js';
+import { countBoxes, readBoxes, type Box } from '#lib/views/repeat.js';
 import { DayClock, isoDay } from '#lib/views/journalDays.svelte.js';
 import { select } from '#lib/services/db.js';
 import {
@@ -124,6 +126,7 @@ function sameRow(a: MemberRow, b: MemberRow): boolean {
 		a.updated_at === b.updated_at &&
 		a.deleted_at === b.deleted_at &&
 		a.properties === b.properties &&
+		a.subtasks === b.subtasks &&
 		a.source_id === b.source_id
 	);
 }
@@ -258,6 +261,7 @@ export class FaceRows {
 			}
 			if (token !== this.token) return;
 			const tags = await this.fetchTags(out);
+			out = await this.withSubtasks(out, tags);
 			if (token !== this.token) return;
 
 			// a hand-ordered face: rows it knows go in that order, the rest follow as sorted
@@ -317,13 +321,39 @@ export class FaceRows {
 			});
 			if (token !== this.token) return;
 			const tags = await this.fetchTags(more);
+			const counted = await this.withSubtasks(more, tags);
 			if (token !== this.token) return;
-			this.rows = [...this.rows, ...more];
+			this.rows = [...this.rows, ...counted];
 			this.rowTags = { ...this.rowTags, ...tags };
 		} catch (e) {
 			if (token === this.token) this.error = "More notes couldn't be loaded. Try scrolling again.";
 		} finally {
 			this.loadingMore = false;
+		}
+	}
+
+	setSubtasks(id: string, boxes: Box[]): void {
+		const subtasks = countBoxes(boxes);
+		this.rows = this.rows.map((r) => (r.id === id ? { ...r, subtasks } : r));
+	}
+
+	private async withSubtasks(
+		list: MemberRow[],
+		tags: Record<string, RowTag[]>
+	): Promise<MemberRow[]> {
+		const ids = list.map((r) => r.id).filter((id) => tags[id]?.some((t) => t.id === TODO));
+		if (ids.length === 0) return list;
+		try {
+			const found = await select<{ id: string; body: string }>(
+				`SELECT d.id, f.body
+                 FROM documents d JOIN documents_fts f ON f.rowid = d.rowid
+                 WHERE d.id IN (${ids.map(() => '?').join(', ')})`,
+				ids
+			);
+			const counts = new Map(found.map((r) => [r.id, countBoxes(readBoxes(r.body))]));
+			return list.map((r) => ({ ...r, subtasks: counts.get(r.id) }));
+		} catch {
+			return list;
 		}
 	}
 

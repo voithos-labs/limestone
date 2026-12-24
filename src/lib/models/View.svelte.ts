@@ -217,6 +217,7 @@ export type ViewFieldType =
 	| 'multiselect' // might prune
 	| 'person'
 	| 'repeat'
+	| 'subtasks'
 	| (typeof BUILTIN_FIELD_TYPES)[number];
 
 // user-creatable stateful field types (e.g. due-date, etc.)
@@ -232,7 +233,7 @@ export const CREATABLE_FIELD_TYPES = [
 
 // does this add a prop to documents? If not it is derived (mapped)
 export function isDerived(type: ViewFieldType): boolean {
-	return (BUILTIN_FIELD_TYPES as readonly string[]).includes(type);
+	return type === 'subtasks' || (BUILTIN_FIELD_TYPES as readonly string[]).includes(type);
 }
 
 // ── Built-in units ───────────────────────────────────────────────────────────────────
@@ -276,6 +277,7 @@ export const TODO_DUE = `${TODO}/due`;
 export const TODO_SCHEDULED = `${TODO}/scheduled`;
 export const TODO_ASSIGNED = `${TODO}/assigned`;
 export const TODO_REPEAT = `${TODO}/repeat`;
+export const TODO_SUBTASKS = `${TODO}/subtasks`;
 
 // a todo's progression: each option sits on one side of the done checkbox. The list is one
 // per app, kept in settings, so every view agrees on the workflow
@@ -320,7 +322,8 @@ export const BUILTIN_UNITS: Record<string, BuiltinUnit> = {
 			builtinField(TODO, 'due', 'date'),
 			builtinField(TODO, 'scheduled', 'date'),
 			builtinField(TODO, 'assigned', 'person'),
-			builtinField(TODO, 'repeat', 'repeat')
+			builtinField(TODO, 'repeat', 'repeat'),
+			builtinField(TODO, 'subtasks', 'subtasks')
 		],
 		display: [`${TODO}/done`, `${TODO}/due`, `${TODO}/scheduled`, TODO_ASSIGNED]
 	},
@@ -492,6 +495,7 @@ export const VIEW_FIELD_OPS: Record<ViewFieldType, string[]> = {
 	multiselect: ['contains', 'not_contains', 'has_all', 'is_empty', 'is_not_empty'], // might prune multiselect
 	person: ['eq', 'neq', 'is_empty', 'is_not_empty'],
 	repeat: ['is_empty', 'is_not_empty'],
+	subtasks: [],
 	// BUILT-INS
 	title: ['eq', 'neq', 'contains', 'not_contains', 'starts_with', 'is_empty', 'is_not_empty'],
 	tags: ['has_any', 'has_all', 'has_none'],
@@ -1108,6 +1112,7 @@ export interface MemberRow {
 	properties: string;
 	source_id: string;
 	document_type: string;
+	subtasks?: string;
 }
 
 interface ViewJSON {
@@ -1561,13 +1566,14 @@ class View {
 			const title = view.fields.find((f) => f.type === 'title')!.id;
 			const [done, ...rest] = builtin.display;
 			const due = rest[0];
+			const lead = [title, ...builtin.fields.filter((f) => f.type === 'subtasks').map((f) => f.id)];
 			const bySoonest: SortKey[] = due ? [{ field_id: due, direction: 'asc', nulls: 'last' }] : [];
 			view.faces = [
-				ViewFace.create('list', [done, title, ...rest], undefined, bySoonest, {
+				ViewFace.create('list', [done, ...lead, ...rest], undefined, bySoonest, {
 					group_by: done,
 					right: rest
 				}),
-				ViewFace.create('kanban', [title, ...rest], undefined, bySoonest, {
+				ViewFace.create('kanban', [...lead, ...rest], undefined, bySoonest, {
 					group_by: builtin.fields.find((f) => f.type === 'select')?.id ?? done,
 					right: rest
 				})

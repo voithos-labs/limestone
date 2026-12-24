@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { invoke } from '@tauri-apps/api/core';
 	import {
 		Check,
 		ChevronDown,
@@ -31,6 +30,7 @@
 		TODO_DUE,
 		TODO_REPEAT,
 		TODO_SCHEDULED,
+		TODO_SUBTASKS,
 		ViewFace,
 		type FilterNode,
 		type MemberRow,
@@ -43,7 +43,6 @@
 		createFromContext,
 		noteTarget,
 		openHow,
-		stripMd,
 		undoKey
 	} from '#lib/views/FaceRows.svelte.js';
 	import {
@@ -52,10 +51,10 @@
 		isTodoDone,
 		rawStatefulValue,
 		repeatDay,
-		repeatOf
+		repeatOf,
+		valueFor
 	} from '#lib/views/fieldValue.js';
-	import { readBoxes, repeatLabel, setBox, type Box } from '#lib/views/repeat.js';
-	import { changeBody } from '#lib/views/repeating.js';
+	import { repeatLabel } from '#lib/views/repeat.js';
 	import {
 		DayClock,
 		addDays,
@@ -87,6 +86,7 @@
 	import { nameGuard } from '#lib/util/paths.js';
 	import DocumentEditor from '../editor/DocumentEditor.svelte';
 	import NoteDialog from '../views/NoteDialog.svelte';
+	import Subtasks from '../views/Subtasks.svelte';
 	import DateValueEditor from '../views/editors/DateValueEditor.svelte';
 	import Menu from '../ui/Menu.svelte';
 	import CoverTools from '../ui/CoverTools.svelte';
@@ -125,6 +125,7 @@
 	const due = field(TODO_DUE);
 	const scheduled = field(TODO_SCHEDULED);
 	const repeat = field(TODO_REPEAT);
+	const subtaskField = field(TODO_SUBTASKS);
 	const face = ViewFace.create('list', [], undefined, [{ field_id: createdId, direction: 'asc' }]);
 
 	const and = (...children: FilterNode[]): FilterNode => ({ op: 'and', children });
@@ -215,47 +216,7 @@
 		)
 	);
 
-	let steps: Record<string, Box[]> = $state.raw({});
 	const flipped = new SvelteSet<string>();
-	const stepsKey = $derived(
-		todos
-			.filter((r) => r.document_type === 'md')
-			.map((r) => `${r.id} ${r.updated_at}`)
-			.join()
-	);
-	$effect(() => {
-		void stepsKey;
-		void rows.rows;
-		untrack(() => {
-			for (const row of todos) if (row.document_type === 'md') void readSteps(row);
-		});
-	});
-
-	async function readSteps(row: MemberRow) {
-		try {
-			const raw = await invoke<string>('read_document', {
-				sourceId: row.source_id,
-				relPath: row.rel_path
-			});
-			steps = { ...steps, [row.id]: readBoxes(MarkdownHandle.stripFence(raw)) };
-		} catch (e) {
-			console.error('steps read failed', e);
-		}
-	}
-
-	async function toggleStep(row: MemberRow, box: Box) {
-		const on = !box.on;
-		steps = {
-			...steps,
-			[row.id]: steps[row.id].map((b) => (b === box ? { ...b, on } : b))
-		};
-		try {
-			await changeBody(row, (body) => setBox(body, box, on));
-		} catch (e) {
-			reportError(e, `${mark('note', row.title)} couldn't be saved.`, () => toggleStep(row, box));
-		}
-		await readSteps(row);
-	}
 	const groups = $derived.by(() => {
 		if (!byProject) return [todos];
 		const of = new Map<string, MemberRow[]>();
@@ -617,8 +578,8 @@
 						{#each group as row (row.id)}
 							{@const checked = isDone(row)}
 							{@const place = places.of(row)}
-							{@const boxes = checked ? [] : (steps[row.id] ?? [])}
-							{@const unfolded = boxes.length > 0 && showSubtasks !== flipped.has(row.id)}
+							{@const subtasks = valueFor(subtaskField, row)}
+							{@const unfolded = !!subtasks && showSubtasks !== flipped.has(row.id)}
 							<div
 								class="row"
 								class:done={checked}
@@ -642,7 +603,7 @@
 											due {dayName(dayOf(row, due))}
 										</small>{/if}
 								</button>
-								{#if boxes.length}
+								{#if subtasks}
 									<button
 										class="count"
 										type="button"
@@ -651,7 +612,7 @@
 										onclick={() =>
 											flipped.has(row.id) ? flipped.delete(row.id) : flipped.add(row.id)}
 									>
-										{boxes.filter((b) => b.on).length}/{boxes.length}
+										{subtasks}
 									</button>
 								{/if}
 								{#if repeatOf(row)}
@@ -678,21 +639,7 @@
 								{/if}
 							</div>
 							{#if unfolded}
-								<div class="steps">
-									{#each boxes as box (box.line)}
-										<button
-											class="step"
-											class:done={box.on}
-											type="button"
-											role="checkbox"
-											aria-checked={box.on}
-											onclick={() => toggleStep(row, box)}
-										>
-											<span class="box"><Check size={10} strokeWidth={3} /></span>
-											<span class="text">{stripMd(box.text)}</span>
-										</button>
-									{/each}
-								</div>
+								<Subtasks {row} {rows} />
 							{/if}
 						{/each}
 					</div>
@@ -1039,7 +986,6 @@
 	.count,
 	.repeat,
 	.place,
-	.step,
 	.suggestion {
 		padding: 0;
 		border: none;
@@ -1140,32 +1086,6 @@
 	.place small {
 		display: block;
 		margin-left: 0;
-	}
-
-	.steps {
-		margin: 0 -10px 4px;
-	}
-
-	.step {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		box-sizing: border-box;
-		width: 100%;
-		height: 30px;
-		padding: 0 10px 0 38px;
-		border-radius: 8px;
-		font-size: 13px;
-	}
-
-	.step:hover,
-	.step:focus-visible {
-		background: var(--chip-bg);
-	}
-
-	.step .box {
-		width: 16px;
-		height: 16px;
 	}
 
 	small {
