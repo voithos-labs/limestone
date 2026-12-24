@@ -91,6 +91,7 @@
 		extra,
 		bar = false,
 		metaHost,
+		todayHost,
 		titleMarks = [],
 		showSync = false
 	}: {
@@ -118,6 +119,7 @@
 		extra?: Snippet;
 		bar?: boolean;
 		metaHost?: HTMLElement | null;
+		todayHost?: { el: HTMLElement; onChange: () => void } | null;
 		titleMarks?: number[];
 		showSync?: boolean;
 	} = $props();
@@ -875,7 +877,7 @@
 					</button>
 				{/each}
 				{#if isTodo}
-					<TodoCard {handle} version={tagsSaved} onRemove={removeTodo} soft />
+					<TodoCard {handle} version={tagsSaved} onRemove={removeTodo} soft {todayHost} />
 				{/if}
 				<DocProperties
 					{handle}

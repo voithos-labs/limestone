@@ -8,12 +8,15 @@ import {
 	isDerived,
 	rowInUnit,
 	BUILTIN_UNITS,
+	TODO_ASSIGNED,
 	TODO_DONE,
+	TODO_DUE,
+	TODO_SCHEDULED,
 	isStatusField,
 	type StatusOption
 } from '#lib/models/View.svelte.js';
 import { sourceName as sourceFolderName, type Source } from '#lib/models/Source.js';
-import { readPerson } from '#lib/views/people.js';
+import { ME, readPerson } from '#lib/views/people.js';
 import { formatDateFriendly, formatDateISO, formatViewDate } from '#lib/views/dateFormat.js';
 
 // reads a stateful field value (views.<unit key>.<field>) off a row's props
@@ -264,6 +267,26 @@ export function statusColor(field: ViewField, value: string): number {
 export function statusKind(field: ViewField, value: string): StatusKind {
 	if (statusIsDone(field, value)) return 'done';
 	return value === firstStatus(field, false) ? 'todo' : 'doing';
+}
+
+const TODO_FIELDS = new Map((BUILTIN_UNITS[TODO]?.fields ?? []).map((f) => [f.id, f]));
+
+function todoValue(row: MemberRow, id: string): unknown {
+	const f = TODO_FIELDS.get(id);
+	return f ? rawStatefulValue(row, f) : null;
+}
+
+export const SCHEDULED_FIELD = TODO_FIELDS.get(TODO_SCHEDULED)!;
+
+export function todoDay(row: MemberRow, id: string): string {
+	return String(todoValue(row, id) ?? '').slice(0, 10);
+}
+
+export function isOnToday(row: MemberRow, iso: string): boolean {
+	if (![TODO_SCHEDULED, TODO_DUE].some((id) => todoDay(row, id) === iso)) return false;
+	if (rawStatefulValue(row, DONE_FIELD) === true) return false;
+	const assigned = readPerson(todoValue(row, TODO_ASSIGNED));
+	return !assigned || assigned.key === readPerson(ME)?.key;
 }
 
 export function statusOf(row: MemberRow, field: ViewField): string {

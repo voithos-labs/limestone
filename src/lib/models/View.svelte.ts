@@ -271,6 +271,8 @@ export const ANNOTATION = 'tag:annotation';
 export const TODO = 'tag:todo';
 export const TODO_DONE = `${TODO}/done`;
 export const TODO_STATUS = `${TODO}/status`;
+export const TODO_DUE = `${TODO}/due`;
+export const TODO_SCHEDULED = `${TODO}/scheduled`;
 export const TODO_ASSIGNED = `${TODO}/assigned`;
 
 // a todo's progression: each option sits on one side of the done checkbox. The list is one

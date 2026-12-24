@@ -38,7 +38,7 @@
 	import Folder, { folderId, folderIdPath, folderIdSource } from '#lib/models/Folder.js';
 	import { foldersHidden } from '#lib/models/Settings.svelte.js';
 	import View, { listSavedViewJSON, sanitizeName } from '#lib/models/View.svelte.js';
-	import { actions, type Action } from '#lib/shortcuts.js';
+	import { actions, isMac, type Action } from '#lib/shortcuts.js';
 	import { highlightTitle, highlightSnippet } from '#lib/util/dom.js';
 	import { palette, type ShareTarget } from '#lib/overlays.svelte.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
@@ -49,6 +49,7 @@
 		openProjectSetup,
 		PROJECT_TEMPLATES
 	} from '#lib/views/project.svelte.js';
+	import { openHow } from '#lib/views/FaceRows.svelte.js';
 	import { formatDateCompact } from '#lib/views/dateFormat.js';
 	import { getViewIcon, tagIcon } from '#lib/views/filterDisplay.js';
 
@@ -68,7 +69,8 @@
 		snippet?: string;
 		place?: string;
 		project?: View;
-		run: () => void | Promise<void>;
+		open?: (how: boolean | 'side') => void;
+		run: () => unknown;
 	};
 	type Section = { title: string; items: Item[] };
 
@@ -94,15 +96,19 @@
 	const trimmed = $derived(query.trim());
 	const projectMode = $derived(palette.mode === 'projects');
 	const shareMode = $derived(palette.mode === 'share');
+	const pickMode = $derived(palette.mode === 'pick');
+	const plain = $derived(palette.mode === 'all');
+	let picks: Section[] = $state.raw([]);
+	let pickedFor: string | null = $state(null);
 	const projects = $derived(
 		allProjects
 			.filter((v) => !!v.unit)
 			.sort((a, b) => b.accessedAt.getTime() - a.accessedAt.getTime())
 			.slice(0, 4)
 	);
-	const commandMode = $derived(!projectMode && !shareMode && trimmed.startsWith('/'));
+	const commandMode = $derived(plain && trimmed.startsWith('/'));
 	const commandQuery = $derived(commandMode ? trimmed.slice(1).trim().toLowerCase() : '');
-	const tagMode = $derived(!projectMode && !shareMode && trimmed.startsWith('#'));
+	const tagMode = $derived(plain && trimmed.startsWith('#'));
 	const tagQuery = $derived(tagMode ? trimmed.slice(1).trim().toLowerCase() : '');
 	const hereView = $derived.by(() => {
 		const content = editor.focusedTab?.content;
@@ -392,6 +398,7 @@
 	const sections = $derived.by((): Section[] => {
 		if (projectMode) return projectSections;
 		if (shareMode) return shareSections;
+		if (pickMode) return picks;
 		if (commandMode) {
 			const q = commandQuery;
 			const inNew = q === 'new' || q.startsWith('new ');
@@ -476,8 +483,32 @@
 	let searchTimer: ReturnType<typeof setTimeout> | null = null;
 	let token = 0;
 
+	async function loadPicks(q: string, t: number) {
+		try {
+			const found = (await palette.picker?.load(q)) ?? [];
+			if (t !== token) return;
+			picks = found.map((s) => ({
+				title: s.title,
+				items: s.items.map((i) => ({
+					...i,
+					kind: 'command' as const,
+					snippet: i.snippet?.trim() ? highlightSnippet(i.snippet) : undefined
+				}))
+			}));
+		} catch (e) {
+			if (t !== token) return;
+			console.error('palette picks failed', e);
+			picks = [];
+		}
+		pickedFor = q;
+	}
+
 	async function search(q: string) {
 		const t = ++token;
+		if (pickMode) {
+			if (palette.open) await loadPicks(q, t);
+			return;
+		}
 		if (!q || projectMode || q.startsWith('/') || q.startsWith('#')) {
 			hits = [];
 			return;
@@ -532,6 +563,7 @@
 			.then((s) => (sources = s))
 			.catch((e) => console.error('palette sources failed', e));
 		void loadProjects();
+		if (pickMode) return;
 		if (projectMode) {
 			if (palette.parent) sourceId = folderIdSource(palette.parent);
 			else
@@ -573,7 +605,10 @@
 			query = palette.initial;
 			active = 0;
 			template = 0;
+			picks = [];
+			pickedFor = null;
 			void loadIdle();
+			if (pickMode) void search(query.trim());
 		});
 		tick().then(() => {
 			inputEl?.focus();
@@ -596,7 +631,24 @@
 		}
 	}
 
+	async function enter(e: KeyboardEvent) {
+		if (pickMode && pickedFor !== trimmed) {
+			const q = trimmed;
+			if (searchTimer) clearTimeout(searchTimer);
+			await search(q);
+			if (!palette.open || trimmed !== q || pickedFor !== q) return;
+		}
+		const item = flat[active];
+		if (item) choose(item, e);
+	}
+
 	function choose(item: Item, e: KeyboardEvent | MouseEvent) {
+		const how = item.open && e instanceof MouseEvent && openHow(e);
+		if (how) {
+			palette.close();
+			item.open?.(how);
+			return;
+		}
 		if (e.shiftKey && item.place && hereView) {
 			palette.close();
 			hereView.addPlaceFilter(item.place);
@@ -617,8 +669,7 @@
 			if (flat.length) active = (active - 1 + flat.length) % flat.length;
 		} else if (e.key === 'Enter') {
 			e.preventDefault();
-			const item = flat[active];
-			if (item) choose(item, e);
+			void enter(e);
 		} else if (e.key === 'Tab' && projectMode) {
 			e.preventDefault();
 			if (creatable) setTemplate(template + (e.shiftKey ? -1 : 1));
@@ -647,12 +698,15 @@
 		<div
 			class="palette"
 			class:projects={projectMode}
+			class:picks={pickMode}
 			role="dialog"
 			aria-label={projectMode
 				? 'Find or create a project'
 				: shareMode
 					? 'Share a note or project'
-					: 'Search and commands'}
+					: pickMode
+						? palette.picker?.label
+						: 'Search and commands'}
 			tabindex="-1"
 			onmousedown={(e) => e.stopPropagation()}
 			onkeydown={onKey}
@@ -671,7 +725,9 @@
 						? 'Find or create a project'
 						: shareMode
 							? 'Share a note or project'
-							: 'Search, # for tags, / for commands'}
+							: pickMode
+								? palette.picker?.label
+								: 'Search, # for tags, / for commands'}
 					spellcheck="false"
 					autocomplete="off"
 				/>
@@ -679,17 +735,19 @@
 			</div>
 
 			<div class="list" bind:this={listEl}>
-				{#if flat.length === 0}
+				{#if flat.length === 0 && (!pickMode || pickedFor !== null)}
 					<div class="empty">
-						{projectMode
-							? trimmed
-								? 'Nothing found'
-								: 'Type a name to make your first project'
-							: commandMode
-								? 'No such command'
-								: tagMode
-									? 'No such tag'
-									: 'Nothing found'}
+						{pickMode
+							? palette.picker?.empty
+							: projectMode
+								? trimmed
+									? 'Nothing found'
+									: 'Type a name to make your first project'
+								: commandMode
+									? 'No such command'
+									: tagMode
+										? 'No such tag'
+										: 'Nothing found'}
 					</div>
 				{/if}
 				{#each sections as sec (sec.title)}
@@ -789,15 +847,18 @@
 				<span><kbd>↑↓</kbd> move</span>
 				<span>
 					<kbd><CornerDownLeft size={11} strokeWidth={2} /></kbd>
-					{shareMode ? 'share' : 'open'}
+					{pickMode ? palette.picker?.verb : shareMode ? 'share' : 'open'}
 				</span>
+				{#if flat[active]?.open}
+					<span><kbd>{isMac ? '⌘' : 'Ctrl'} click</kbd> open</span>
+				{/if}
 				{#if hereView && flat[active]?.place}
 					<span><kbd>Shift<CornerDownLeft size={11} strokeWidth={2} /></kbd> filter this view</span>
 				{/if}
 				<span class="grow"></span>
 				{#if creatable}
 					<span><kbd>tab</kbd> change type</span>
-				{:else if !projectMode && !shareMode}
+				{:else if plain}
 					<span><kbd>/</kbd> commands</span>
 				{/if}
 			</div>
@@ -957,6 +1018,14 @@
 
 	.projects .emoji {
 		font-size: 17px;
+	}
+
+	.picks .label {
+		flex: 1;
+	}
+
+	.picks .hint {
+		flex: none;
 	}
 
 	.projects .label {

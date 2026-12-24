@@ -26,7 +26,8 @@
 		Settings,
 		CircleUser,
 		Pin,
-		PinOff
+		PinOff,
+		Sun
 	} from '@lucide/svelte';
 
 	let { session, grip }: { session: Session; grip: boolean } = $props();
@@ -284,6 +285,15 @@
 		>
 			<LayoutGridCircles size={16} />
 			{#if shown === 'home'}<span class="notch"></span>{/if}
+		</button>
+		<button
+			class="item"
+			class:active={shown === 'today'}
+			title="Today"
+			tabindex="-1"
+			{...press(() => show(TabState.forToday()))}
+		>
+			<Sun size={16} />
 		</button>
 		<button
 			class="item"

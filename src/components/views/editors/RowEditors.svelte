@@ -12,7 +12,8 @@
 		SquareMinus,
 		UserRound,
 		TextCursorInput,
-		Trash2
+		Trash2,
+		Sun
 	} from '@lucide/svelte';
 	import type View from '#lib/models/View.svelte.js';
 	import type { MemberRow, ViewField } from '#lib/models/View.svelte.js';
@@ -156,6 +157,7 @@
 		const status = statusField;
 		const current = status ? statusOf(row, status) : '';
 		const anchor = menuEl;
+		const onToday = rows.todayToggle(row);
 		const settable = rows.shown.filter(
 			(f) =>
 				rows.memberOf(row, f) &&
@@ -173,6 +175,16 @@
 			},
 			{ label: 'Open to the side', icon: Columns2, action: () => onOpen?.(rowId, 'side') },
 			{ divider: true },
+			...(onToday
+				? [
+						{
+							label: onToday.on ? 'Remove from today' : 'Add to today',
+							icon: Sun,
+							action: onToday.run
+						},
+						{ divider: true as const }
+					]
+				: []),
 			...(canEdit
 				? [
 						{

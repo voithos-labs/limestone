@@ -101,9 +101,12 @@
 		autofocus = false,
 		barHeader = false,
 		metaHost,
+		todayHost,
 		titleMarks,
 		findBar = true,
 		formatBar = true,
+		bare = false,
+		placeholder,
 		onHistory,
 		onDeleted,
 		onRestored
@@ -123,9 +126,12 @@
 		autofocus?: boolean | 'title';
 		barHeader?: boolean;
 		metaHost?: HTMLElement | null;
+		todayHost?: { el: HTMLElement; onChange: () => void } | null;
 		titleMarks?: number[];
 		findBar?: boolean;
 		formatBar?: boolean;
+		bare?: boolean;
+		placeholder?: string;
 		onHistory?: () => void;
 		onDeleted?: () => void;
 		onRestored?: (doc: MarkdownHandle) => void;
@@ -1299,6 +1305,7 @@
 			bind:historyOpen
 			bar={barHeader}
 			{metaHost}
+			{todayHost}
 			{titleMarks}
 			{back}
 			{forward}
@@ -1340,7 +1347,7 @@
 	onclick={onClickBelow}
 	role="presentation"
 >
-	{#if flow && handle}
+	{#if flow && handle && !bare}
 		<DocumentHero
 			{handle}
 			onDelete={deleteDoc}
@@ -1352,6 +1359,7 @@
 			bind:historyOpen
 			bar={barHeader}
 			{metaHost}
+			{todayHost}
 			{titleMarks}
 			{back}
 			{forward}
@@ -1365,6 +1373,8 @@
 			onEnter={focusStart}
 			onError={reportProblem}
 		/>
+	{/if}
+	{#if flow && handle}
 		{@render docNotices()}
 		{@render annotationPassage()}
 	{/if}
@@ -1384,6 +1394,7 @@
 		<Editor
 			bind:this={instance}
 			source={editorText.text}
+			{placeholder}
 			scrollMode={flow ? 'host' : 'self'}
 			header={flow ? undefined : documentHeader}
 			theme={currentThemeType()}

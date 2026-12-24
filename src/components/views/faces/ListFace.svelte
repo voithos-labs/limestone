@@ -43,6 +43,7 @@
 	import { openHow } from '#lib/views/FaceRows.svelte.js';
 	import { onMount, tick } from 'svelte';
 	import SharedMark from '../../ui/SharedMark.svelte';
+	import TodayMark from '../../ui/TodayMark.svelte';
 	import { startMove, endMove } from '#lib/views/move.svelte.js';
 	import { nameGuard } from '#lib/util/paths.js';
 	import { selectionIn, restoreSelection } from '#lib/util/dom.js';
@@ -1237,6 +1238,7 @@
 									)}
 								</span>
 							{/if}
+							{#if rows.onToday(row)}<TodayMark />{/if}
 							<SharedMark sharing={rows.sharing(row)} />
 							<span
 								class="inline"

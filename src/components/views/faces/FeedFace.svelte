@@ -270,6 +270,7 @@
 			tint={tintOf(row)}
 			place={places.of(row)}
 			sharing={rows.sharing(row)}
+			onToday={rows.onToday(row)}
 			tags={rows.tagSlugsFor(row.id).filter((s) => !rows.hiddenTags.has(s))}
 			date={cardDate(view, face, row)}
 			done={doneField && rows.memberOf(row, doneField) ? checkDone(row, doneField) : null}

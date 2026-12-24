@@ -27,7 +27,7 @@ export const SHORTCUT_CATEGORIES: ShortcutCategory[] = [
 	{ id: 'views', label: 'Views' }
 ];
 
-const isMac = navigator.userAgent.includes('Mac');
+export const isMac = navigator.userAgent.includes('Mac');
 const isLinux = navigator.userAgent.includes('Linux');
 
 function matches(e: KeyboardEvent, spec: string): boolean {

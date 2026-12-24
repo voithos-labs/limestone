@@ -68,6 +68,7 @@
 	import { readInk } from '#lib/util/coverInk.js';
 	import { fabContextMenu } from '../views/NewFab.svelte';
 	import { createInView } from '#lib/views/FaceRows.svelte.js';
+	import { useForToday } from '#lib/views/daily.js';
 
 	let {
 		view,
@@ -795,6 +796,7 @@
 		}
 		if (value === 'configure') configureSource();
 		if (value === 'reveal') revealUnit();
+		if (value === 'today' && view.unit) void useForToday(view.unit);
 		if (value === 'project' && view.unit)
 			openProjectSetup(editor, { id: view.unit, name: view.slug }, tab);
 		if (value === 'unproject') unproject();

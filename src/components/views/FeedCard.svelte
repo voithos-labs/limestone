@@ -43,6 +43,7 @@
 	import { tick, untrack } from 'svelte';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import SharedMark from '../ui/SharedMark.svelte';
+	import TodayMark from '../ui/TodayMark.svelte';
 	import type { Sharing } from '#lib/services/cloudStatus.svelte.js';
 	import catAwake from '#assets/art/cat-awake.txt?raw';
 	import { flushAll } from '#lib/services/platform.js';
@@ -59,6 +60,7 @@
 		place = null,
 		tags = [],
 		sharing = null,
+		onToday = false,
 		date,
 		done = null,
 		onToggle,
@@ -80,6 +82,7 @@
 		place?: Place | null;
 		tags?: string[];
 		sharing?: Sharing | null;
+		onToday?: boolean;
 		date: string | number;
 		done?: boolean | null;
 		onToggle?: () => void;
@@ -224,7 +227,7 @@
 
 	async function lift() {
 		if (ghost) await contentReady();
-		const page = el?.closest('.view-page, .folder-page, .home, .shared-page');
+		const page = el?.closest('.view-page, .folder-page, .home, .today, .shared-page');
 		if (!page || !el || !layerEl || !cardEl || lifted || !active) return;
 		const source = ghost && !ghost.instant ? ghost.origin() : null;
 		const from = rest ?? (source ?? cardEl).getBoundingClientRect();
@@ -262,7 +265,11 @@
 		const long = !!bodyEl && bodyEl.scrollHeight > bodyEl.clientHeight;
 		if (!at && !ghost && !long) return docEditor?.focusEnd();
 		await docEditor?.select(at ?? { anchor: 0, head: 0 });
-		showTitle();
+		if (at) return showTitle();
+		for (let i = 0; i < 3 && active && bodyEl; i++) {
+			bodyEl.scrollTop = 0;
+			await new Promise(requestAnimationFrame);
+		}
 	}
 
 	function showTitle() {
@@ -443,6 +450,10 @@
 	});
 
 	let footEl: HTMLElement | null = $state(null);
+	let actionsEl: HTMLElement | null = $state(null);
+	const todayHost = $derived(
+		actionsEl ? { el: actionsEl, onChange: () => !up && onChanged?.() } : null
+	);
 	let blank = $state(false);
 	const untitled = $derived(
 		done === null && !blank && !up && !hit?.match_indices?.length && isStampTitle(row.title)
@@ -563,6 +574,7 @@
 							flow
 							barHeader
 							metaHost={footEl}
+							{todayHost}
 							titleMarks={active ? undefined : hit?.match_indices}
 							findBar={false}
 							{formatBar}
@@ -597,11 +609,12 @@
 								</span>
 							{/each}
 						</span>
+						{#if onToday}<TodayMark />{/if}
 						{#if sharing}<SharedMark {sharing} />{/if}
 						<span>{formatDateCompact(date)}</span>
 					</div>
 					<div class="foot-meta" bind:this={footEl}></div>
-					<div class="actions">
+					<div class="actions" bind:this={actionsEl}>
 						<button
 							type="button"
 							title="Open full page (Ctrl+Enter)"
@@ -1017,7 +1030,7 @@
 		margin-left: auto;
 	}
 
-	.actions button {
+	.actions :global(button) {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
@@ -1030,9 +1043,13 @@
 		cursor: pointer;
 	}
 
-	.actions button:hover {
+	.actions :global(button:hover) {
 		background: var(--chip-bg-hover);
 		color: var(--color-text-primary);
+	}
+
+	.actions :global(.today-btn.on circle) {
+		fill: currentColor;
 	}
 
 	.plain {

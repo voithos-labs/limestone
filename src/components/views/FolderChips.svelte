@@ -12,7 +12,8 @@
 		Pencil,
 		ExternalLink,
 		Trash2,
-		SquareArrowOutUpRight
+		SquareArrowOutUpRight,
+		Sun
 	} from '@lucide/svelte';
 	import Folder, { folderId, folderIdPath, folderIdSource } from '#lib/models/Folder.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
@@ -42,6 +43,8 @@
 		canMoveInto,
 		moveInto
 	} from '#lib/views/move.svelte.js';
+	import { useForToday } from '#lib/views/daily.js';
+	import { appSettings } from '#lib/models/Settings.svelte.js';
 
 	// Folders as a strip of compact chips: projects first with their own icon, plain folders
 	// after. Shows a few rows and tucks the rest behind a quiet "show more"
@@ -291,6 +294,9 @@
 					]
 				: []),
 			{ label: 'Reveal in file manager', icon: ExternalLink, action: () => reveal(f) },
+			...(owner && appSettings?.get('today.folder') !== f.id
+				? [{ label: 'Use for Today', icon: Sun, action: () => void useForToday(f.id) }]
+				: []),
 			{ divider: true },
 			...(isProject
 				? [

@@ -7,7 +7,8 @@
 		CalendarX,
 		CircleDashed,
 		SquareMinus,
-		UserRound
+		UserRound,
+		Sun
 	} from '@lucide/svelte';
 	import View from '#lib/models/View.svelte.js';
 	import type { MemberRow, ViewField } from '#lib/models/View.svelte.js';
@@ -39,6 +40,7 @@
 		draft,
 		version = 0,
 		soft = false,
+		todayHost,
 		editOpen = $bindable(false),
 		onDraft,
 		onRemove
@@ -47,6 +49,7 @@
 		draft?: string;
 		version?: number;
 		soft?: boolean;
+		todayHost?: { el: HTMLElement; onChange: () => void } | null;
 		editOpen?: boolean;
 		onDraft?: (properties: string) => void;
 		onRemove: () => void;
@@ -72,6 +75,12 @@
 		if (!row || !f) return '';
 		const v = rawStatefulValue(row, f);
 		return v ? formatDateCompact(v as string) : '';
+	}
+
+	function isToday(f: ViewField | null): boolean {
+		return (
+			!!row && !!f && String(rawStatefulValue(row, f) ?? '').slice(0, 10) === isoDay(new Date())
+		);
 	}
 
 	$effect(() => {
@@ -154,6 +163,12 @@
 				}
 			});
 		if (dueField || schedField) items.push({ divider: true });
+		if (schedField && ![schedField, dueField].some(isToday))
+			items.push({
+				label: 'Add to today',
+				icon: Sun,
+				action: () => write(schedField, isoDay(today))
+			});
 		if (schedField && !dateOf(schedField))
 			items.push({
 				label: 'Schedule',
@@ -191,6 +206,17 @@
 		return items;
 	}
 
+	async function toggleToday() {
+		if (!schedField) return;
+		await write(schedField, isToday(schedField) ? null : isoDay(new Date()));
+		todayHost?.onChange();
+	}
+
+	function into(node: HTMLElement, host: HTMLElement) {
+		host.prepend(node);
+		return { destroy: () => node.remove() };
+	}
+
 	let chipEl: HTMLElement | null = $state(null);
 	let editing: ViewField | null = $state(null);
 	let editAnchor: HTMLElement | null = $state(null);
@@ -202,6 +228,24 @@
 		editOpen = true;
 	}
 </script>
+
+{#if view && row && handle && todayHost && schedField && !done && !isToday(dueField) && cloudStatus.canEdit(handle.source.id, handle.relPath, handle.id)}
+	{@const on = isToday(schedField)}
+	{#key todayHost.el}
+		<button
+			class="today-btn"
+			class:on
+			type="button"
+			aria-pressed={on}
+			title={on ? 'Remove from today' : 'Add to today'}
+			aria-label={on ? 'Remove from today' : 'Add to today'}
+			use:into={todayHost.el}
+			onclick={toggleToday}
+		>
+			<Sun size={14} strokeWidth={1.75} />
+		</button>
+	{/key}
+{/if}
 
 {#if view && row}
 	{@const TodoIcon = tagIcon(TODO)}

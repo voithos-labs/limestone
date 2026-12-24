@@ -11,7 +11,8 @@
 		Scale,
 		Settings,
 		TextAlignStart,
-		Users
+		Users,
+		Sun
 	} from '@lucide/svelte';
 
 	const PAGES = {
@@ -23,6 +24,7 @@
 		markdown: TextAlignStart,
 		pdf: PdfIcon,
 		home: LayoutGridCircles,
+		today: Sun,
 		shared: Users,
 		new: Plus,
 		licenses: Scale

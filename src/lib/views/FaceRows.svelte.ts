@@ -21,6 +21,8 @@ import View, {
 	isStatusField,
 	MANUAL_SORT,
 	TODO_DONE,
+	TODO_DUE,
+	TODO_SCHEDULED,
 	TODO_STATUS,
 	TODO_ASSIGNED,
 	listSavedViewJSON,
@@ -28,6 +30,9 @@ import View, {
 	type FilterLeaf
 } from '#lib/models/View.svelte.js';
 import {
+	SCHEDULED_FIELD,
+	isOnToday,
+	todoDay,
 	rawStatefulValue,
 	seedProperties,
 	withStatefulValue,
@@ -37,6 +42,7 @@ import {
 	listInlineByDefault,
 	fieldLabel
 } from '#lib/views/fieldValue.js';
+import { DayClock, isoDay } from '#lib/views/journalDays.svelte.js';
 import { select } from '#lib/services/db.js';
 import {
 	deleteSourceAsset,
@@ -145,6 +151,21 @@ export class FaceRows {
 		private readonly scope: () => FilterNode | null = () => null,
 		private readonly limit: () => number | undefined = () => undefined
 	) {}
+
+	private readonly clock = new DayClock();
+	private readonly today = $derived(isoDay(this.clock.today));
+
+	onToday(row: MemberRow): boolean {
+		return isOnToday(row, this.today);
+	}
+
+	todayToggle(row: MemberRow): { on: boolean; run: () => void } | null {
+		if (row.deleted_at || !this.tagSlugsFor(row.id).includes('todo')) return null;
+		if (!cloudStatus.canEdit(row.source_id, row.rel_path, row.id)) return null;
+		if (todoDay(row, TODO_DUE) === this.today) return null;
+		const on = todoDay(row, TODO_SCHEDULED) === this.today;
+		return { on, run: () => void this.writeCell(row, SCHEDULED_FIELD, on ? null : this.today) };
+	}
 
 	sharing(row: MemberRow): Sharing | null {
 		const unit = this.view().subfolder ?? this.view().unit;

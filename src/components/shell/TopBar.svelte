@@ -29,7 +29,8 @@
 		Scale,
 		Columns2,
 		Copy,
-		Users
+		Users,
+		Sun
 	} from '@lucide/svelte';
 	import { ctxMenu, contextMenu, type CtxEntry } from '#lib/overlays.svelte.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
@@ -96,6 +97,16 @@
 					icon: SquareArrowOutUpRight,
 					label: 'Open in new tab',
 					action: () => editor.openHome()
+				}
+			},
+			{
+				label: 'Today',
+				icon: Sun,
+				action: () => editor.showPlace(TabState.forToday()),
+				aux: {
+					icon: SquareArrowOutUpRight,
+					label: 'Open in new tab',
+					action: () => editor.openToday()
 				}
 			},
 			{
@@ -378,6 +389,8 @@
 		{/if}
 	{:else if d.origin.type === 'home'}
 		<LayoutGridCircles size={13} />
+	{:else if d.origin.type === 'today'}
+		<Sun size={13} />
 	{:else if d.origin.type === 'shared'}
 		<Users size={13} />
 	{:else if d.origin.type === 'licenses'}
@@ -442,6 +455,8 @@
 							{/if}
 						{:else if shownPlace?.origin.type === 'home'}
 							<LayoutGridCircles size={14} />
+						{:else if shownPlace?.origin.type === 'today'}
+							<Sun size={14} />
 						{:else if shownPlace?.origin.type === 'shared'}
 							<Users size={14} />
 						{:else if shownPlace?.origin.type === 'markdown'}

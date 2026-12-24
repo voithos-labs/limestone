@@ -275,12 +275,32 @@ export interface ShareTarget {
 	folderId?: string;
 }
 
+export interface PickItem {
+	id: string;
+	label: string;
+	hint?: string;
+	emoji?: string;
+	icon: Component<any>;
+	match?: number[];
+	snippet?: string;
+	run: () => unknown;
+	open?: (how: boolean | 'side') => void;
+}
+
+export interface PickSource {
+	label: string;
+	verb: string;
+	empty: string;
+	load: (query: string) => Promise<{ title: string; items: PickItem[] }[]>;
+}
+
 class PaletteController {
 	open = $state(false);
 	initial = $state('');
-	mode: 'all' | 'projects' | 'share' = $state('all');
+	mode: 'all' | 'projects' | 'share' | 'pick' = $state('all');
 	onShare: ((target: ShareTarget) => void) | null = null;
 	parent = $state('');
+	picker: PickSource | null = $state.raw(null);
 
 	show(initial = '') {
 		this.initial = initial;
@@ -299,6 +319,13 @@ class PaletteController {
 		this.onShare = onShare;
 		this.initial = '';
 		this.mode = 'share';
+		this.open = true;
+	}
+
+	showPick(picker: PickSource) {
+		this.picker = picker;
+		this.initial = '';
+		this.mode = 'pick';
 		this.open = true;
 	}
 

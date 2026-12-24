@@ -5,6 +5,7 @@
 	import { TabState } from '#lib/models/EditorState.svelte.js';
 	import { resolveWindowStyle } from '#lib/services/platform.js';
 	import HomePage from '../pages/HomePage.svelte';
+	import TodayPage from '../pages/TodayPage.svelte';
 	import SharedPage from '../pages/SharedPage.svelte';
 	import SettingsPage from '../pages/SettingsPage.svelte';
 	import ViewPage from '../pages/ViewPage.svelte';
@@ -85,6 +86,8 @@
 				<PdfViewer {tab} {editor} />
 			{:else if tab.content.type === 'home'}
 				<HomePage {editor} settings={session.settings} {onAddSource} />
+			{:else if tab.content.type === 'today'}
+				<TodayPage {editor} settings={session.settings} />
 			{:else if tab.content.type === 'shared'}
 				<SharedPage {editor} settings={session.settings} />
 			{:else if tab.content.type === 'licenses'}
