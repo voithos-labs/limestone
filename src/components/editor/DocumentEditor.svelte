@@ -31,7 +31,9 @@
 	import './editor-tokens.css';
 	import { EDITOR_PLUGINS, EDITOR_SYNTAX, logPluginError } from './editor-plugins';
 	import { noteEditor } from './note-editor-plugin';
-	import { historyNames } from './history-marks';
+	import { avatarHue } from '#lib/util/avatarHue.js';
+	import ScrollMarks, { type ScrollMark } from '../ui/ScrollMarks.svelte';
+	import { changesIn, historyNames, placeChanges } from './history-marks';
 	import { ARRIVED, liveCarets } from './live-carets';
 
 	// app-wide models and services
@@ -802,9 +804,7 @@
 			}
 			// the text the editor already shows, so it has nothing to load and no `load` comes
 			if (!swaps) {
-				shownVersion = shown;
-				instance?.repaint();
-				nameWriters();
+				showMarks(shown);
 			}
 		});
 	}
@@ -827,9 +827,7 @@
 		const inst = instance;
 		if (!inst) return;
 		const off = inst.on('load', () => {
-			shownVersion = swappingTo;
-			inst.repaint();
-			nameWriters();
+			showMarks(swappingTo);
 		});
 		return () => {
 			off();
@@ -838,19 +836,55 @@
 		};
 	});
 
+	function showMarks(version: HistoryVersion | null) {
+		if (!version && !shownVersion) return;
+		shownVersion = version;
+		instance?.repaint();
+		nameWriters();
+	}
+
 	let clearNames: (() => void) | null = null;
+	let changeMarks = $state.raw<ScrollMark[]>([]);
 
 	function nameWriters() {
 		clearNames?.();
-		clearNames =
-			instance && history && shownVersion
-				? historyNames(
-						instance,
-						shownVersion.text,
-						shownVersion.delta,
-						history.by(history.selected)
-					)
-				: null;
+		clearNames = null;
+		changeMarks = [];
+		const inst = instance;
+		if (!inst || !shownVersion) return;
+		const changes = changesIn(shownVersion);
+		const offNames = historyNames(inst, changes);
+		const scrolled = scrollEl;
+		const offMarks =
+			flow || !scrolled || !changes.length
+				? null
+				: inst.view.track(() => {
+						const places = placeChanges(inst, scrolled, changes);
+						return () => {
+							changeMarks = places.map((place, i) => {
+								const { from, by, removed } = changes[i];
+								return {
+									...place,
+									key: `${i}`,
+									color: by
+										? `hsl(${avatarHue(by.seed, by.name)} 60% 50%)`
+										: removed
+											? 'var(--color-ui-muted)'
+											: 'var(--color-accent)',
+									label: [by?.name, removed ? 'Removed text' : 'Added text']
+										.filter(Boolean)
+										.join(': '),
+									thin: removed,
+									go: () => void inst.view.reveal(from, { align: 'center' })
+								};
+							});
+						};
+					});
+		clearNames = () => {
+			offNames();
+			offMarks?.();
+			changeMarks = [];
+		};
 	}
 
 	/* -------------------------------------------------------------------------- */
@@ -1538,6 +1572,7 @@
 	{/if}
 	{#if !flow}
 		<ScrollThumb scroller={scrollEl} top={THUMB_TOP_PX} />
+		<ScrollMarks scroller={scrollEl} marks={changeMarks} top={THUMB_TOP_PX} />
 	{/if}
 	{#if historyOpen && history}
 		<div class="history-dock" use:portal={flow ? dockTarget : null}>
@@ -1755,6 +1790,20 @@
 		box-shadow: inset 3px 0 0 hsl(var(--hue) 65% 50%);
 	}
 
+	.doc-editor :global(.hist-del) {
+		color: var(--color-ui-muted);
+		text-decoration: line-through;
+		text-decoration-color: var(--color-ui-muted);
+	}
+
+	.doc-editor :global(.hist-del.lines) {
+		display: block;
+	}
+
+	.doc-editor :global(.hist-del[style*='--hue']) {
+		text-decoration-color: hsl(var(--hue) 60% 50%);
+	}
+
 	.doc-editor :global(.hist-name) {
 		left: var(--x) !important;
 		white-space: nowrap;
@@ -1777,6 +1826,6 @@
 		top: 0;
 		bottom: auto;
 		font-size: 12px;
-		line-height: var(--editor-pin-height);
+		line-height: min(var(--editor-pin-height), 22px);
 	}
 </style>

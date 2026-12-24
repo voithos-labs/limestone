@@ -1142,6 +1142,10 @@
 		overflow-anchor: none;
 	}
 
+	.view-body.flow:has(:global(.feed-face)) {
+		overflow-anchor: auto;
+	}
+
 	.view-body.flow::-webkit-scrollbar {
 		display: none;
 	}

@@ -685,7 +685,7 @@ function buildCheckpoints(docId: string, doc: Doc, device: string): Checkpoint[]
  */
 export interface StateDelta {
 	inserts: { from: number; to: number; by?: PersonRef }[];
-	removals: { at: number; text: string }[];
+	removals: { at: number; text: string; lines?: boolean; by?: PersonRef }[];
 }
 
 export async function historyCheckpoints(ref: DocRef): Promise<Checkpoint[]> {

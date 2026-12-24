@@ -4,7 +4,7 @@
  * a version is previewed.
  */
 
-import type { Block, Paint } from '@voithos-labs/aragonite/plugin';
+import type { Block, Paint, PluginView } from '@voithos-labs/aragonite/plugin';
 import type { EditorInstance } from '@voithos-labs/aragonite';
 import type { StateDelta } from '#lib/services/history.js';
 import { myself, type PersonRef } from '#lib/views/people.js';
@@ -19,9 +19,23 @@ function tint(by?: PersonRef): { attrs?: { style: string } } {
 
 export function historyMarks(block: Block, delta: StateDelta | null): Paint[] {
 	const added = delta?.inserts.filter((ins) => ins.from < block.to && ins.to > block.from) ?? [];
-	if (added.length === 0) return [];
-	if (!block.prose) return [{ type: 'block', class: HISTORY_BLOCK_CLASS, ...tint(added[0].by) }];
+	if (!block.prose)
+		return added.length
+			? [{ type: 'block', class: HISTORY_BLOCK_CLASS, ...tint(added[0].by) }]
+			: [];
 	const marks: Paint[] = [];
+	const start = block.byteAt(0);
+	const end = block.byteAt(block.text.trimEnd().length);
+	for (const removal of delta?.removals ?? []) {
+		if (removal.at < block.from || removal.at > end) continue;
+		marks.push({
+			type: 'widget',
+			at: Math.max(start, removal.at),
+			side: 'before',
+			view: removedText,
+			data: removal
+		});
+	}
 	for (const line of lines(block)) {
 		for (const ins of added) {
 			const from = Math.max(ins.from, line.from);
@@ -33,6 +47,83 @@ export function historyMarks(block: Block, delta: StateDelta | null): Paint[] {
 	return marks;
 }
 
+const removedText: PluginView<{ paint: { data?: unknown } }> = (target, { paint }) => {
+	const { text, by, lines } = paint.data as StateDelta['removals'][number];
+	const el = document.createElement('del');
+	el.className = 'hist-del';
+	el.classList.toggle('lines', !!lines);
+	if (by) el.style.setProperty('--hue', String(avatarHue(by.seed, by.name)));
+	el.textContent = text.trim().replace(/\s*\n\s*/g, ' ');
+	target.append(el);
+	return {};
+};
+
+export interface Change {
+	from: number;
+	to: number;
+	by?: PersonRef;
+	removed: boolean;
+}
+
+export function changesIn({ text, delta }: { text: string; delta: StateDelta }): Change[] {
+	const out: Change[] = delta.removals.map(({ at, by }) => ({
+		from: at,
+		to: at,
+		by,
+		removed: true
+	}));
+	for (const { from, to, by } of delta.inserts) {
+		const added = text.slice(from, to);
+		const start = added.search(/\S/);
+		if (start >= 0)
+			out.push({ from: from + start, to: from + added.trimEnd().length, by, removed: false });
+	}
+	return out.sort((a, b) => a.from - b.from);
+}
+
+export function placeChanges(
+	editor: EditorInstance,
+	scroller: HTMLElement,
+	changes: Change[]
+): { top: number; height: number }[] {
+	const list = scroller.querySelector('.block-list')?.getBoundingClientRect();
+	if (!list) return [];
+	const zero = scroller.getBoundingClientRect().top - scroller.scrollTop;
+	const blocks = editor.doc.blocks;
+	const boxes = blocks.map((b) => editor.view.boxOf(b));
+	const first = boxes.findIndex(Boolean);
+	const last = boxes.findLastIndex(Boolean);
+	const tops: number[] = [];
+	const heights: number[] = [];
+	const share = (from: number, to: number, top: number, bottom: number) => {
+		const lines = blocks.slice(from, to).map((b) => 1 + Math.ceil((b.to - b.from) / LINE_CHARS));
+		const unit = (bottom - top) / (lines.reduce((sum, n) => sum + n, 0) || 1);
+		lines.forEach((n, i) => {
+			tops[from + i] = top;
+			heights[from + i] = n * unit;
+			top += n * unit;
+		});
+	};
+	if (first < 0) share(0, blocks.length, list.top, list.bottom);
+	else {
+		share(0, first, list.top, boxes[first]!.top);
+		share(last + 1, blocks.length, boxes[last]!.bottom, list.bottom);
+	}
+	const edge = (at: number, side: 'top' | 'bottom'): number => {
+		const i = blocks.findLastIndex((b) => b.from <= at);
+		if (i < 0) return list.top;
+		const box = boxes[i];
+		if (box) return (editor.view.caretBoxAt(at) ?? box)[side];
+		const { from, to } = blocks[i];
+		return tops[i] + heights[i] * Math.min(1, (at - from) / Math.max(1, to - from));
+	};
+	return changes.map(({ from, to }) => {
+		const top = edge(from, 'top');
+		return { top: top - zero, height: Math.max(0, edge(to, 'bottom') - top) };
+	});
+}
+
+const LINE_CHARS = 90;
 const NAME_ROOM = 90;
 const NAME_GAP = 6;
 
@@ -43,38 +134,21 @@ interface Name {
 	end: number;
 }
 
-function nameTag({ key, name, seed }: PersonRef, removed: boolean): HTMLElement {
+function nameTag({ key, name, seed }: PersonRef): HTMLElement {
 	const el = document.createElement('div');
 	el.className = 'hist-name';
 	el.style.setProperty('--hue', String(avatarHue(seed, name)));
 	const label = document.createElement('span');
-	const who = key === myself()?.id ? 'You' : name.split(' ')[0];
-	label.textContent = removed ? `${who} removed text` : who;
+	label.textContent = key === myself()?.id ? 'You' : name.split(' ')[0];
 	label.title = name;
 	el.append(label);
 	return el;
 }
 
-export function historyNames(
-	editor: EditorInstance,
-	text: string,
-	{ inserts, removals }: StateDelta,
-	by: PersonRef[]
-): () => void {
+export function historyNames(editor: EditorInstance, changes: Change[]): () => void {
 	const names: Name[] = [];
-	for (const { from, to, by: writer } of inserts) {
-		const added = text.slice(from, to);
-		const words = added.search(/\S/);
-		if (writer && words >= 0)
-			names.push({
-				el: nameTag(writer, false),
-				by: writer,
-				at: from + words,
-				end: from + added.trimEnd().length
-			});
-	}
-	if (!inserts.length && by.length === 1 && removals.length)
-		names.push({ el: nameTag(by[0], true), by: by[0], at: removals[0].at, end: removals[0].at });
+	for (const { from, to, by } of changes)
+		if (by) names.push({ el: nameTag(by), by, at: from, end: to });
 
 	const pins = names.map(({ el, at }) => editor.view.pin(el, at));
 	const stop = editor.view.track(() => {

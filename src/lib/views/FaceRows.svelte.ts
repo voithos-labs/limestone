@@ -232,7 +232,7 @@ export class FaceRows {
 		const view = this.view();
 		const face = this.face();
 		const scope = this.scope();
-		const page = Math.min(PAGE, this.limit() ?? PAGE);
+		const page = this.limit() ?? PAGE;
 		if (!silent) this.loading = true;
 		this.error = '';
 		try {
@@ -287,13 +287,14 @@ export class FaceRows {
 			}
 			if (!sameTags(this.rowTags, tags)) this.rowTags = tags;
 			this.searchHits = hits;
-			this.total = out.length;
+			const partial = !q && out.length === page;
+			this.total = partial ? Math.max(this.total, out.length) : out.length;
 			// rows still here after all weren't leaving; the ones gone keep their mark while
 			// their exit plays, then it's dropped
 			const gone = [...this.leaving].filter((id) => !out.some((r) => r.id === id));
 			for (const id of this.leaving) if (!gone.includes(id)) this.leaving.delete(id);
 			if (gone.length) setTimeout(() => gone.forEach((id) => this.leaving.delete(id)), 400);
-			if (!q && out.length === page) {
+			if (partial) {
 				view
 					.countMembers({ face, scope })
 					.then((n) => {

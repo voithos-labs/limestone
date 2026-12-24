@@ -13,9 +13,9 @@
 	} = $props();
 
 	const count = $derived(history.count);
-	const max = $derived(Math.max(0, count - 1));
-	const pct = $derived(max > 0 ? (history.index / max) * 100 : 100);
 	const empty = $derived(count < 2);
+	const max = $derived(empty ? 0 : count);
+	const pct = $derived(max > 0 ? (history.index / max) * 100 : 100);
 
 	function formatWhen(ms: number): string {
 		const d = new Date(ms);
@@ -43,7 +43,7 @@
 	// Every label the slider can show, so the slot is sized to the widest one and never shifts.
 	const labels = $derived.by(() => {
 		const all = new Set<string>([whenLabel, 'Current version']);
-		for (const cp of history.checkpoints.slice(0, -1)) all.add(formatWhen(cp.time));
+		for (const cp of history.checkpoints) all.add(formatWhen(cp.time));
 		return [...all];
 	});
 

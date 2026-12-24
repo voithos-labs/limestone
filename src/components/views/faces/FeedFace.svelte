@@ -1,3 +1,7 @@
+<script lang="ts" module>
+	const left = new Map<string, { shown: number; total: number }>();
+</script>
+
 <script lang="ts">
 	import { nameGuard } from '#lib/util/paths.js';
 	import { stampTitle } from '#lib/views/dateFormat.js';
@@ -7,7 +11,7 @@
 	import type { SettingsState } from '#lib/models/Settings.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
 	import { FaceRows, RowPlaces, cardDate } from '#lib/views/FaceRows.svelte.js';
-	import FeedCard, { scrollerOf } from '../FeedCard.svelte';
+	import FeedCard, { scrollerOf, typicalHeight } from '../FeedCard.svelte';
 	import { isStatusField, TODO_DONE } from '#lib/models/View.svelte.js';
 	import {
 		checkDone,
@@ -66,6 +70,17 @@
 		() => shown
 	);
 	const places = new RowPlaces(() => view, rows);
+
+	const GAP = 12;
+	const estimate = typicalHeight();
+	const returning = untrack(() => left.get(rows.signature()));
+	if (returning) {
+		shown = returning.shown;
+		rows.total = returning.total;
+	}
+	$effect(() => {
+		if (!rows.loading) left.set(rows.signature(), { shown, total: rows.total });
+	});
 	const doneField = $derived(view.fields.find((f) => f.id === TODO_DONE) ?? null);
 
 	function autoMore(node: HTMLElement) {
@@ -80,7 +95,10 @@
 	}
 
 	function showMore() {
-		shown += STEP;
+		const foot = faceEl?.querySelector('.more')?.getBoundingClientRect();
+		const box = faceEl && scrollerOf(faceEl)?.getBoundingClientRect();
+		const missing = foot && box ? Math.ceil((box.bottom - foot.top) / (estimate + GAP)) : 0;
+		shown += Math.max(STEP, Math.min(missing, shown));
 		rows.load(true);
 	}
 
@@ -93,7 +111,7 @@
 	const WARM = 6;
 	const warm = new Map<string, Promise<AnyDoc>>();
 	function warmFor(id: string, index: number): Promise<AnyDoc> | undefined {
-		if (index >= WARM) return warm.get(id);
+		if (returning || index >= WARM) return warm.get(id);
 		let p = warm.get(id);
 		if (!p) {
 			p = Doc.load(id);
@@ -106,10 +124,18 @@
 	const REVEAL_MS = 400;
 	let ready = $state(false);
 	const settled = new Set<string>();
+	function onScreen(): HTMLElement[] {
+		const box = faceEl && scrollerOf(faceEl)?.getBoundingClientRect();
+		if (!faceEl || !box) return [];
+		return [...faceEl.querySelectorAll<HTMLElement>(':scope > .slot')].filter((slot) => {
+			const at = slot.getBoundingClientRect();
+			return at.bottom > box.top && at.top < box.bottom;
+		});
+	}
 	function settle(id: string) {
 		if (ready) return;
 		settled.add(id);
-		if (cards.slice(0, WARM).every((r) => settled.has(r.id))) ready = true;
+		if (onScreen().every((slot) => settled.has(slot.dataset.id!))) ready = true;
 	}
 	$effect(() => {
 		if (ready || !cards.length) return;
@@ -120,10 +146,10 @@
 	let faceEl: HTMLElement | null = $state(null);
 	$effect(() => {
 		if (!ready) return;
-		faceEl?.querySelectorAll(':scope > .slot').forEach((slot, i) =>
+		onScreen().forEach((slot, i) =>
 			slot.animate([{ opacity: 0 }, { opacity: 1 }], {
 				duration: 200,
-				delay: Math.min(i, WARM) * 30,
+				delay: returning ? 0 : Math.min(i, WARM) * 30,
 				easing: 'ease',
 				fill: 'backwards'
 			})
@@ -289,6 +315,7 @@
 			done={doneField && rows.memberOf(row, doneField) ? checkDone(row, doneField) : null}
 			onToggle={() => doneField && rows.toggle(row, doneField)}
 			warm={warmFor(row.id, i)}
+			{estimate}
 			{moveable}
 			{editor}
 			{settings}
@@ -306,9 +333,18 @@
 	{:else if rows.rows.length === 0}
 		<div class="foot">{rows.query ? 'No matches' : 'No documents'}</div>
 	{:else if rows.total > rows.rows.length}
-		<button class="foot more" type="button" use:autoMore onclick={showMore}>
-			{rows.total - rows.rows.length} more
-		</button>
+		{@const rest = rows.total - rows.rows.length}
+		{#key rows.rows.length}
+			<button
+				class="foot more"
+				type="button"
+				style:height="{rest * (estimate + GAP) - GAP}px"
+				use:autoMore
+				onclick={showMore}
+			>
+				{rest} more
+			</button>
+		{/key}
 	{/if}
 </div>
 
@@ -466,6 +502,10 @@
 	}
 
 	.more {
+		display: flex;
+		flex-shrink: 0;
+		justify-content: center;
+		align-items: flex-start;
 		cursor: pointer;
 	}
 

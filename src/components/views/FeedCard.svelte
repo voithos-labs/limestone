@@ -1,18 +1,44 @@
 <script lang="ts" module>
-	const waiting: (() => void)[] = [];
+	type Waiting = { node: Element; mount: () => void };
+	let waiting: Waiting[] = [];
 	let draining = false;
 
+	function distance(node: Element): number {
+		const box = node.getBoundingClientRect();
+		return Math.max(0, -box.bottom, box.top - innerHeight);
+	}
+
 	function drain() {
-		waiting.shift()?.();
+		let nearest: Waiting | null = null;
+		let least = Infinity;
+		waiting = waiting.filter((w) => w.node.isConnected);
+		for (const w of waiting) {
+			const away = distance(w.node);
+			if (away >= least) continue;
+			least = away;
+			nearest = w;
+		}
+		waiting = waiting.filter((w) => w !== nearest);
+		nearest?.mount();
 		if (waiting.length) requestAnimationFrame(drain);
 		else draining = false;
 	}
 
-	function queueMount(mount: () => void) {
-		waiting.push(mount);
+	function queueMount(node: Element, mount: () => void) {
+		waiting.push({ node, mount });
 		if (draining) return;
 		draining = true;
 		requestAnimationFrame(drain);
+	}
+
+	const PENDING_HEIGHT = 180;
+	const heights = new Map<string, number>();
+
+	export function typicalHeight(): number {
+		if (heights.size < 5) return PENDING_HEIGHT;
+		let sum = 0;
+		for (const h of heights.values()) sum += h;
+		return Math.round(sum / heights.size);
 	}
 
 	export function scrollerOf(node: Element): Element | null {
@@ -69,6 +95,7 @@
 		settings,
 		active,
 		warm,
+		estimate = PENDING_HEIGHT,
 		onActivate,
 		onClose,
 		onSettled,
@@ -91,6 +118,7 @@
 		settings: SettingsState;
 		active: boolean;
 		warm?: Promise<AnyDoc>;
+		estimate?: number;
 		onActivate: () => void;
 		onClose: () => void;
 		onSettled?: () => void;
@@ -114,7 +142,7 @@
 		const io = new IntersectionObserver(
 			([entry]) => {
 				if (!entry.isIntersecting) return;
-				queueMount(() => (near = true));
+				queueMount(node, () => (near = true));
 				io.disconnect();
 			},
 			{ root: scrollerOf(node), rootMargin: '1200px 0px' }
@@ -124,6 +152,11 @@
 	});
 
 	const mounted = $derived(near || active);
+
+	const IMAGE_WAIT = 1500;
+	const known = untrack(() => heights.get(row.id));
+	const floor = untrack(() => (ghost ? null : (known ?? estimate)));
+	let laid = $state(false);
 
 	const ROOM = 40;
 	const WIDER = 28;
@@ -485,8 +518,22 @@
 			!(list.textContent ?? '').replace(/\u200b/g, '').trim() &&
 			!list.querySelector('img, video, audio, canvas, table, hr, input, iframe, pre');
 		if (!list && !failed && (!tab || isNote)) return;
-		const frame = requestAnimationFrame(() => onSettled?.());
-		return () => cancelAnimationFrame(frame);
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const frame = requestAnimationFrame(() => {
+			onSettled?.();
+			const images = [...(bodyEl?.querySelectorAll('img') ?? [])];
+			if (known === undefined || images.every((img) => img.complete)) laid = true;
+			else timer = setTimeout(() => (laid = true), IMAGE_WAIT);
+		});
+		return () => {
+			cancelAnimationFrame(frame);
+			clearTimeout(timer);
+		};
+	});
+
+	$effect(() => {
+		void innerH;
+		if (laid && !lifted && !ghost && cardEl) heights.set(row.id, cardEl.offsetHeight);
 	});
 
 	$effect(() => {
@@ -546,6 +593,7 @@
 			class:up
 			class:tinted={!!tint}
 			class:pending={!mounted || (!tab && !failed)}
+			class:holding={floor !== null && !laid && !lifted}
 			class:active
 			class:untitled
 			class:checked={done !== null}
@@ -558,6 +606,7 @@
 			style:left={lifted ? `${frame.left}px` : null}
 			style:width={lifted ? `${frame.width}px` : null}
 			style:max-height={up ? `${frame.max}px` : null}
+			style:min-height={floor !== null && !laid && !lifted ? `${floor}px` : null}
 			onclick={onCardClick}
 			onkeydown={onCardKey}
 			onkeyup={() => (formatBar = true)}
@@ -769,6 +818,16 @@
 
 	.feed-card.pending {
 		min-height: 180px;
+	}
+
+	.feed-card.holding {
+		display: flex;
+		flex-direction: column;
+	}
+
+	.feed-card.holding .foot {
+		flex-shrink: 0;
+		margin-top: auto;
 	}
 
 	.feed-card.tinted {
