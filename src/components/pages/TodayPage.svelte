@@ -7,6 +7,7 @@
 		EllipsisVertical,
 		Folder as FolderIcon,
 		Group,
+		Image as ImageIcon,
 		Lightbulb,
 		NotebookPen,
 		Plus,
@@ -66,11 +67,15 @@
 		palette,
 		type PickItem
 	} from '#lib/overlays.svelte.js';
+	import { PageCover } from '#lib/views/pageCover.svelte.js';
 	import { nameGuard } from '#lib/util/paths.js';
 	import DocumentEditor from '../editor/DocumentEditor.svelte';
 	import NoteDialog from '../views/NoteDialog.svelte';
 	import DateValueEditor from '../views/editors/DateValueEditor.svelte';
 	import Menu from '../ui/Menu.svelte';
+	import CoverTools from '../ui/CoverTools.svelte';
+	import PageBanner from '../ui/PageBanner.svelte';
+	import CoverSourceDialog from '../dialogs/CoverSourceDialog.svelte';
 	import MoveDialog from '../dialogs/MoveDialog.svelte';
 	import RowEditors from '../views/editors/RowEditors.svelte';
 
@@ -91,6 +96,8 @@
 	const showSuggestions = $derived(settings.get<boolean>('today.suggestions') ?? true);
 	let pageEl: HTMLElement | null = $state(null);
 	let pageWidth = $state(0);
+	let pageHeight = $state(0);
+	const narrow = $derived(pageWidth > 0 && pageWidth < NARROW);
 
 	const view = View.create('Today');
 	const field = (id: string) => view.fields.find((f) => f.id === id)!;
@@ -382,6 +389,17 @@
 		picked = d && !sameDay(d, clock.today) ? d : null;
 	}
 
+	const cover = new PageCover(
+		untrack(() => settings),
+		'today',
+		{
+			root: () => pageEl,
+			text: () => 'h1 .date, .cat',
+			contrast: () => 4.5,
+			layout: () => [pageWidth, pageHeight, showNote, weekday, date]
+		}
+	);
+
 	let optionsOpen = $state(false);
 	let optionsEl: HTMLElement | null = $state(null);
 	let folderOpen = $state(false);
@@ -392,6 +410,7 @@
 		{ value: 'suggestions', label: 'Suggestions', icon: Lightbulb },
 		{ value: 'by_project', label: 'Group by project', icon: Group },
 		{ kind: 'divider' },
+		...(cover.url ? [] : [{ value: 'cover', label: 'Add cover', icon: ImageIcon }]),
 		{
 			value: 'folder',
 			label: 'Notes folder…',
@@ -411,9 +430,10 @@
 	}
 
 	function onOption(value: string) {
-		if (value === 'folder') {
+		if (value === 'folder' || value === 'cover') {
 			optionsOpen = false;
-			folderOpen = true;
+			if (value === 'cover') cover.picking = true;
+			else folderOpen = true;
 			return;
 		}
 		settings
@@ -424,19 +444,38 @@
 
 <svelte:window onkeydown={(e) => undoKey(e, view.id, pageEl)} />
 
-<div class="today" bind:this={pageEl} bind:clientWidth={pageWidth}>
-	<button
-		class="options"
-		type="button"
-		title="Today options"
-		aria-label="Today options"
-		bind:this={optionsEl}
-		onclick={openOptions}
-	>
-		<EllipsisVertical size={16} />
-	</button>
+<div
+	class="today"
+	class:covered={!!cover.url}
+	class:full={cover.full}
+	class:adjusting={cover.adjusting}
+	style:--ink={cover.ink || null}
+	bind:this={pageEl}
+	bind:clientWidth={pageWidth}
+	bind:clientHeight={pageHeight}
+	role="presentation"
+	onpointermove={(e) => cover.track(e)}
+	onpointerleave={() => (cover.nearTop = false)}
+>
+	{#if cover.full}<PageBanner {cover} />{/if}
 	<div class="scroll">
-		<div class="inner" class:narrow={pageWidth > 0 && pageWidth < NARROW} class:alone={!showNote}>
+		{#if cover.url && !cover.full}<PageBanner {cover} />{/if}
+		<div class="tools" style:--tool-ink={cover.toolInk || null}>
+			{#if cover.url}
+				<CoverTools shown={cover.nearTop} split tools={cover.tools} />
+			{/if}
+			<button
+				class="options"
+				type="button"
+				title="Today options"
+				aria-label="Today options"
+				bind:this={optionsEl}
+				onclick={openOptions}
+			>
+				<EllipsisVertical size={16} />
+			</button>
+		</div>
+		<div class="inner" class:narrow class:alone={!showNote}>
 			<h1>
 				<button
 					class="date"
@@ -589,6 +628,8 @@
 	onChange={pickDay}
 />
 
+<CoverSourceDialog bind:open={cover.picking} maxEdge={3840} onPicked={(ref) => cover.pick(ref)} />
+
 <Menu
 	bind:open={optionsOpen}
 	anchor={optionsEl}
@@ -612,13 +653,18 @@
 
 <style>
 	.today {
+		--cover-gap: 4px;
 		position: relative;
-		height: 100%;
+		height: calc(100% - 2 * var(--cover-gap));
+		margin: var(--cover-gap);
+		border-radius: 6px;
+		overflow: hidden;
 		font-family: var(--font-ui);
 		color: var(--color-text-primary);
 	}
 
 	.scroll {
+		position: relative;
 		height: 100%;
 		overflow-y: auto;
 		scrollbar-width: none;
@@ -629,6 +675,7 @@
 	}
 
 	.inner {
+		position: relative;
 		display: grid;
 		grid-template: 'date bar' 44px 'note list' 1fr / minmax(0, 6fr) minmax(0, 5fr);
 		gap: 26px var(--side-gap);
@@ -636,14 +683,14 @@
 		max-width: var(--view-max-width);
 		min-height: 100%;
 		margin: 0 auto;
-		padding: 96px 24px 60px;
+		padding: calc(96px - var(--cover-gap)) 24px 60px;
 	}
 
 	.inner.narrow {
 		grid-template: 'date' 44px 'bar' 44px 'list' auto 'note' 1fr / minmax(0, var(--feed-width));
 		justify-content: center;
 		row-gap: 20px;
-		padding-top: 66px;
+		padding-top: calc(66px - var(--cover-gap));
 	}
 
 	.inner.alone {
@@ -653,11 +700,15 @@
 		align-content: start;
 	}
 
-	.options {
+	.tools {
 		position: absolute;
-		top: 12px;
-		right: 12px;
+		top: calc(12px - var(--cover-gap));
+		right: calc(12px - var(--cover-gap));
 		z-index: 2;
+		display: flex;
+	}
+
+	.options {
 		display: grid;
 		place-items: center;
 		width: 32px;
@@ -764,14 +815,15 @@
 		padding: 0;
 		border: none;
 		border-radius: 50%;
-		background: var(--chip-bg);
+		--box-bg: var(--chip-bg);
 		color: var(--color-ui-dulled);
 		cursor: pointer;
+		background: var(--box-bg);
 	}
 
 	:global(:root[data-theme-type='light']) .find-btn,
 	.find-btn:hover {
-		background: var(--chip-bg-hover);
+		--box-bg: var(--chip-bg-hover);
 	}
 
 	.find-btn:hover {
@@ -786,17 +838,18 @@
 		border: none;
 		border-radius: 22px;
 		outline: none;
-		background: var(--chip-bg);
+		--box-bg: var(--chip-bg);
 		font: inherit;
 		font-size: 15px;
 		color: var(--color-text-primary);
 		transition: background-color 140ms ease;
+		background: var(--box-bg);
 	}
 
 	:global(:root[data-theme-type='light']) .bar > input,
 	.bar > input:hover,
 	.bar > input:focus {
-		background: var(--chip-bg-hover);
+		--box-bg: var(--chip-bg-hover);
 	}
 
 	.bar > input::placeholder {
@@ -945,6 +998,110 @@
 		margin: 0 -24px;
 		min-height: 160px;
 		cursor: text;
+	}
+
+	.covered .inner {
+		padding-top: 174px;
+	}
+
+	.covered .inner.narrow,
+	.covered .inner.alone {
+		padding-top: 110px;
+	}
+
+	.covered h1 {
+		position: relative;
+		top: -18px;
+	}
+
+	.full h1 {
+		top: 0;
+	}
+
+	.covered .narrow h1,
+	.covered .alone h1 {
+		top: 18px;
+	}
+
+	.covered h1,
+	.covered .date :global(svg),
+	.covered .cat {
+		color: var(--ink, var(--color-text-primary));
+	}
+
+	.covered .cat {
+		margin-bottom: 1px;
+	}
+
+	.covered .back {
+		background: linear-gradient(rgb(var(--color-accent-rgb) / 0.2) 0 0) var(--color-surface);
+	}
+
+	.covered .options,
+	.covered .options:hover {
+		background: transparent;
+		color: var(--tool-ink, var(--color-text-primary));
+	}
+
+	.covered .options {
+		opacity: 0.75;
+		transition: opacity 120ms ease;
+	}
+
+	.covered .options:hover,
+	.covered .options:focus-visible {
+		opacity: 1;
+	}
+
+	.covered .bar > input,
+	.covered .find-btn {
+		background: linear-gradient(var(--box-bg) 0 0) var(--color-surface);
+		box-shadow: var(--menu-shadow);
+	}
+
+	.adjusting .tools {
+		visibility: hidden;
+	}
+
+	.adjusting h1,
+	.adjusting .bar,
+	.full.adjusting .list,
+	.full.adjusting .note {
+		opacity: 0.35;
+	}
+
+	.full .list,
+	.full .note {
+		align-self: start;
+		border-radius: 12px;
+		background: var(--color-surface);
+		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+	}
+
+	.full .list {
+		padding: 10px 20px;
+	}
+
+	.full .list:empty {
+		display: none;
+	}
+
+	.full .note {
+		margin: 0;
+		padding: 10px 0;
+	}
+
+	.inner:not(.narrow) .note {
+		margin-top: -16px;
+	}
+
+	.covered .inner:not(.narrow) .note {
+		margin-top: -28px;
+	}
+
+	.full .inner:not(.narrow) .note,
+	.full .inner:not(.narrow, .alone) .list {
+		margin-top: -12px;
 	}
 
 	.note-head {
