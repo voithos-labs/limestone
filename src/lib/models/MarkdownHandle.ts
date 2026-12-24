@@ -41,7 +41,6 @@ import {
 import { sanitizeSegment } from '#lib/util/paths.js';
 import { creationSource, defaultNoteDir, noteSelfWrite, type Source } from './Source';
 import Tag, { tagSlug } from './Tag';
-import Folder from './Folder';
 import Doc, { type DocumentRow } from './Doc';
 
 // ── Interfaces ───────────────────────────────────────────────────────────────────────

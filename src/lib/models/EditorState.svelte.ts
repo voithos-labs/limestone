@@ -400,11 +400,6 @@ class EditorState {
 		return this.tabs.find((v) => v.id === id);
 	}
 
-	get focusedDocument(): MarkdownHandle | undefined {
-		const tab = this.focusedTab;
-		return tab?.content.type === 'markdown' ? tab.content.handle : undefined;
-	}
-
 	get focusedView(): View | undefined {
 		const tab = this.focusedTab;
 		return tab?.content.type === 'view' ? tab.content.view : undefined;
@@ -752,18 +747,6 @@ class EditorState {
 		return this.tabs.filter((t) => t.pinned).length;
 	}
 
-	reorderTab(fromIndex: number, toIndex: number, pinned: boolean) {
-		const strip = this.strip;
-		const [tab] = strip.splice(fromIndex, 1);
-		tab.pinned = pinned;
-		const pinnedRem = strip.filter((t) => t.pinned).length;
-		const dest = pinned
-			? Math.min(Math.max(toIndex, 0), pinnedRem)
-			: Math.min(Math.max(toIndex, pinnedRem), strip.length);
-		strip.splice(dest, 0, tab);
-		this.strip = strip;
-	}
-
 	togglePin(id: string) {
 		const strip = this.strip;
 		const idx = strip.findIndex((t) => t.id === id);
@@ -783,31 +766,6 @@ class EditorState {
 	closeUnpinned() {
 		const toClose = this.strip.filter((t) => !t.pinned).map((t) => t.id);
 		for (const id of toClose) this.closeTab(id);
-	}
-
-	/**
-	 * returns TabState instances in reverse accessed order (last is most recent) within editor
-	 *
-	 * lazily cleans up previously removed tabs from this.tabAccessOrderById
-	 */
-	cleanTabsAccessedOrder(): TabState[] {
-		let tabsAccessedOrder: TabState[] = [];
-		let missingTabsIndexes: number[] = [];
-		for (const [i, id] of this.tabAccessOrderById.entries()) {
-			let tabIndex = this.tabs.findIndex((v) => v.id === id);
-			if (tabIndex === -1) {
-				// queue remove referenced tab from this.tabAccessOrderById (sync)
-				missingTabsIndexes.push(i);
-			} else {
-				tabsAccessedOrder.push(this.tabs[tabIndex]);
-			}
-		}
-		// clean missing tabs
-		this.tabAccessOrderById = this.tabAccessOrderById.filter(
-			(_, i) => !missingTabsIndexes.includes(i)
-		);
-
-		return tabsAccessedOrder;
 	}
 }
 

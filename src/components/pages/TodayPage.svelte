@@ -76,7 +76,6 @@
 	} from '#lib/views/daily.js';
 	import {
 		addSourceRequest,
-		mark,
 		reportError,
 		type MenuEntry,
 		palette,

@@ -1,19 +1,3 @@
-<script module lang="ts">
-	import { listSources as allSources, type Source as SourceRow } from '#lib/models/Source.js';
-	import FolderModel from '#lib/models/Folder.js';
-
-	let pendingLists: Promise<[FolderModel[], SourceRow[]]> | null = null;
-
-	function sharedLists(): Promise<[FolderModel[], SourceRow[]]> {
-		if (!pendingLists) {
-			pendingLists = Promise.all([FolderModel.list(), allSources()]);
-			const clear = () => setTimeout(() => (pendingLists = null), 1000);
-			pendingLists.then(clear, clear);
-		}
-		return pendingLists;
-	}
-</script>
-
 <script lang="ts">
 	import { highlightTitle } from '#lib/util/dom.js';
 	import { invoke } from '@tauri-apps/api/core';
@@ -21,15 +5,15 @@
 	import { moveNote } from '#lib/views/move.svelte.js';
 	import MarkdownHandle from '#lib/models/MarkdownHandle.js';
 	import type { AnyDoc } from '#lib/models/Doc.js';
-	import { getSource, sourceName, listSources, type Source } from '#lib/models/Source.js';
-	import Folder, { folderId, folderIdPath, folderIdSource } from '#lib/models/Folder.js';
+	import { getSource, sourceName, type Source } from '#lib/models/Source.js';
+	import { folderId, folderIdPath, folderIdSource } from '#lib/models/Folder.js';
 	import { isAssignedUnit, listSavedViewJSON } from '#lib/models/View.svelte.js';
 	import { foldersHidden } from '#lib/models/Settings.svelte.js';
 	import type Tag from '#lib/models/Tag.js';
 	import { tagId } from '#lib/models/Tag.js';
 	import { formatDateFriendly } from '#lib/views/dateFormat.js';
 	import { folderDir, fileName } from '#lib/views/fieldValue.js';
-	import { folderPath, openHow } from '#lib/views/FaceRows.svelte.js';
+	import { openHow } from '#lib/views/FaceRows.svelte.js';
 	import { isValidSegment, nameGuard, segmentProblem } from '#lib/util/paths.js';
 	import type { MenuEntry } from '#lib/overlays.svelte.js';
 	import Menu from '../ui/Menu.svelte';
@@ -172,15 +156,11 @@
 	const draftTitle = untrack(() => handle.title);
 	const relPath = $derived(handle.relPath);
 	let source = $state<Source>(untrack(() => handle.source));
-	let folderList: Folder[] = $state([]);
-	let sources: Source[] = $state([]);
 	let tagList: Tag[] = $state(untrack(() => (loaded ? handle.tags : [])));
 
 	$effect(() => {
 		if (loaded) tagList = handle.tags;
 	});
-
-	const folders = $derived(folderList);
 
 	let tagMenuOpen = $state(false);
 	let tagsSaved = $state(0);
@@ -369,8 +349,7 @@
 
 	async function onPickFolder(groupId: string, path?: string) {
 		const targetSourceId = folderIdSource(groupId);
-		const target =
-			sources.find((s) => s.id === targetSourceId) ?? (await getSource(targetSourceId));
+		const target = await getSource(targetSourceId);
 		const dir = path ?? folderIdPath(groupId);
 		const file = fileName(relPath);
 		const newRel = dir ? `${dir}/${file}` : file;
@@ -378,7 +357,6 @@
 		try {
 			if (!(await moveNote(handle, target, newRel)) || handle.deletedAt) return;
 			source = target;
-			folderList = await Folder.list();
 		} catch (e) {
 			onError(e, "This note couldn't be moved.", () => onPickFolder(groupId, path));
 		}
@@ -622,12 +600,6 @@
 			titleInput?.focus();
 			titleInput?.select();
 		}
-		sharedLists()
-			.then(([fs, ss]) => {
-				folderList = fs;
-				sources = ss;
-			})
-			.catch(() => {});
 		// the handle this hero mounted with: by teardown the prop may have moved on, and it is
 		// this document's opening that wants recording
 		const opened = handle;

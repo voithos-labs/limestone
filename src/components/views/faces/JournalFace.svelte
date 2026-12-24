@@ -114,7 +114,6 @@
 	// The rows only say which days have entries. The body face runs its own scoped query
 	// for the selected day.
 	async function loadRows() {
-		const perfT0 = performance.now();
 		try {
 			const scope: FilterNode | null = dateField
 				? {
@@ -126,14 +125,6 @@
 					}
 				: null;
 			rows = await view.getMembers(scope ? { scope, limit: 5000 } : { face, limit: 5000 });
-			const perfQuery = performance.now();
-			requestAnimationFrame(() =>
-				requestAnimationFrame(() => {
-					console.log(
-						`[perf] JournalFace load: query ${(perfQuery - perfT0).toFixed(1)}ms, render ${(performance.now() - perfQuery).toFixed(1)}ms, rows ${rows.length}`
-					);
-				})
-			);
 		} catch (e) {
 			console.error('journal load failed', e);
 		}

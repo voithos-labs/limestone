@@ -13,12 +13,10 @@
 	import {
 		Settings,
 		Search,
-		Cone,
 		Bookmark,
 		ChevronDown,
 		X,
 		Plus,
-		TextSearch,
 		GripVertical,
 		LayoutGridCircles,
 		LayoutPanelTop,
@@ -52,7 +50,6 @@
 	let collapsePinned = $derived(settings.get<boolean>('appearance.collapse_pinned_tabs') ?? true);
 
 	const settingsTab: FocusTarget = { kind: 'settings' };
-	const searchTab: FocusTarget = { kind: 'search' };
 
 	// ── Bookmarks: not a tab, a menu of places. Sources in a flyout, then the saved views ──
 	let bmSources: Source[] = $state([]);

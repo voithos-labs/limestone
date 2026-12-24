@@ -155,10 +155,6 @@ export function registerLiveBody(docId: string, live: LiveBody): () => void {
 	};
 }
 
-export function hasLiveBody(docId: string): boolean {
-	return liveBodies.has(docId);
-}
-
 const appendListeners = new Set<(sourceId: string, docId: string) => void>();
 
 export function onHistoryAppend(cb: (sourceId: string, docId: string) => void): () => void {

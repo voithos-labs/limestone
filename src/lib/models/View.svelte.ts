@@ -48,14 +48,7 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import type { Component } from 'svelte';
 import { CircleCheckBig, Highlighter } from '@lucide/svelte';
 import { personMatch } from '#lib/views/people.js';
-import type MarkdownHandle from '#lib/models/MarkdownHandle.js';
-import type Tag from '#lib/models/Tag.js';
-import Folder, {
-	folderId,
-	folderIdPath,
-	folderIdSource,
-	isSourceRoot
-} from '#lib/models/Folder.js';
+import { folderId, folderIdPath, folderIdSource, isSourceRoot } from '#lib/models/Folder.js';
 import {
 	getSource,
 	listSources,
@@ -1373,10 +1366,6 @@ export async function deleteSavedView(id: string): Promise<void> {
 	await removeHome(homeOf(prev));
 }
 
-export async function isViewSaved(id: string): Promise<boolean> {
-	return (await getViews()).has(id);
-}
-
 export function remapIds(v: unknown, oldId: string, newId: string, subpaths = false): unknown {
 	if (typeof v === 'string') {
 		if (v === oldId) return newId;
@@ -1585,14 +1574,6 @@ class View {
 		}
 		view.markPristine();
 		return view;
-	}
-
-	static createFromUnit(unit: Tag | Folder): View {
-		return View.createForUnit(unit.id, unit.slug);
-	}
-
-	static createFromSource(source: Source): View {
-		return View.createForUnit(folderId(source.id, ''), sourceName(source));
 	}
 
 	/** The saved view for this unit if there is one, else a fresh temporary one */

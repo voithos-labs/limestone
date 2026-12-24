@@ -63,7 +63,7 @@
 	import { projectMenuItems } from '#lib/views/project.svelte.js';
 	import NoteDialog from '../views/NoteDialog.svelte';
 	import FeedFace from '../views/faces/FeedFace.svelte';
-	import { Crop, FilePlus, FolderPlus, ImageUp, Settings, SquareCheck, X } from '@lucide/svelte';
+	import { Crop, FilePlus, FolderPlus, ImageUp, SquareCheck, X } from '@lucide/svelte';
 	import { globalCoverUrl } from '#lib/services/assets.js';
 	import { readInk } from '#lib/util/coverInk.js';
 	import { fabContextMenu } from '../views/NewFab.svelte';
@@ -551,7 +551,6 @@
 	const unitKind = $derived(
 		view.unit?.startsWith('folder:') ? 'folder' : view.unit?.startsWith('tag:') ? 'tag' : null
 	);
-	const unitIsRoot = $derived(unitKind === 'folder' && isSourceRoot(view.unit!));
 	const subject = $derived(mark(unitKind === 'tag' ? 'tag' : 'project', view.slug));
 
 	// new folders go into the folder being shown

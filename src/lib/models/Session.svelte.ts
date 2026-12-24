@@ -13,7 +13,6 @@ import { SvelteSet } from 'svelte/reactivity';
 import EditorState, { type EditorJSON, TabState } from '#lib/models/EditorState.svelte.js';
 import { SettingsState, getSetting, registerSettings } from '#lib/models/Settings.svelte.js';
 import { loadStatuses } from '#lib/models/View.svelte.js';
-import type { Source } from '#lib/models/Source.js';
 import {
 	applyAccent,
 	applyTheme,
@@ -107,7 +106,6 @@ class Session {
 	themeDark: string = $state(DEFAULT_THEME_KEYS.dark);
 	themeLight: string = $state(DEFAULT_THEME_KEYS.light);
 	systemDark = $state(false);
-	// sources: Source[];
 	missingSources = new SvelteSet<string>();
 	viewTabs: Map<string, ViewTab> = new Map();
 	settings: SettingsState;
@@ -272,10 +270,6 @@ class Session {
 		else this.themeLight = name;
 		await this.applyCurrentTheme();
 		await this.persist();
-	}
-
-	async saveTheme(key: string, theme: Theme) {
-		await this.themeStore.set(key, theme);
 	}
 
 	async listThemes(): Promise<ThemeEntry[]> {

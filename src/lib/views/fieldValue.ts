@@ -2,7 +2,6 @@ import {
 	type MemberRow,
 	type ViewField,
 	type ViewFieldType,
-	CREATABLE_FIELD_TYPES,
 	fieldKey,
 	isBuiltinField,
 	isDerived,
@@ -152,23 +151,6 @@ export function titleFor(field: ViewField, row: MemberRow): string {
 		default:
 			return valueFor(field, row);
 	}
-}
-
-const EDITABLE = new Set<string>([
-	...CREATABLE_FIELD_TYPES,
-	'repeat',
-	'created_at',
-	'updated_at',
-	'folder',
-	'tags'
-]);
-
-export function isEditable(field: ViewField): boolean {
-	return EDITABLE.has(field.type);
-}
-
-export function isMetaField(type: ViewFieldType): boolean {
-	return type === 'created_at' || type === 'updated_at';
 }
 
 const PRETTY_FIELD: Record<string, string> = {

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type View from '#lib/models/View.svelte.js';
-	import type { FilterNode, MemberRow, ViewFace } from '#lib/models/View.svelte.js';
+	import type { FilterNode, ViewFace } from '#lib/models/View.svelte.js';
 	import { TODO_DONE } from '#lib/models/View.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
 	import { FaceRows, RowPlaces, cardDate } from '#lib/views/FaceRows.svelte.js';
