@@ -81,6 +81,12 @@ struct WatchLost<'a> {
     source_id: &'a str,
 }
 
+/// Linux also reports files being opened and read, which would make the app's own reads look like
+/// changes from outside. A write still arrives as a create, modify or rename.
+fn is_change(kind: &EventKind) -> bool {
+    !matches!(kind, EventKind::Access(_))
+}
+
 fn watch(app: AppHandle, source_id: String, root: PathBuf) -> Result<SourceWatcher, String> {
     let handler_root = root.clone();
     let mut debouncer = new_debouncer_opt::<_, RecommendedWatcher, NoteIds>(
@@ -106,7 +112,7 @@ fn watch(app: AppHandle, source_id: String, root: PathBuf) -> Result<SourceWatch
             };
             let mut renames = Vec::new();
             let mut touched = BTreeSet::new();
-            for e in &events {
+            for e in events.iter().filter(|e| is_change(&e.kind)) {
                 if matches!(
                     e.kind,
                     EventKind::Modify(ModifyKind::Name(RenameMode::Both))
@@ -179,4 +185,65 @@ pub async fn set_watched_paths(app: AppHandle, targets: Vec<WatchTarget>) {
         }
     })
     .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::fs::atomic_write;
+    use std::sync::mpsc::{channel, Receiver};
+
+    fn next_change(rx: &Receiver<DebounceEventResult>, note: &Path, wait: Duration) -> bool {
+        let until = std::time::Instant::now() + wait;
+        while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
+            let Ok(res) = rx.recv_timeout(left) else {
+                return false;
+            };
+            if res
+                .unwrap()
+                .iter()
+                .any(|e| is_change(&e.kind) && e.paths.iter().any(|p| p == note))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn reading_a_note_is_not_a_change_but_writing_is() {
+        let root = std::env::temp_dir().join(format!("limestone-watch-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let note = root.join("note.md");
+        fs::write(&note, "one").unwrap();
+        // FSEvents can replay what happened just before the watch began.
+        std::thread::sleep(Duration::from_millis(500));
+
+        let (tx, rx) = channel();
+        let mut debouncer = new_debouncer_opt::<_, RecommendedWatcher, NoteIds>(
+            Duration::from_millis(50),
+            None,
+            tx,
+            NoteIds::default(),
+            notify::Config::default(),
+        )
+        .unwrap();
+        debouncer.watch(&root, RecursiveMode::Recursive).unwrap();
+        while rx.recv_timeout(Duration::from_millis(500)).is_ok() {}
+
+        fs::read_to_string(&note).unwrap();
+        let read = next_change(&rx, &note, Duration::from_millis(700));
+        atomic_write(&note, b"two").unwrap();
+        let replaced = next_change(&rx, &note, Duration::from_secs(5));
+        while rx.recv_timeout(Duration::from_millis(500)).is_ok() {}
+        fs::write(&note, "three").unwrap();
+        let written = next_change(&rx, &note, Duration::from_secs(5));
+
+        drop(debouncer);
+        let _ = fs::remove_dir_all(&root);
+        assert!(!read, "a read was reported as a change");
+        assert!(replaced, "an atomic write was missed");
+        assert!(written, "a write in place was missed");
+    }
 }
