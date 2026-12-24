@@ -3,7 +3,7 @@
 	import GonePage from './GonePage.svelte';
 	import type { GoneAction } from './GoneActions.svelte';
 	import catBox from '#assets/art/cat-box.txt?raw';
-	import { reportError } from '#lib/overlays.svelte.js';
+	import { reportError, toasts } from '#lib/overlays.svelte.js';
 	import { onDestroy, onMount } from 'svelte';
 	import { revealItemInDir } from '@tauri-apps/plugin-opener';
 	import View, { listSavedViewJSON, coverArt } from '#lib/models/View.svelte.js';
@@ -14,19 +14,15 @@
 		foldersHidden as foldersHiddenSetting,
 		type SettingsState
 	} from '#lib/models/Settings.svelte.js';
+	import SourceRemoval from '../dialogs/SourceRemoval.svelte';
+	import { sourceRemovalItems } from '#lib/views/project.svelte.js';
 	import Folder, {
 		folderId,
 		folderIdPath,
 		folderIdSource,
 		isSourceRoot
 	} from '#lib/models/Folder.js';
-	import {
-		getSource,
-		onSourceReconciled,
-		removeSource,
-		sourceName,
-		type Source
-	} from '#lib/models/Source.js';
+	import { getSource, onSourceReconciled, sourceName, type Source } from '#lib/models/Source.js';
 	import Doc from '#lib/models/Doc.js';
 	import { mark } from '#lib/overlays.svelte.js';
 	import { addSourceRequest } from '#lib/overlays.svelte.js';
@@ -38,6 +34,7 @@
 	import NewFolderDialog from '../dialogs/NewFolderDialog.svelte';
 	import frog from '#assets/art/frog.txt?raw';
 	import { openProjectSetup } from '#lib/views/project.svelte.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import {
 		isMove,
 		readMove,
@@ -338,6 +335,7 @@
 	let overCrumb: string | null = $state(null);
 
 	function crumbCanTake(targetPath: string, p: MovePayload | null): boolean {
+		if (!cloudStatus.canPlace(sourceId, targetPath)) return false;
 		if (p?.kind === 'folder') {
 			const fp = folderIdPath(p.id);
 			return fp !== targetPath && !targetPath.startsWith(fp + '/');
@@ -406,30 +404,16 @@
 		{ kind: 'divider' as const },
 		{ value: 'project', label: 'Turn into project', icon: Bookmark },
 		{ kind: 'divider' as const },
-		confirmingDelete
-			? {
-					value: 'confirm-delete',
-					label: isRoot ? 'Confirm remove' : 'Confirm delete',
-					icon: Trash2,
-					danger: true
-				}
-			: {
-					value: 'delete',
-					label: isRoot ? 'Remove source' : 'Delete folder',
-					icon: Trash2,
-					keepOpen: true
-				}
+		...(isRoot
+			? sourceRemovalItems(sourceId)
+			: [
+					confirmingDelete
+						? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
+						: { value: 'delete', label: 'Delete folder', icon: Trash2, keepOpen: true }
+				])
 	]);
 
-	// removing a source only forgets it: the folder on disk stays where it is
-	async function removeThisSource() {
-		try {
-			await removeSource(sourceId);
-			editor.closeTab(view.id, false);
-		} catch (e) {
-			reportError(e, `${subject} couldn't be removed.`);
-		}
-	}
+	let removal: ReturnType<typeof SourceRemoval> | undefined = $state();
 
 	// the folder goes to the trash and the page steps up to its parent
 	async function deleteFolder() {
@@ -463,8 +447,13 @@
 				openProjectSetup(editor, { id: unitId, name: crumbs.at(-1)?.slug ?? view.slug }, tab);
 				break;
 			case 'confirm-delete':
-				if (isRoot) await removeThisSource();
-				else await deleteFolder();
+				await deleteFolder();
+				break;
+			case 'remove-source':
+				removal?.remove(await getSource(sourceId));
+				break;
+			case 'delete-source':
+				await removal?.erase(await getSource(sourceId));
 				break;
 		}
 	}
@@ -780,6 +769,12 @@
 	bind:open={newFolderOpen}
 	onCreate={createFolder}
 	problem={(v) => siblingProblem(v, unitId, null)}
+/>
+
+<SourceRemoval
+	bind:this={removal}
+	onDone={() => editor.closeTab(view.id, false)}
+	onError={(message) => toasts.push(message)}
 />
 
 <style>

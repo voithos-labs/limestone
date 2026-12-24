@@ -271,10 +271,57 @@ fn tags_in(body: &str, span: Range<usize>) -> Vec<Tag> {
     out
 }
 
+struct AssetEmbed {
+    path: Range<usize>,
+    target: String,
+    wiki: bool,
+}
+
 /// index referenced assets
 pub fn scan_asset_refs(body: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
+    for AssetEmbed { target, .. } in asset_embeds(body) {
+        if !target.is_empty() && !out.contains(&target) {
+            out.push(target);
+        }
+    }
+    out
+}
+
+pub fn rewrite_asset_refs(body: &str, rename: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let edits: Vec<(Range<usize>, String)> = asset_embeds(body)
+        .into_iter()
+        .filter_map(|e| {
+            let to = rename(&e.target)?;
+            Some((e.path, if e.wiki { to } else { percent_encode(&to) }))
+        })
+        .collect();
+    apply_edits(
+        body,
+        edits.iter().map(|(r, t)| (r.clone(), t.as_str())).collect(),
+    )
+}
+
+fn percent_encode(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for c in path.chars() {
+        match c {
+            '%' | '#' | '(' | ')' | '<' | '>' => out.push_str(&format!("%{:02X}", c as u32)),
+            c if c.is_whitespace() => {
+                for b in c.encode_utf8(&mut [0; 4]).bytes() {
+                    out.push_str(&format!("%{b:02X}"));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn asset_embeds(body: &str) -> Vec<AssetEmbed> {
+    let mut out = Vec::new();
     for span in prose_spans(body) {
+        let base = span.start;
         let text = &body[span];
         let mut i = 0;
         while let Some(off) = text[i..].find("![") {
@@ -282,24 +329,31 @@ pub fn scan_asset_refs(body: &str) -> Vec<String> {
             let after = start + 2;
             let embed = text[after..]
                 .starts_with('[')
-                .then(|| wiki_embed(&text[after + 1..]).map(|(t, len)| (t, after + 1 + len)))
+                .then(|| wiki_embed(&text[after + 1..]).map(|(p, len)| (p, len, after + 1)))
                 .flatten();
-            let parsed =
-                embed.or_else(|| md_image(&text[after..]).map(|(t, len)| (t, after + len)));
-            let Some((target, end)) = parsed else {
+            let wiki = embed.is_some();
+            let parsed = embed.or_else(|| md_image(&text[after..]).map(|(p, len)| (p, len, after)));
+            let Some((path, len, at)) = parsed else {
                 i = after;
                 continue;
             };
-            if !target.is_empty() && !out.contains(&target) {
-                out.push(target);
-            }
-            i = end;
+            let raw = &text[at + path.start..at + path.end];
+            out.push(AssetEmbed {
+                path: base + at + path.start..base + at + path.end,
+                target: if wiki {
+                    raw.to_string()
+                } else {
+                    percent_decode(raw)
+                },
+                wiki,
+            });
+            i = at + len;
         }
     }
     out
 }
 
-fn wiki_embed(rest: &str) -> Option<(String, usize)> {
+fn wiki_embed(rest: &str) -> Option<(Range<usize>, usize)> {
     let close = rest.find("]]")?;
     let inner = &rest[..close];
     if inner.contains('[') {
@@ -308,8 +362,9 @@ fn wiki_embed(rest: &str) -> Option<(String, usize)> {
     if rest[close + 2..].starts_with('(') {
         return None;
     }
-    let target = inner.split('|').next().unwrap_or("").trim();
-    Some((target.to_string(), close + 2))
+    let target = without_fragment(inner.split('|').next().unwrap_or(""));
+    let start = target.len() - target.trim_start().len();
+    Some((start..start + target.trim().len(), close + 2))
 }
 
 fn alt_end(rest: &str) -> Option<usize> {
@@ -326,24 +381,31 @@ fn alt_end(rest: &str) -> Option<usize> {
     None
 }
 
-fn md_image(rest: &str) -> Option<(String, usize)> {
+fn md_image(rest: &str) -> Option<(Range<usize>, usize)> {
     let close = alt_end(rest)?;
     let after = close + 1;
     if !rest[after..].starts_with('(') {
         return None;
     }
     let paren = &rest[after + 1..];
-    let (dest, len) = if let Some(angled) = paren.strip_prefix('<') {
+    let (from, dest, len) = if let Some(angled) = paren.strip_prefix('<') {
         let e = angled.find('>')?;
-        (&angled[..e], e + 2)
+        (after + 2, &angled[..e], e + 2)
     } else {
         let e = paren
             .find(|c: char| c == ')' || c.is_whitespace())
             .unwrap_or(paren.len());
-        (&paren[..e], e)
+        (after + 1, &paren[..e], e)
     };
     let end = paren[len..].find(')')?;
-    Some((percent_decode(dest), after + 1 + len + end + 1))
+    Some((
+        from..from + without_fragment(dest).len(),
+        after + 1 + len + end + 1,
+    ))
+}
+
+fn without_fragment(target: &str) -> &str {
+    target.split('#').next().unwrap_or(target)
 }
 
 fn percent_decode(s: &str) -> String {
@@ -352,8 +414,9 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
+            let hex = |b: u8| (b as char).to_digit(16);
+            if let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push((hi * 16 + lo) as u8);
                 i += 3;
                 continue;
             }
@@ -591,6 +654,51 @@ mod asset_ref_tests {
                 "with space.png",
                 "Pasted image.png"
             ]
+        );
+    }
+
+    #[test]
+    fn renames_embeds_and_leaves_the_rest() {
+        let body = "![a](one.png \"t\") ![[ one.png#x|300]] ![](<two b.png>) `![](one.png)` ![](http://x/one.png)";
+        let out = rewrite_asset_refs(body, |t| match t {
+            "one.png" => Some("assets/one 2.png".into()),
+            "two b.png" => Some("assets/b(1).png".into()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(
+            out,
+            "![a](assets/one%202.png \"t\") ![[ assets/one 2.png#x|300]] ![](<assets/b%281%29.png>) `![](one.png)` ![](http://x/one.png)"
+        );
+        assert_eq!(
+            scan_asset_refs(&out)[..2],
+            ["assets/one 2.png", "assets/b(1).png"]
+        );
+    }
+
+    #[test]
+    fn a_percent_before_wide_text_is_kept_as_written() {
+        assert_eq!(
+            scan_asset_refs("![](100%完成.png) ![](a%é.png) ![](b%2"),
+            ["100%完成.png", "a%é.png"]
+        );
+    }
+
+    #[test]
+    fn a_renamed_path_keeps_its_narrow_spaces() {
+        let name = "shot 10.15\u{202f}AM.png";
+        let out = rewrite_asset_refs("![](a.png)", |_| Some(name.into())).unwrap();
+        assert_eq!(out, "![](shot%2010.15%E2%80%AFAM.png)");
+        assert_eq!(scan_asset_refs(&out), [name]);
+    }
+
+    #[test]
+    fn drops_the_fragment() {
+        assert_eq!(
+            scan_asset_refs(
+                "![[book.pdf#page=3&rect=1,2,3,4|200]] ![](a%20b.pdf#page=2) ![](c%23d.png)"
+            ),
+            vec!["book.pdf", "a b.pdf", "c#d.png"]
         );
     }
 

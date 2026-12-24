@@ -1,5 +1,10 @@
 <script lang="ts">
-	import { addSourceRequest, describeError, reportError } from '#lib/overlays.svelte.js';
+	import {
+		addSourceRequest,
+		describeError,
+		reportError,
+		settingsRequest
+	} from '#lib/overlays.svelte.js';
 	import {
 		resetAllSettings,
 		getAppInfo,
@@ -14,21 +19,64 @@
 	} from '#lib/models/Settings.svelte.js';
 	import { ACCENT_PRESETS, resolveAccent } from '#lib/services/theme.svelte.js';
 	import {
+		externalSync,
 		getDefaultSourceId,
 		listSources,
-		removeSource,
 		setDefaultSource,
 		sourceName,
 		type Source
 	} from '#lib/models/Source.js';
 	import { select } from '#lib/services/db.js';
+	import {
+		accountStatus,
+		changePassword,
+		displayName,
+		setDisplayName,
+		cloudAccount,
+		clearStorageTrash,
+		confirmEmail,
+		deleteAccount,
+		deleteCloudSource,
+		disableCloudSync,
+		enableCloudSync,
+		joinCloudSource,
+		listCloudSources,
+		syncNow,
+		listSessions,
+		requestPasswordReset,
+		requestSignInCode,
+		requestAccountDeletion,
+		resendConfirmation,
+		resetPassword,
+		signIn,
+		signInWithCode,
+		signOut,
+		signOutEverywhereElse,
+		signOutSession,
+		signUp,
+		storageOverview,
+		type AccountStatus,
+		type StorageOverview,
+		type CloudSource,
+		type CloudSession
+	} from '#lib/services/cloud.js';
+	import { cloudStatus, STUCK, type StuckWhy } from '#lib/services/cloudStatus.svelte.js';
+	import Doc from '#lib/models/Doc.js';
 	import { openPath } from '@tauri-apps/plugin-opener';
 	import SourceDialog from '../dialogs/SourceDialog.svelte';
+	import SourceRemoval from '../dialogs/SourceRemoval.svelte';
 	import SourceMenu from '../dialogs/SourceMenu.svelte';
+	import ChangePasswordDialog from '../dialogs/ChangePasswordDialog.svelte';
+	import ConfirmDialog from '../dialogs/ConfirmDialog.svelte';
+	import DeleteAccountDialog from '../dialogs/DeleteAccountDialog.svelte';
 	import Toggle from '../ui/Toggle.svelte';
+	import SyncMark from '../ui/SyncMark.svelte';
+	import Avatar from '../ui/Avatar.svelte';
+	import ProfileDialog from '../dialogs/ProfileDialog.svelte';
 	import FolderStyleTiles from '../ui/FolderStyleTiles.svelte';
 	import { updater } from '#lib/services/updater.svelte.js';
 	import Menu from '../ui/Menu.svelte';
+	import { open as openDialog } from '@tauri-apps/plugin-dialog';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import type { MenuEntry, MenuItem } from '#lib/overlays.svelte.js';
 	import type Session from '#lib/models/Session.svelte.js';
@@ -42,7 +90,7 @@
 		SHORTCUT_CATEGORIES,
 		type Action
 	} from '#lib/shortcuts.js';
-	import { onDestroy, onMount, type Component } from 'svelte';
+	import { onDestroy, onMount, untrack, type Component } from 'svelte';
 	import {
 		RotateCcw,
 		Search,
@@ -65,8 +113,19 @@
 		ArrowUp,
 		RotateCw,
 		Scale,
-		Plus
+		Plus,
+		UserRound,
+		Monitor,
+		Send,
+		Cloud,
+		HardDrive,
+		TriangleAlert,
+		Trash2,
+		FolderOpen,
+		ArrowLeft,
+		Paperclip
 	} from '@lucide/svelte';
+	import { appDataDir } from '@tauri-apps/api/path';
 
 	let { viewTab, session }: { viewTab: ViewTab; session: Session } = $props();
 
@@ -83,10 +142,11 @@
 	const GENERAL = 'general';
 	const SOURCES = 'sources';
 	const SHORTCUTS = 'shortcuts';
+	const ACCOUNT = 'account';
 	const CUSTOM = 'custom';
 	const registryTabs = SETTINGS_REGISTRY.filter((c) => c.id !== SOURCES);
 	const sourcesCategory = SETTINGS_REGISTRY.find((c) => c.id === SOURCES);
-	const sectionIds = [GENERAL, ...registryTabs.map((c) => c.id), SHORTCUTS, SOURCES];
+	const sectionIds = [GENERAL, ...registryTabs.map((c) => c.id), SHORTCUTS, SOURCES, ACCOUNT];
 
 	let activeSection = $state('');
 	let contentEl: HTMLElement | null = $state(null);
@@ -153,7 +213,8 @@
 			icon: c.id === 'appearance' ? Palette : c.id === 'editor' ? PenLine : undefined
 		})),
 		{ value: SHORTCUTS, label: 'Shortcuts', icon: Keyboard },
-		{ value: SOURCES, label: 'Sources', icon: FolderInput }
+		{ value: SOURCES, label: 'Sources', icon: FolderInput },
+		{ value: ACCOUNT, label: 'Account', icon: UserRound }
 	];
 
 	let currentItem = $derived(sectionItems.find((i) => i.value === activeSection));
@@ -220,13 +281,100 @@
 	let dialogMode: 'create' | 'edit' = $state('create');
 	let dialogSource: Source | null = $state(null);
 
+	let alsoSynced: Record<string, string> = $state({});
+
 	async function loadSources() {
-		sources = await listSources();
+		sources = (await listSources()).filter((s) => !cloudStatus.guest(s.id));
+		void Promise.all(
+			sources.map(async (s) => [s.id, await externalSync(s.path).catch(() => null)] as const)
+		).then((found) => {
+			alsoSynced = Object.fromEntries(found.filter(([, tool]) => tool)) as Record<string, string>;
+		});
 		defaultSourceId = await getDefaultSourceId();
 		for (const s of sources) countSource(s.id);
+		void loadCloudSources();
+	}
+
+	const flat = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+	let internalRoot = $state('');
+	void appDataDir().then((dir) => (internalRoot = `${flat(dir)}/synced/`));
+	const internal = (s: Source) => internalRoot !== '' && flat(s.path).startsWith(internalRoot);
+
+	let cloudSources: CloudSource[] = $state([]);
+	let adding: string | null = $state(null);
+	const offDevice = $derived(cloudSources.filter((c) => !sources.some((s) => s.id === c.id)));
+
+	async function loadCloudSources() {
+		cloudSources = cloudStatus.signedIn ? await listCloudSources().catch(() => []) : [];
+	}
+
+	let cloudMenuOpen = $state(false);
+	let cloudMenuAnchor: HTMLElement | null = $state(null);
+	let menuCloud: CloudSource | null = $state(null);
+	const cloudMenuItems: MenuEntry[] = [
+		{ value: 'add', label: 'Sync to this device', icon: HardDrive },
+		{ value: 'folder', label: 'Sync to a folder…', icon: FolderOpen },
+		{ kind: 'divider' },
+		{ value: 'delete', label: 'Delete from cloud', icon: Trash2, danger: true }
+	];
+
+	function openCloudMenu(c: CloudSource, e: MouseEvent) {
+		menuCloud = c;
+		cloudMenuAnchor = e.currentTarget as HTMLElement;
+		cloudMenuOpen = true;
+	}
+
+	async function onCloudMenu(value: string) {
+		cloudMenuOpen = false;
+		const c = menuCloud;
+		if (!c) return;
+		if (value === 'add') return addToDevice(c);
+		if (value === 'folder') {
+			const path = await openDialog({ directory: true, multiple: false });
+			if (typeof path === 'string') await addToDevice(c, path);
+			return;
+		}
+		const name = c.title || 'Untitled';
+		askSource({
+			title: `Delete ${name} from all your devices?`,
+			body: `${name} is removed from your account. Other devices move their copy to their ${BIN}, or keep it and stop syncing if it has unsynced changes or sits in a folder you chose.`,
+			action: 'Delete',
+			danger: true,
+			run: () => deleteCloudSource(c.id)
+		});
+	}
+
+	async function addToDevice(c: CloudSource, path?: string) {
+		sourceError = '';
+		adding = c.id;
+		try {
+			await joinCloudSource(c, path);
+		} catch (e) {
+			sourceError = describeError(e, "That source couldn't be added to this device.");
+		}
+		adding = null;
+		await loadSources();
 	}
 
 	let defaultSourceId: string | null = $state(null);
+
+	$effect(() => {
+		const count = [...cloudStatus.synced].filter((id) => !cloudStatus.guest(id)).length;
+		untrack(() => {
+			if (activeSection && count !== sources.filter((s) => s.synced).length) void loadSources();
+		});
+	});
+
+	const countedAt = new Map<string, number>();
+
+	$effect(() => {
+		for (const s of sources) {
+			const at = cloudStatus.sources.get(s.id)?.at;
+			if (!at || countedAt.get(s.id) === at) continue;
+			countedAt.set(s.id, at);
+			untrack(() => void countSource(s.id));
+		}
+	});
 
 	async function toggleDefaultSource(s: Source) {
 		try {
@@ -266,14 +414,40 @@
 		dialogOpen = true;
 	}
 
-	async function removeSourceAction(s: Source) {
-		try {
-			await removeSource(s.id);
-			await loadSources();
-		} catch (e) {
-			sourceError = describeError(e, "That source couldn't be removed.");
-		}
+	const BIN = navigator.userAgent.includes('Windows') ? 'Recycle Bin' : 'Trash';
+
+	interface SourceAsk {
+		title: string;
+		body: string;
+		action: string;
+		danger: boolean;
+		run: () => Promise<void>;
 	}
+
+	let ask: SourceAsk | null = $state(null);
+	let askOpen = $state(false);
+
+	function askSource(next: SourceAsk) {
+		sourceError = '';
+		ask = next;
+		askOpen = true;
+	}
+
+	async function runAsk() {
+		const current = ask;
+		if (!current) return;
+		try {
+			await current.run();
+		} catch (e) {
+			const fallback = current.danger
+				? "That source couldn't be deleted. Check your connection and try again."
+				: "That source couldn't be removed.";
+			sourceError = describeError(e, fallback);
+		}
+		await loadSources();
+	}
+
+	let removal: ReturnType<typeof SourceRemoval> | undefined = $state();
 
 	async function revealSource(s: Source) {
 		try {
@@ -300,7 +474,445 @@
 		activeSection = saved && sectionIds.includes(saved) ? saved : sectionIds[0];
 		loadSources();
 		loadGeneral();
+		loadAccount();
 	});
+
+	$effect(() => {
+		if (!settingsRequest.section || !activeSection) return;
+		const section = settingsRequest.take();
+		if (section && sectionIds.includes(section)) untrack(() => selectSection(section));
+	});
+
+	const DEFAULT_SERVER = 'https://api.limestone.app';
+	const SYNC_ART = [
+		'           ___',
+		'          (___)',
+		'   ____',
+		' _\\___ \\  |\\_/|',
+		'\\     \\ \\/ , , \\ ___',
+		' \\__   \\ \\ ="= //|||\\',
+		'  |===  \\/____)_)||||',
+		'  \\______|    | |||||',
+		'      _/_|  | | =====',
+		'     (_/  \\_)_) snd',
+		'  _________________',
+		' (                _)',
+		"  (__   '          )",
+		'    (___    _____)',
+		"        '--'"
+	].join('\n');
+	const PASSWORD_MIN = 8;
+	type AuthMode =
+		'sign-in' | 'sign-up' | 'reset-request' | 'reset-code' | 'code-request' | 'code-enter';
+
+	let account = $state<{ url: string; email: string; id: string } | null>(null);
+	let accountLoaded = $state(false);
+	let status = $state<AccountStatus | null>(null);
+	let statusError = $state('');
+	let authMode = $state<AuthMode>('code-request');
+	let nameOpen = $state(false);
+	let nameSaved = $state('');
+	let authEmail = $state('');
+	let authPassword = $state('');
+	let authCode = $state('');
+	let authBusy = $state(false);
+	let authError = $state('');
+	let authNotice = $state('');
+	let sessions = $state<CloudSession[]>([]);
+	let sessionsError = $state('');
+	let manageBusy = $state(false);
+	let passwordOpen = $state(false);
+	let passwordDone = $state(false);
+	let deleteOpen = $state(false);
+
+	const codeStep = $derived(authMode === 'reset-code' || authMode === 'code-enter');
+
+	const authReady = $derived.by(() => {
+		const email = authEmail.trim().length > 0;
+		const fresh = authPassword.length >= PASSWORD_MIN;
+		if (authMode === 'sign-in') return email && authPassword.length > 0;
+		if (authMode === 'sign-up') return email && fresh;
+		if (authMode === 'reset-request' || authMode === 'code-request') return email;
+		if (authMode === 'code-enter') return authCode.length === 6;
+		return fresh && authCode.length === 6;
+	});
+
+	const planLabel = $derived(`${status?.plan_name ?? 'Very Human'} plan`);
+
+	const storageShare = $derived(
+		status && status.storage.limit > 0 ? Math.min(1, status.storage.used / status.storage.limit) : 0
+	);
+
+	const storagePercent = $derived(
+		storageShare > 0 && storageShare < 0.01 ? '<1%' : `${Math.round(storageShare * 100)}%`
+	);
+
+	let storageOpen = $state(false);
+	let storage: StorageOverview | null = $state(null);
+	let storageError = $state('');
+	let allFiles = $state(false);
+	let trashAskOpen = $state(false);
+	const FILES_SHOWN = 6;
+
+	async function loadStorage() {
+		try {
+			storage = await storageOverview();
+			storageError = '';
+		} catch (e) {
+			storageError = describeAuth(e);
+		}
+	}
+
+	let stuckSource: Source | null = $state(null);
+	let stuckNotes: { id: string; title: string; rel_path: string; why: StuckWhy }[] = $state([]);
+	let stuckBusy = $state(false);
+
+	function stuckCount(id: string): number {
+		return cloudStatus.sources.get(id)?.stuck.length ?? 0;
+	}
+
+	async function loadStuck(s: Source) {
+		const real = cloudStatus.sources.get(s.id)?.stuck ?? [];
+		type Found = { id: string; title: string; rel_path: string };
+		const rows = await select<Found>(
+			`SELECT id, title, rel_path
+                 FROM documents
+                 WHERE source_id = ?1
+                   AND id IN (SELECT value FROM json_each(?2))`,
+			[s.id, JSON.stringify(real.map((r) => r.id))]
+		).catch(() => []);
+		const found = new Map(rows.map((r) => [r.id, r]));
+		stuckNotes = real.map(({ id, why }) => ({
+			id,
+			why,
+			title: found.get(id)?.title ?? 'Untitled note',
+			rel_path: found.get(id)?.rel_path ?? ''
+		}));
+	}
+
+	function openStuck(s: Source) {
+		stuckSource = s;
+		stuckNotes = [];
+		void loadStuck(s);
+	}
+
+	async function retryStuck() {
+		const s = stuckSource;
+		if (!s || stuckBusy) return;
+		stuckBusy = true;
+		try {
+			await syncNow(s.id);
+		} catch (e) {
+			sourceError = describeError(e, "Sync couldn't run just now.");
+		} finally {
+			stuckBusy = false;
+			if (stuckSource?.id === s.id) await loadStuck(s);
+		}
+	}
+
+	async function openStuckNote(id: string, title: string) {
+		try {
+			session.editors[0]?.openDoc(await Doc.load(id));
+		} catch (e) {
+			sourceError = describeError(e, `${title} couldn't be opened.`);
+		}
+	}
+
+	function openStorage() {
+		storageOpen = true;
+		allFiles = false;
+		void loadStorage();
+	}
+
+	async function emptyTrash() {
+		try {
+			await clearStorageTrash();
+		} catch (e) {
+			storageError = describeAuth(e);
+		}
+		await loadStorage();
+		void loadStatus();
+	}
+
+	const storageParts = $derived.by(() => {
+		if (!storage) return [];
+		const whole = storage.limit > 0 ? storage.limit : storage.used;
+		if (whole <= 0) return [];
+		const parts = storage.sources
+			.filter((x) => x.bytes > 0)
+			.map((x, i) => ({
+				id: x.id,
+				title: x.title || 'Untitled',
+				bytes: x.bytes,
+				share: x.bytes / whole,
+				shade: Math.max(0.3, 1 - i * 0.22),
+				trash: false
+			}));
+		if (storage.trash > 0) {
+			parts.push({
+				id: 'trash',
+				title: 'Trash',
+				bytes: storage.trash,
+				share: storage.trash / whole,
+				shade: 1,
+				trash: true
+			});
+		}
+		return parts;
+	});
+
+	const storageFiles = $derived.by(() => {
+		const all = storage;
+		if (!all) return [];
+		return all.largest.slice(0, allFiles ? undefined : FILES_SHOWN).map((f) => {
+			const cut = f.rel_path.lastIndexOf('/');
+			const source = all.sources.find((x) => x.id === f.source_id)?.title || 'Untitled';
+			return {
+				...f,
+				name: f.rel_path.slice(cut + 1),
+				place: cut > 0 ? `${source} / ${f.rel_path.slice(0, cut)}` : source
+			};
+		});
+	});
+
+	function byteSize(bytes: number): string {
+		const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+		let n = bytes;
+		let i = 0;
+		while (n >= 1024 && i < units.length - 1) {
+			n /= 1024;
+			i++;
+		}
+		return `${n >= 10 || i === 0 ? Math.round(n) : n.toFixed(1)} ${units[i]}`;
+	}
+
+	function describeAuth(e: unknown): string {
+		if (e instanceof TypeError)
+			return "The server couldn't be reached. Check your connection and the server address.";
+		const message = e instanceof Error ? e.message : '';
+		if (!message || /failed with|answered/i.test(message))
+			return 'The server had a problem. Try again in a moment.';
+		if (/too many/i.test(message)) return 'Too many attempts. Send a new code and try again.';
+		if (/otp|code/i.test(message))
+			return /expired/i.test(message)
+				? 'That code has expired. Send a new one and try again.'
+				: "That code isn't right. Check the email and try again.";
+		if (/session|authenticate/i.test(message))
+			return 'For security, sign out and back in, then try again.';
+		return message.endsWith('.') ? message : `${message}.`;
+	}
+
+	async function loadAccount() {
+		account = await cloudAccount();
+		accountLoaded = true;
+		if (account) return loadStatus();
+		status = null;
+		sessions = [];
+		passwordDone = false;
+		deleteOpen = false;
+		passwordOpen = false;
+		const kept = await getSetting<{ url?: string; email?: string }>('cloud');
+		if (kept?.email && !authEmail) authEmail = kept.email;
+		if (cloudStatus.expired) authNotice = 'You were signed out. Sign in again to keep syncing.';
+	}
+
+	$effect(() => {
+		const signedIn = cloudStatus.signedIn;
+		untrack(() => {
+			if (accountLoaded && signedIn !== !!account) void loadAccount();
+		});
+	});
+
+	async function loadStatus() {
+		statusError = '';
+		try {
+			status = await accountStatus();
+		} catch (e) {
+			statusError = describeAuth(e);
+			return;
+		}
+		if (status) {
+			void loadName();
+			return loadSessions();
+		}
+		await loadAccount();
+	}
+
+	async function loadName() {
+		nameSaved = await displayName().catch(() => nameSaved);
+	}
+
+	async function saveName(value: string) {
+		const next = value.trim().slice(0, 80);
+		if (next === nameSaved) return;
+		await setDisplayName(next);
+		nameSaved = next;
+	}
+
+	function setAuthMode(mode: AuthMode) {
+		authMode = mode;
+		authError = '';
+		authNotice = '';
+		authPassword = '';
+		authCode = '';
+	}
+
+	async function submitAuth(e: SubmitEvent) {
+		e.preventDefault();
+		if (authBusy || !authReady) return;
+		authBusy = true;
+		authError = '';
+		authNotice = '';
+		const url = DEFAULT_SERVER;
+		const email = authEmail.trim();
+		try {
+			if (authMode === 'reset-request') {
+				await requestPasswordReset(url, email);
+				setAuthMode('reset-code');
+				authNotice = `If ${email} has an account, a 6-digit code is on its way.`;
+				return;
+			}
+			if (authMode === 'code-request') {
+				await requestSignInCode(url, email);
+				setAuthMode('code-enter');
+				authNotice = `A 6-digit code is on its way to ${email}.`;
+				return;
+			}
+			if (authMode === 'sign-in') await signIn(url, email, authPassword);
+			else if (authMode === 'sign-up') await signUp(url, email, authPassword);
+			else if (authMode === 'code-enter') await signInWithCode(url, email, authCode);
+			else await resetPassword(url, email, authCode, authPassword);
+			setAuthMode('code-request');
+			await loadAccount();
+		} catch (err) {
+			authError = describeAuth(err);
+		} finally {
+			authBusy = false;
+		}
+	}
+
+	function onCodeInput(e: Event, submit: boolean) {
+		const input = e.target as HTMLInputElement;
+		authCode = input.value.replace(/\D/g, '').slice(0, 6);
+		input.value = authCode;
+		if (submit && authCode.length === 6) void submitCode();
+	}
+
+	async function submitCode() {
+		if (authBusy || authCode.length !== 6) return;
+		authBusy = true;
+		authError = '';
+		authNotice = '';
+		try {
+			await confirmEmail(authCode);
+			authCode = '';
+			await loadStatus();
+		} catch (e) {
+			authError = describeAuth(e);
+		} finally {
+			authBusy = false;
+		}
+	}
+
+	async function resendCode() {
+		authError = '';
+		authNotice = '';
+		try {
+			if (account) await resendConfirmation();
+			else if (authMode === 'code-enter') await requestSignInCode(DEFAULT_SERVER, authEmail.trim());
+			else await requestPasswordReset(DEFAULT_SERVER, authEmail.trim());
+			authNotice = `A new code was sent to ${account?.email ?? authEmail.trim()}.`;
+		} catch (e) {
+			authError = describeAuth(e);
+		}
+	}
+
+	async function signOutAction() {
+		authBusy = true;
+		try {
+			await signOut();
+		} catch (e) {
+			console.error('sign out failed', e);
+		}
+		authBusy = false;
+		setAuthMode('code-request');
+		await loadAccount();
+	}
+
+	const syncBlocked = $derived(
+		!account ? 'Sign in to sync' : status && !status.confirmed ? 'Confirm your email to sync' : null
+	);
+
+	async function toggleSync(s: Source) {
+		if (syncBlocked) return selectSection(ACCOUNT);
+		const syncing = cloudStatus.synced.has(s.id);
+		try {
+			if (syncing) await disableCloudSync(s.id);
+			else await enableCloudSync(s.id);
+		} catch (e) {
+			sourceError = describeError(
+				e,
+				syncing ? "Sync couldn't be turned off." : "Sync couldn't be turned on."
+			);
+		}
+		await loadSources();
+	}
+
+	function deviceName(agent: string): string {
+		if (/windows/i.test(agent)) return 'Windows';
+		if (/android/i.test(agent)) return 'Android';
+		if (/iphone|ipad/i.test(agent)) return 'iOS';
+		if (/mac os|macintosh/i.test(agent)) return 'Mac';
+		if (/linux/i.test(agent)) return 'Linux';
+		return 'Unknown device';
+	}
+
+	function dayLabel(iso: string): string {
+		return new Date(iso).toLocaleDateString(undefined, {
+			day: 'numeric',
+			month: 'short',
+			year: 'numeric'
+		});
+	}
+
+	async function loadSessions() {
+		try {
+			const rows = await listSessions();
+			sessions = rows.sort(
+				(a, b) => Number(b.current) - Number(a.current) || b.createdAt.localeCompare(a.createdAt)
+			);
+			sessionsError = '';
+		} catch (e) {
+			sessionsError = describeAuth(e);
+		}
+	}
+
+	async function endSessions(id?: string) {
+		if (manageBusy) return;
+		manageBusy = true;
+		let failed = '';
+		try {
+			await (id ? signOutSession(id) : signOutEverywhereElse());
+		} catch (e) {
+			failed = describeAuth(e);
+		}
+		await loadSessions();
+		if (failed) sessionsError = failed;
+		manageBusy = false;
+	}
+
+	async function savePassword(current: string, next: string) {
+		await changePassword(current, next);
+		passwordDone = true;
+		void loadSessions();
+	}
+
+	async function deleteWithCode(code: string) {
+		await deleteAccount(code);
+		setAuthMode('code-request');
+		await loadAccount();
+		authNotice = 'Your account and its cloud copy were deleted.';
+	}
 
 	// ── Accent ───────────────────────────────────────────────────────────────
 	let accentSetting = $state('default');
@@ -340,10 +952,13 @@
 
 	function selectSection(section: string) {
 		activeSection = section;
+		storageOpen = false;
+		stuckSource = null;
 		searchQuery = '';
 		confirmingReset = false;
 		stopCapture();
 		saveTabState();
+		if (section === ACCOUNT) void loadAccount();
 	}
 
 	// ── Shortcuts tab ─────────────────────────────────────────────────────────
@@ -676,7 +1291,10 @@
 	</button>
 {/snippet}
 
-<svelte:window onkeydowncapture={onCaptureKey} />
+<svelte:window
+	onkeydowncapture={onCaptureKey}
+	onfocus={() => activeSection === ACCOUNT && statusError && void loadStatus()}
+/>
 
 <div class="settings-page">
 	<div class="settings-top">
@@ -977,6 +1595,55 @@
 						{/each}
 					</section>
 				{/each}
+			{:else if activeSection === SOURCES && stuckSource}
+				<section class="group">
+					<div class="sub-head">
+						<button
+							class="icon-btn"
+							type="button"
+							title="Back to sources"
+							onclick={() => (stuckSource = null)}
+						>
+							<ArrowLeft size={14} strokeWidth={1.75} />
+						</button>
+						<span class="sub-title">Not synced in {sourceName(stuckSource)}</span>
+					</div>
+					{#if sourceError}
+						<p class="source-error">{sourceError}</p>
+					{/if}
+					<p class="sub-note">
+						These notes are safe on this device. They are not on your other devices yet.
+					</p>
+					{#snippet retryButton()}
+						<button class="chip-btn" type="button" disabled={stuckBusy} onclick={retryStuck}>
+							<RotateCw size={13} strokeWidth={2} />
+							{stuckBusy ? 'Trying…' : 'Try again'}
+						</button>
+					{/snippet}
+					{@render groupHead(
+						stuckNotes.length === 1 ? '1 note' : `${stuckNotes.length} notes`,
+						undefined,
+						retryButton
+					)}
+					{#each stuckNotes as n (n.id)}
+						<div class="row source">
+							<span class="source-icon"><FileText size={14} strokeWidth={1.75} /></span>
+							<div class="row-info">
+								<span class="row-label">
+									<span class="file-name" title={n.rel_path}>{n.title}</span>
+								</span>
+								<span class="row-desc">{STUCK[n.why]}</span>
+							</div>
+							<div class="row-control">
+								<button class="chip-btn" type="button" onclick={() => openStuckNote(n.id, n.title)}>
+									Open
+								</button>
+							</div>
+						</div>
+					{:else}
+						<p class="empty">Everything in this source is synced</p>
+					{/each}
+				</section>
 			{:else if activeSection === SOURCES}
 				<section class="group">
 					{@render groupHead('Sources', undefined, addSourceButton)}
@@ -993,9 +1660,32 @@
 										<span class="default-pill">Default</span>
 									{/if}
 								</span>
-								<span class="row-desc path" title={s.path}>{s.path}</span>
+								{#if internal(s)}
+									<span class="place-pill" title={s.path}>
+										<HardDrive size={11} strokeWidth={1.75} />
+										Stored in Limestone
+									</span>
+								{:else}
+									<span class="row-desc path" title={s.path}>{s.path}</span>
+								{/if}
 							</div>
 							<div class="row-control">
+								{#if alsoSynced[s.id] && cloudStatus.synced.has(s.id)}
+									<span
+										class="also-synced"
+										title="This folder is also synced by {alsoSynced[
+											s.id
+										]}. Two sync tools on one folder can create duplicate notes."
+									>
+										<TriangleAlert size={13} strokeWidth={1.75} />
+									</span>
+								{/if}
+								{#if stuckCount(s.id)}
+									<button class="chip-btn" type="button" onclick={() => openStuck(s)}>
+										{stuckCount(s.id)} not synced
+									</button>
+								{/if}
+								<SyncMark sourceId={s.id} />
 								<span class="count">
 									{#if sourceCounts[s.id] === undefined}
 										…
@@ -1017,6 +1707,40 @@
 						<p class="empty">No sources yet</p>
 					{/each}
 				</section>
+				{#if cloudStatus.signedIn}
+					<section class="group">
+						{@render groupHead('Cloud sources')}
+						{#each offDevice as c (c.id)}
+							<div class="row source">
+								<span class="source-icon"><Cloud size={14} strokeWidth={1.75} /></span>
+								<div class="row-info">
+									<span class="row-label">{c.title || 'Untitled'}</span>
+									<span class="row-desc">Not on this device</span>
+								</div>
+								<div class="row-control">
+									<button
+										class="chip-btn"
+										type="button"
+										disabled={adding !== null}
+										onclick={() => addToDevice(c)}
+									>
+										{adding === c.id ? 'Syncing…' : 'Sync to this device'}
+									</button>
+									<button
+										class="icon-btn"
+										type="button"
+										title="More"
+										onclick={(e) => openCloudMenu(c, e)}
+									>
+										<EllipsisVertical size={14} strokeWidth={1.75} />
+									</button>
+								</div>
+							</div>
+						{:else}
+							<p class="empty">Every cloud source is on this device</p>
+						{/each}
+					</section>
+				{/if}
 				{#if sourcesCategory}
 					<section class="group">
 						{@render groupHead('Behavior')}
@@ -1024,6 +1748,488 @@
 							{@render settingItem(def)}
 						{/each}
 					</section>
+				{/if}
+			{:else if activeSection === ACCOUNT}
+				{#if accountLoaded && !account}
+					<section class="group">
+						<div class="tiles">
+							<div class="tile perks">
+								<pre class="art" aria-hidden="true">{SYNC_ART}</pre>
+								<div class="perk-text">
+									<span class="perk-title">Turn on Sync!</span>
+									<!-- <span class="perk-desc">Your notes, projects, etc., but everywhere!</span> -->
+								</div>
+							</div>
+							<div class="tile sign">
+								<p class="account-lead">
+									{#if authMode === 'code-request'}
+										Enter your email to sign in <u>or</u> create an account.
+									{:else if authMode === 'sign-in'}
+										Sign in with your email and password.
+									{:else if authMode === 'sign-up'}
+										Create an account with a password. Your notes stay on this device either way.
+									{:else if authMode === 'reset-request'}
+										Enter your email and a code to reset your password will be sent to it.
+									{:else if authMode === 'code-enter'}
+										Enter the code from the email to sign in.
+									{:else}
+										Enter the code from the email and choose a new password.
+									{/if}
+								</p>
+								<form class="auth" novalidate onsubmit={submitAuth}>
+									{#if codeStep}
+										<label class="field">
+											<span>Code</span>
+											<input
+												class="code"
+												type="text"
+												inputmode="numeric"
+												autocomplete="one-time-code"
+												placeholder="000000"
+												value={authCode}
+												oninput={(e) => onCodeInput(e, false)}
+											/>
+										</label>
+									{:else}
+										<label class="field">
+											<input
+												type="email"
+												autocomplete="username"
+												placeholder="Email"
+												aria-label="Email"
+												bind:value={authEmail}
+											/>
+										</label>
+									{/if}
+									{#if authMode === 'sign-in' || authMode === 'sign-up' || authMode === 'reset-code'}
+										<label class="field">
+											<span>{authMode === 'reset-code' ? 'New password' : 'Password'}</span>
+											<input
+												type="password"
+												autocomplete={authMode === 'sign-in' ? 'current-password' : 'new-password'}
+												bind:value={authPassword}
+											/>
+											{#if authMode !== 'sign-in'}
+												<span class="field-hint">At least {PASSWORD_MIN} characters.</span>
+											{/if}
+										</label>
+									{/if}
+									{#if authError}
+										<p class="auth-msg error">{authError}</p>
+									{:else if authNotice}
+										<p class="auth-msg">{authNotice}</p>
+									{/if}
+									<div class="auth-actions">
+										<button
+											class="chip-btn primary"
+											type="submit"
+											disabled={authBusy || !authReady}
+										>
+											{#if authMode === 'sign-in'}
+												Sign in
+											{:else if authMode === 'sign-up'}
+												Create account
+											{:else if authMode === 'reset-request' || authMode === 'code-request'}
+												<Send size={13} strokeWidth={2.25} />
+												Send code
+											{:else if authMode === 'code-enter'}
+												Sign in
+											{:else}
+												Set password and sign in
+											{/if}
+										</button>
+										{#if authMode === 'sign-in'}
+											<button class="text-btn" type="button" onclick={() => setAuthMode('sign-up')}>
+												Create an account
+											</button>
+											<button
+												class="text-btn"
+												type="button"
+												onclick={() => setAuthMode('code-request')}
+											>
+												Email me a code instead
+											</button>
+											<button
+												class="text-btn"
+												type="button"
+												onclick={() => setAuthMode('reset-request')}
+											>
+												Forgot password?
+											</button>
+										{:else if authMode === 'code-request'}
+											<button
+												class="text-btn end"
+												type="button"
+												onclick={() => setAuthMode('sign-in')}
+											>
+												Use a password instead
+											</button>
+										{:else}
+											{#if codeStep}
+												<button class="text-btn" type="button" onclick={resendCode}>
+													Send a new code
+												</button>
+											{/if}
+											<button
+												class="text-btn"
+												type="button"
+												onclick={() =>
+													setAuthMode(authMode === 'code-enter' ? 'code-request' : 'sign-in')}
+											>
+												Back
+											</button>
+										{/if}
+									</div>
+								</form>
+							</div>
+						</div>
+					</section>
+				{:else if account && storageOpen}
+					<section class="group">
+						<div class="sub-head">
+							<button
+								class="icon-btn"
+								type="button"
+								title="Back to account"
+								onclick={() => (storageOpen = false)}
+							>
+								<ArrowLeft size={14} strokeWidth={1.75} />
+							</button>
+							<span class="sub-title">Storage</span>
+						</div>
+						{#if storageError}
+							<p class="source-error">{storageError}</p>
+						{/if}
+						{#if storage}
+							<div class="usage">
+								<div class="usage-line">
+									<span class="usage-used">{byteSize(storage.used)}</span>
+									<span class="usage-of">
+										of {byteSize(storage.limit)} used{storage.plan
+											? ` on the ${storage.plan.name} plan`
+											: ''}
+									</span>
+									<span class="usage-free">
+										{byteSize(Math.max(0, storage.limit - storage.used))} free
+									</span>
+								</div>
+								<div class="usage-bar">
+									{#each storageParts as part (part.id)}
+										<span
+											class="usage-part"
+											class:trash={part.trash}
+											style:width="{part.share * 100}%"
+											style:opacity={part.shade}
+											title="{part.title}: {byteSize(part.bytes)}"
+										></span>
+									{/each}
+								</div>
+								<div class="usage-key">
+									{#each storageParts as part (part.id)}
+										<span class="key">
+											<span class="key-icon" class:trash={part.trash} style:opacity={part.shade}>
+												{#if part.trash}
+													<Trash2 size={11} strokeWidth={2} />
+												{:else}
+													<FolderInput size={11} strokeWidth={2} />
+												{/if}
+											</span>
+											{part.title}
+											<span class="key-size">{byteSize(part.bytes)}</span>
+										</span>
+									{/each}
+								</div>
+								<p class="row-desc">
+									Attached files count toward storage. The text of your notes does not.
+								</p>
+							</div>
+						{:else if !storageError}
+							<p class="empty">Loading storage…</p>
+						{/if}
+					</section>
+					{#if storage}
+						<section class="group">
+							{@render groupHead('Sources')}
+							{#each storage.sources as x (x.id)}
+								<div class="row source">
+									<span class="source-icon"><Cloud size={14} strokeWidth={1.75} /></span>
+									<div class="row-info">
+										<span class="row-label">{x.title || 'Untitled'}</span>
+										<span class="row-desc">
+											{x.files}
+											{x.files === 1 ? 'file' : 'files'}{x.trash > 0
+												? `, ${byteSize(x.trash)} in trash`
+												: ''}
+										</span>
+									</div>
+									<div class="row-control">
+										<span class="count">{byteSize(x.bytes)}</span>
+										<span class="progress storage narrow">
+											<span
+												class="progress-bar"
+												style:width="{storage.used > 0 ? (x.bytes / storage.used) * 100 : 0}%"
+											></span>
+										</span>
+									</div>
+								</div>
+							{:else}
+								<p class="empty">No cloud sources yet</p>
+							{/each}
+						</section>
+						<section class="group">
+							{#snippet showAll()}
+								{#if storage && storage.largest.length > FILES_SHOWN}
+									<button class="chip-btn" type="button" onclick={() => (allFiles = !allFiles)}>
+										{allFiles ? 'Show fewer' : `Show all ${storage.largest.length}`}
+									</button>
+								{/if}
+							{/snippet}
+							{@render groupHead('Largest files', undefined, showAll)}
+							{#each storageFiles as f (f.source_id + f.rel_path)}
+								<div class="row source">
+									<span class="source-icon"><Paperclip size={14} strokeWidth={1.75} /></span>
+									<div class="row-info">
+										<span class="row-label">
+											<span class="file-name" title={f.rel_path}>{f.name}</span>
+											{#if f.trashed}
+												<span class="trash-pill">In trash</span>
+											{/if}
+										</span>
+										<span class="row-desc path" title={f.place}>{f.place}</span>
+									</div>
+									<div class="row-control">
+										<span class="count">{byteSize(f.size)}</span>
+									</div>
+								</div>
+							{:else}
+								<p class="empty">No attached files yet</p>
+							{/each}
+						</section>
+						<section class="group">
+							{@render groupHead('Trash')}
+							<div class="row">
+								<div class="row-info">
+									<span class="row-label">Deleted files</span>
+									<span class="row-desc">
+										Files from deleted notes are kept for 30 days, then removed for good.
+									</span>
+								</div>
+								<div class="row-control">
+									<span class="count">{byteSize(storage.trash)}</span>
+									<button
+										class="chip-btn danger"
+										type="button"
+										disabled={storage.trash === 0}
+										onclick={() => (trashAskOpen = true)}
+									>
+										Empty trash
+									</button>
+								</div>
+							</div>
+						</section>
+					{/if}
+				{:else if account}
+					<section class="group">
+						{@render groupHead('Account')}
+						<div class="row">
+							<Avatar seed={account.id} name={nameSaved || account.email} />
+							<div class="row-info">
+								<span class="row-label">{nameSaved || account.email}</span>
+								{#if statusError}
+									<span class="row-desc conflict">{statusError}</span>
+								{:else if !status}
+									<span class="row-desc">Checking account…</span>
+								{:else}
+									<span class="row-desc">
+										{nameSaved ? `${account.email} · ` : ''}{status.confirmed
+											? planLabel
+											: 'Email not confirmed'}
+									</span>
+								{/if}
+							</div>
+							<div class="row-control">
+								{#if statusError}
+									<button class="chip-btn" type="button" onclick={loadStatus}>
+										<RotateCw size={13} strokeWidth={2} />
+										Retry
+									</button>
+								{/if}
+								{#if status}
+									<button
+										class="chip-btn quiet"
+										class:on-hover={!!nameSaved}
+										type="button"
+										onclick={() => (nameOpen = true)}
+									>
+										{nameSaved ? 'Edit name' : 'Add a name'}
+									</button>
+								{/if}
+								<button class="chip-btn" type="button" disabled={authBusy} onclick={signOutAction}>
+									Sign out
+								</button>
+							</div>
+						</div>
+						{#if status && !status.confirmed}
+							<div class="row">
+								<div class="row-info">
+									<span class="row-label">Confirm your email</span>
+									{#if authError}
+										<span class="row-desc conflict">{authError}</span>
+									{:else if authNotice}
+										<span class="row-desc">{authNotice}</span>
+									{:else}
+										<span class="row-desc">
+											Enter the 6-digit code sent to {account.email}. Syncing starts once it's
+											confirmed.
+										</span>
+									{/if}
+								</div>
+								<div class="row-control">
+									<button class="chip-btn quiet" type="button" onclick={resendCode}>
+										Send a new code
+									</button>
+									<span class="chip-input code">
+										<input
+											type="text"
+											inputmode="numeric"
+											autocomplete="one-time-code"
+											placeholder="000000"
+											value={authCode}
+											oninput={(e) => onCodeInput(e, true)}
+											onkeydown={(e) => e.key === 'Enter' && submitCode()}
+										/>
+									</span>
+									<button
+										class="chip-btn primary"
+										type="button"
+										disabled={authBusy || authCode.length !== 6}
+										onclick={submitCode}
+									>
+										Confirm
+									</button>
+								</div>
+							</div>
+						{:else if status}
+							<button
+								class="row row-btn"
+								type="button"
+								title="Manage storage"
+								onclick={openStorage}
+							>
+								<span class="row-info">
+									<span class="row-label">Storage</span>
+									<span class="row-desc">
+										{byteSize(status.storage.used)} of {byteSize(status.storage.limit)} used
+									</span>
+								</span>
+								<span class="row-control">
+									<span class="count">{storagePercent}</span>
+									<span class="progress storage">
+										<span class="progress-bar" style:width="{Math.round(storageShare * 100)}%"
+										></span>
+									</span>
+								</span>
+							</button>
+						{/if}
+					</section>
+
+					{#if status}
+						<section class="group">
+							{@render groupHead('Security')}
+							<div class="row">
+								<div class="row-info">
+									<span class="row-label">Password</span>
+									{#if passwordDone}
+										<span class="row-desc">
+											Password changed. Your other devices were signed out.
+										</span>
+									{:else}
+										<span class="row-desc">Changing it signs out your other devices.</span>
+									{/if}
+								</div>
+								<div class="row-control">
+									<button class="chip-btn" type="button" onclick={() => (passwordOpen = true)}>
+										Change password
+									</button>
+								</div>
+							</div>
+						</section>
+
+						{#if status.confirmed}
+							<section class="group">
+								{@render groupHead('Sync')}
+								<div class="row">
+									<div class="row-info">
+										<span class="row-label">Sync settings</span>
+										<span class="row-desc">
+											Shortcuts and general preferences follow your account.<br />
+											Mode, accent, text size, widths, window style and scale stay on this device.
+										</span>
+									</div>
+									<div class="row-control">
+										<Toggle
+											bind:checked={
+												() => settings.get<boolean>('sync.settings') ?? true,
+												(v) => settings.set('sync.settings', v)
+											}
+										/>
+									</div>
+								</div>
+							</section>
+						{/if}
+
+						{#snippet endOthersButton()}
+							{#if sessions.length > 1}
+								<button
+									class="chip-btn"
+									type="button"
+									disabled={manageBusy}
+									onclick={() => endSessions()}
+								>
+									Sign out everywhere else
+								</button>
+							{/if}
+						{/snippet}
+
+						<section class="group">
+							{@render groupHead('Devices', undefined, endOthersButton)}
+							{#if sessionsError}
+								<p class="source-error">{sessionsError}</p>
+							{/if}
+							{#each sessions as s (s.id)}
+								<div class="row">
+									<span class="source-icon"><Monitor size={14} strokeWidth={1.75} /></span>
+									<div class="row-info">
+										<span class="row-label">
+											{deviceName(s.agent)}
+											{#if s.current}
+												<span class="default-pill">This device</span>
+											{/if}
+										</span>
+										<span class="row-desc">Signed in {dayLabel(s.createdAt)}</span>
+									</div>
+									<div class="row-control">
+										{#if !s.current}
+											<button
+												class="chip-btn quiet on-hover"
+												type="button"
+												disabled={manageBusy}
+												onclick={() => endSessions(s.id)}
+											>
+												Sign out
+											</button>
+										{/if}
+									</div>
+								</div>
+							{/each}
+						</section>
+
+						<div class="foot">
+							<button class="text-btn" type="button" onclick={() => (deleteOpen = true)}>
+								Delete account
+							</button>
+						</div>
+					{/if}
 				{/if}
 			{:else if activeCategory}
 				{#each categoryGroups as group, i (group.label)}
@@ -1075,6 +2281,14 @@
 	minWidth={148}
 />
 
+<Menu
+	bind:open={cloudMenuOpen}
+	anchor={cloudMenuAnchor}
+	items={cloudMenuItems}
+	onSelect={onCloudMenu}
+	minWidth={180}
+/>
+
 <SourceMenu
 	bind:open={srcMenuOpen}
 	anchor={srcMenuAnchor}
@@ -1085,7 +2299,64 @@
 	onConfigure={editSource}
 	onReveal={revealSource}
 	onToggleDefault={toggleDefaultSource}
-	onRemove={removeSourceAction}
+	{syncBlocked}
+	onToggleSync={toggleSync}
+	onRemove={(s) => removal?.remove(s)}
+	onDelete={(s) => removal?.erase(s)}
+/>
+
+<ConfirmDialog
+	bind:open={trashAskOpen}
+	title="Empty the cloud trash?"
+	body="This frees {byteSize(
+		storage?.trash ?? 0
+	)} now. A deleted note you restore later may be missing its images or files."
+	action="Empty trash"
+	danger
+	onConfirm={emptyTrash}
+/>
+
+<SourceRemoval
+	bind:this={removal}
+	onDone={loadSources}
+	onError={(message) => {
+		sourceError = message;
+		void loadSources();
+	}}
+/>
+
+<ConfirmDialog
+	bind:open={askOpen}
+	title={ask?.title ?? ''}
+	body={ask?.body ?? ''}
+	action={ask?.action ?? ''}
+	danger={ask?.danger}
+	onConfirm={runAsk}
+/>
+
+<ProfileDialog
+	bind:open={nameOpen}
+	seed={account?.id ?? ''}
+	name={nameSaved}
+	email={account?.email ?? ''}
+	plan={status && !status.confirmed ? 'Email not confirmed' : planLabel}
+	onSave={saveName}
+	describe={describeAuth}
+/>
+
+<ChangePasswordDialog
+	bind:open={passwordOpen}
+	minLength={PASSWORD_MIN}
+	onSave={savePassword}
+	describe={describeAuth}
+/>
+
+<DeleteAccountDialog
+	bind:open={deleteOpen}
+	email={account?.email ?? ''}
+	onRequest={requestAccountDeletion}
+	onDelete={deleteWithCode}
+	describe={describeAuth}
 />
 
 <SourceDialog
@@ -1317,6 +2588,16 @@
 		transition: background-color 80ms ease;
 	}
 
+	.row-btn {
+		width: calc(100% + 20px);
+		border: 0;
+		background: none;
+		font: inherit;
+		color: var(--color-ui-muted);
+		text-align: left;
+		cursor: pointer;
+	}
+
 	.row:hover {
 		background: var(--row-hover-bg, rgba(127, 127, 127, 0.06));
 	}
@@ -1448,6 +2729,15 @@
 	.chip-btn.quiet {
 		background: transparent;
 		color: var(--color-ui-muted);
+	}
+
+	.chip-btn.on-hover {
+		opacity: 0;
+	}
+
+	.row:hover .chip-btn.on-hover,
+	.chip-btn.on-hover:focus-visible {
+		opacity: 1;
 	}
 
 	.chip-btn.quiet:hover:not(:disabled) {
@@ -1608,6 +2898,291 @@
 		color: var(--color-ui-muted);
 	}
 
+	.tiles {
+		display: grid;
+		gap: 12px;
+		margin-top: 4px;
+	}
+
+	.tile {
+		min-width: 0;
+		padding: 16px;
+	}
+
+	.tile.perks {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 14px;
+		text-align: center;
+	}
+
+	.tile.sign {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+	}
+
+	.tile.sign .account-lead {
+		width: 300px;
+		max-width: 100%;
+		margin-top: 0;
+	}
+
+	.art {
+		margin: 0;
+		font-family: var(--font-mono);
+		font-size: clamp(6px, min(1.6vw, 2vh), 11px);
+		line-height: 1.15;
+		text-align: left;
+		color: var(--color-ui-muted);
+		user-select: none;
+	}
+
+	.perk-text {
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+		min-width: 0;
+	}
+
+	.perk-title {
+		font-size: 13px;
+		font-weight: 500;
+		color: var(--color-ui-muted);
+		white-space: nowrap;
+	}
+
+	.perk-desc {
+		font-size: 12px;
+		color: var(--color-ui-muted);
+	}
+
+	.account-lead u {
+		text-underline-offset: 2px;
+	}
+
+	.account-lead {
+		max-width: 440px;
+		margin: 4px 0 14px;
+		font-size: 13px;
+		line-height: 1.5;
+		color: var(--color-text-secondary);
+	}
+
+	.auth {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		width: 300px;
+		max-width: 100%;
+	}
+
+	.field {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		font-size: 11px;
+		font-weight: 500;
+		color: var(--color-ui-muted);
+	}
+
+	.field input {
+		height: 32px;
+		padding: 0 10px;
+		border: 0;
+		outline: none;
+		border-radius: 6px;
+		background: var(--chip-bg);
+		font-family: var(--font-ui);
+		font-size: 13px;
+		color: var(--color-text-primary);
+		transition: background-color 120ms ease;
+	}
+
+	.field input:hover,
+	.field input:focus {
+		background: var(--chip-bg-hover);
+	}
+
+	.field input::placeholder {
+		color: var(--color-ui-muted);
+		opacity: 0.6;
+	}
+
+	.field input.code,
+	.chip-input.code input {
+		font-family: var(--font-mono);
+		letter-spacing: 0.14em;
+	}
+
+	.chip-input.code {
+		width: 96px;
+	}
+
+	.chip-input.code input {
+		text-align: center;
+	}
+
+	.field-hint {
+		font-weight: 400;
+	}
+
+	.auth-msg {
+		margin: 0;
+		font-size: 12px;
+		line-height: 1.4;
+		color: var(--color-ui-muted);
+	}
+
+	.auth-msg.error {
+		color: var(--error-fg);
+	}
+
+	.auth-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 10px 14px;
+		margin-top: 4px;
+	}
+
+	.auth-actions > * {
+		white-space: nowrap;
+	}
+
+	.auth-actions .end {
+		margin-left: auto;
+		padding-right: 8px;
+	}
+
+	.auth-actions .chip-btn {
+		height: 32px;
+		padding: 0 14px;
+	}
+
+	.progress.storage {
+		margin-top: 0;
+	}
+
+	.progress.narrow {
+		width: 90px;
+	}
+
+	/* ── Storage ── */
+	.sub-head {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin: 0 -7px 10px;
+	}
+
+	.sub-note {
+		margin: 0 0 14px;
+		font-size: 12px;
+		line-height: 1.4;
+		color: var(--color-ui-muted);
+	}
+
+	.sub-title {
+		font-size: 14px;
+		font-weight: 600;
+		color: var(--color-text-primary);
+	}
+
+	.usage {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		padding: 4px 0 2px;
+	}
+
+	.usage-line {
+		display: flex;
+		align-items: baseline;
+		gap: 7px;
+	}
+
+	.usage-used {
+		font-size: 22px;
+		font-weight: 600;
+		letter-spacing: -0.01em;
+		color: var(--color-text-primary);
+	}
+
+	.usage-of,
+	.usage-free {
+		font-size: 12px;
+		color: var(--color-ui-muted);
+	}
+
+	.usage-free {
+		margin-left: auto;
+	}
+
+	.usage-bar {
+		display: flex;
+		gap: 2px;
+		height: 8px;
+		border-radius: 4px;
+		background: var(--chip-divider);
+		overflow: hidden;
+	}
+
+	.usage-part {
+		min-width: 2px;
+		background: var(--color-accent);
+	}
+
+	.usage-part.trash {
+		background: var(--color-ui-muted);
+	}
+
+	.usage-key {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px 14px;
+	}
+
+	.key {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 12px;
+		color: var(--color-text-primary);
+	}
+
+	.key-icon {
+		display: inline-flex;
+		color: var(--color-accent);
+	}
+
+	.key-icon.trash {
+		color: var(--color-ui-muted);
+	}
+
+	.key-size {
+		color: var(--color-ui-muted);
+	}
+
+	.file-name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.trash-pill {
+		flex-shrink: 0;
+		padding: 1px 7px;
+		border-radius: 999px;
+		background: var(--chip-bg);
+		color: var(--color-ui-muted);
+		font-size: 11px;
+		font-weight: 500;
+	}
+
 	/* ── Accent ── */
 	.accent-row {
 		display: flex;
@@ -1693,6 +3268,21 @@
 		white-space: nowrap;
 	}
 
+	.place-pill {
+		display: inline-flex;
+		align-items: center;
+		align-self: flex-start;
+		gap: 5px;
+		margin-top: 2px;
+		padding: 1px 7px;
+		border-radius: 6px;
+		background: var(--chip-bg);
+		color: var(--color-ui-muted);
+		font-size: 11px;
+		font-weight: 500;
+		white-space: nowrap;
+	}
+
 	.row-desc.path {
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -1703,6 +3293,19 @@
 		font-size: 12px;
 		color: var(--color-ui-muted);
 		white-space: nowrap;
+	}
+
+	.also-synced {
+		display: inline-flex;
+		color: var(--color-ui-muted);
+	}
+
+	:not(.row.source) + .row.source {
+		margin-top: 8px;
+	}
+
+	.row.source:last-child {
+		margin-bottom: 8px;
 	}
 
 	.row.source .icon-btn {

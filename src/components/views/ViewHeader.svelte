@@ -6,6 +6,8 @@
 	import { sanitizeName, enclosingProject, listSavedViewJSON } from '#lib/models/View.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
 	import { foldersHidden } from '#lib/models/Settings.svelte.js';
+	import SyncMark from '../ui/SyncMark.svelte';
+	import ShareMark from '../ui/ShareMark.svelte';
 	import Folder, { folderId, folderIdSource, folderIdPath } from '#lib/models/Folder.js';
 	import Tag, { tagSlug } from '#lib/models/Tag.js';
 	import FaceSwitcher from './FaceSwitcher.svelte';
@@ -56,6 +58,7 @@
 		hasCover = false,
 		docPicker,
 		onMore,
+		onShare,
 		onOpenNewTab,
 		onOpenUnit,
 		titleProblem = () => null,
@@ -68,6 +71,7 @@
 		hasCover?: boolean;
 		docPicker?: DocPicker;
 		onMore?: (anchor: HTMLElement) => void;
+		onShare?: () => void;
 		onOpenNewTab?: (id: string, name: string) => void;
 		onOpenUnit?: (id: string, name: string) => void;
 		titleProblem?: (name: string) => string | null;
@@ -443,6 +447,8 @@
 	function setEmoji(emoji: string) {
 		view.emoji = emoji;
 	}
+
+	const syncSource = $derived(view.unit?.startsWith('folder:') ? folderIdSource(view.unit) : null);
 </script>
 
 {#snippet titleBlock()}
@@ -576,6 +582,18 @@
 {/snippet}
 
 {#snippet moreButton()}
+	{#if syncSource}
+		<span class="more-sync">
+			{#if !view.temporary}
+				<ShareMark
+					sourceId={syncSource}
+					relPath={`${folderIdPath(view.unit!)}/`}
+					onOpen={onShare}
+				/>
+			{/if}
+			<SyncMark sourceId={syncSource} />
+		</span>
+	{/if}
 	<button
 		class="more-btn"
 		type="button"
@@ -1359,6 +1377,23 @@
 		transition:
 			background-color 120ms ease,
 			color 120ms ease;
+	}
+
+	.more-sync {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		flex-shrink: 0;
+		margin-left: auto;
+	}
+
+	.more-sync + .more-btn {
+		margin-left: 2px;
+	}
+
+	.filter-bar .more-sync,
+	.filter-bar .more-sync + .more-btn {
+		margin-left: 0;
 	}
 
 	.more-dots {

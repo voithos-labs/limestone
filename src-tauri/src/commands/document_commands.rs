@@ -1,7 +1,10 @@
 use crate::commands::history_commands::{ensure_writable, move_doc_dir};
-use crate::commands::source_commands::source_root;
+use crate::commands::source_commands::{find_source, source_root};
 use crate::commands::OpError;
-use crate::services::body::{merge_body_tags, rewrite_tags, tag_mentions};
+use crate::services::body::{
+    asset_rel_path, merge_body_tags, rewrite_asset_refs, rewrite_tags, scan_asset_refs,
+    tag_mentions,
+};
 use crate::services::fs::{
     atomic_write, doc_dir, has_history, is_taken, move_file, mtime_ms, read_meta, read_text,
     repath_meta, resolve_in_source, rewrite_meta, touch_meta, validate_file_name, write_text,
@@ -12,6 +15,7 @@ use crate::AppData;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::SqlitePool;
+use std::collections::HashMap;
 use std::path::Path;
 use tauri::{AppHandle, State};
 
@@ -48,6 +52,14 @@ fn root_of(app: &AppHandle, source_id: &str) -> Result<std::path::PathBuf, OpErr
     }
 }
 
+fn asset_location_of(app: &AppHandle, source_id: &str) -> String {
+    uuid::Uuid::parse_str(source_id)
+        .ok()
+        .and_then(|id| find_source(app, id).ok())
+        .map(|s| s.asset_location)
+        .unwrap_or_default()
+}
+
 #[derive(Debug, Serialize)]
 pub struct ReadError {
     kind: &'static str,
@@ -81,7 +93,7 @@ fn read_in_source<T>(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_document(
     app: AppHandle,
     source_id: String,
@@ -194,11 +206,106 @@ pub async fn write_document(
     .await
     .map_err(OpError::from)?;
     if let Some(doc_id) = doc_id {
-        index_body(&mut tx, &source_id, &doc_id, &rel_path, &head, body).await?;
+        let loc = asset_location_of(&app, &source_id);
+        index_body(&mut tx, &source_id, &doc_id, &rel_path, &loc, &head, body).await?;
     }
 
     tx.commit().await.map_err(OpError::from)?;
     Ok(mtime)
+}
+
+#[tauri::command(async)]
+pub fn body_files(app: AppHandle, source_id: String, bodies: Vec<String>) -> Vec<Vec<String>> {
+    let loc = asset_location_of(&app, &source_id);
+    bodies
+        .iter()
+        .map(|body| {
+            scan_asset_refs(body)
+                .iter()
+                .filter_map(|target| asset_rel_path(target, &loc))
+                .collect()
+        })
+        .collect()
+}
+
+#[derive(Serialize)]
+pub struct CopiedBody {
+    body: String,
+    skipped: Vec<String>,
+}
+
+#[tauri::command(async)]
+pub fn copy_body_files(
+    app: AppHandle,
+    source_id: String,
+    new_source_id: String,
+    body: String,
+    skip: Vec<String>,
+    suffix: Option<String>,
+) -> Result<CopiedBody, OpError> {
+    let root = root_of(&app, &source_id)?;
+    let dest_root = root_of(&app, &new_source_id)?;
+    let loc = asset_location_of(&app, &source_id);
+    let dest_loc = asset_location_of(&app, &new_source_id);
+    let dest_loc = dest_loc.trim_matches('/');
+    let mut skipped = Vec::new();
+    let mut renamed: HashMap<String, String> = HashMap::new();
+    for target in scan_asset_refs(&body) {
+        let Some(rel) = asset_rel_path(&target, &loc) else {
+            continue;
+        };
+        if skip.contains(&rel.to_lowercase()) {
+            skipped.extend(asset_rel_path(&target, dest_loc).map(|p| p.to_lowercase()));
+            continue;
+        }
+        let Ok(src) = resolve_in_source(&root, &rel) else {
+            continue;
+        };
+        if !src.is_file() {
+            continue;
+        }
+        let bytes = std::fs::read(&src).map_err(OpError::from)?;
+        let name = rel.rsplit('/').next().unwrap_or(&rel);
+        let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+        let stem = match &suffix {
+            Some(s) => format!("{stem} {s}"),
+            None => stem.to_string(),
+        };
+        let mut n = 1;
+        let placed = loop {
+            let leaf = if n == 1 {
+                format!("{stem}.{ext}")
+            } else {
+                format!("{stem} {n}.{ext}")
+            };
+            let to = if dest_loc.is_empty() {
+                leaf
+            } else {
+                format!("{dest_loc}/{leaf}")
+            };
+            let dest = resolve_in_source(&dest_root, &to).map_err(OpError::from)?;
+            if !dest.exists() {
+                if let Some(dir) = dest.parent() {
+                    std::fs::create_dir_all(dir).map_err(OpError::from)?;
+                }
+                atomic_write(&dest, &bytes).map_err(OpError::from)?;
+                break to;
+            }
+            if std::fs::read(&dest).is_ok_and(|held| held == bytes) {
+                break to;
+            }
+            n += 1;
+        };
+        renamed.insert(target, placed);
+    }
+    let out = rewrite_asset_refs(&body, |target| {
+        let to = renamed.get(target)?;
+        (asset_rel_path(target, dest_loc).as_ref() != Some(to)).then(|| to.clone())
+    });
+    Ok(CopiedBody {
+        body: out.unwrap_or(body),
+        skipped,
+    })
 }
 
 async fn index_body(
@@ -206,9 +313,26 @@ async fn index_body(
     source_id: &str,
     doc_id: &str,
     rel_path: &str,
+    asset_location: &str,
     head: &Head,
     body: &str,
 ) -> Result<(), OpError> {
+    sqlx::query("DELETE FROM asset_refs WHERE document_id = ?1")
+        .bind(doc_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(OpError::from)?;
+    for target in scan_asset_refs(body) {
+        let Some(asset) = asset_rel_path(&target, asset_location) else {
+            continue;
+        };
+        sqlx::query("INSERT OR IGNORE INTO asset_refs (document_id, rel_path) VALUES (?1, ?2)")
+            .bind(doc_id)
+            .bind(asset)
+            .execute(&mut **tx)
+            .await
+            .map_err(OpError::from)?;
+    }
     if !head.broken() {
         let mut tags = metadata::tags(head.value());
         merge_body_tags(&mut tags, body);
@@ -294,7 +418,8 @@ pub async fn restore_document(
     if revived == 0 {
         return Err(OpError::new("not_found"));
     }
-    index_body(&mut tx, &source_id, &id, &rel_path, &head, body).await?;
+    let loc = asset_location_of(&app, &source_id);
+    index_body(&mut tx, &source_id, &id, &rel_path, &loc, &head, body).await?;
     tx.commit().await.map_err(OpError::from)?;
     repath_meta(&root, &id, &rel_path).map_err(OpError::from)
 }
@@ -334,7 +459,7 @@ pub async fn set_document_tags(
     source_id: String,
     rel_path: String,
     tags: Vec<String>,
-) -> Result<(), OpError> {
+) -> Result<i64, OpError> {
     let root = root_of(&app, &source_id)?;
     let full_path = resolve_in_source(&root, &rel_path).map_err(OpError::from)?;
     metadata::rewrite(&root, &id, &rel_path, |meta| {
@@ -342,7 +467,36 @@ pub async fn set_document_tags(
     })
     .map_err(OpError::from)?;
 
-    sync_file_tags(&app_data.db, &id, &full_path, tags).await
+    sync_file_tags(&app_data.db, &id, &full_path, tags).await?;
+    Ok(mtime(&full_path))
+}
+
+#[tauri::command]
+pub async fn set_document_properties(
+    app_data: State<'_, AppData>,
+    app: AppHandle,
+    id: String,
+    source_id: String,
+    rel_path: String,
+    properties: serde_json::Map<String, Value>,
+) -> Result<i64, OpError> {
+    let root = root_of(&app, &source_id)?;
+    let full_path = resolve_in_source(&root, &rel_path).map_err(OpError::from)?;
+    metadata::rewrite(&root, &id, &rel_path, |meta| {
+        metadata::set_properties(meta, &properties)
+    })
+    .map_err(OpError::from)?;
+
+    let mtime = mtime(&full_path);
+    let stored = metadata::properties(&Value::Object(properties));
+    sqlx::query("UPDATE documents SET properties = ?1, mtime = ?2 WHERE id = ?3")
+        .bind(stored)
+        .bind(mtime)
+        .bind(&id)
+        .execute(&app_data.db)
+        .await
+        .map_err(OpError::from)?;
+    Ok(mtime)
 }
 
 #[derive(Serialize)]
@@ -351,7 +505,7 @@ pub struct DocumentTags {
     body: Vec<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_document_tags(
     app: AppHandle,
     source_id: String,

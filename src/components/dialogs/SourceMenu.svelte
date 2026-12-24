@@ -1,8 +1,17 @@
 <script lang="ts">
-	import { SlidersHorizontal, ExternalLink, Star, Trash2, TriangleAlert } from '@lucide/svelte';
+	import {
+		SlidersHorizontal,
+		ExternalLink,
+		Star,
+		TriangleAlert,
+		Cloud,
+		CloudOff
+	} from '@lucide/svelte';
 	import Menu from '../ui/Menu.svelte';
 	import type { MenuEntry } from '#lib/overlays.svelte.js';
 	import type { Source } from '#lib/models/Source.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
+	import { sourceRemovalItems } from '#lib/views/project.svelte.js';
 
 	let {
 		open = $bindable(false),
@@ -12,10 +21,13 @@
 		missing = false,
 		minWidth = 190,
 		placement,
+		syncBlocked,
+		onToggleSync,
 		onConfigure,
 		onReveal,
 		onToggleDefault,
-		onRemove
+		onRemove,
+		onDelete
 	}: {
 		open?: boolean;
 		anchor: HTMLElement | null;
@@ -24,17 +36,16 @@
 		missing?: boolean;
 		minWidth?: number;
 		placement?: 'bottom' | 'right';
+		syncBlocked?: string | null;
+		onToggleSync?: (s: Source) => void;
 		onConfigure: (s: Source) => void;
 		onReveal: (s: Source) => void;
 		onToggleDefault: (s: Source) => void;
 		onRemove: (s: Source) => void;
+		onDelete: (s: Source) => void;
 	} = $props();
 
-	let confirmingRemove = $state(false);
-
-	$effect(() => {
-		if (!open) confirmingRemove = false;
-	});
+	const syncing = $derived(!!source && cloudStatus.synced.has(source.id));
 
 	const items: MenuEntry[] = $derived([
 		{ value: 'edit', label: 'Configure', icon: SlidersHorizontal },
@@ -44,24 +55,29 @@
 			label: source?.id === defaultSourceId ? 'Remove default' : 'Set as default',
 			icon: Star
 		},
+		...(onToggleSync && !missing
+			? [
+					{
+						value: 'sync',
+						label: syncBlocked ?? (syncing ? 'Turn off sync' : 'Turn on sync'),
+						icon: syncing && !syncBlocked ? CloudOff : Cloud
+					}
+				]
+			: []),
 		{ kind: 'divider' },
-		confirmingRemove
-			? { value: 'confirm-remove', label: 'Confirm remove', icon: Trash2, danger: true }
-			: { value: 'remove', label: 'Remove', icon: Trash2, keepOpen: true }
+		...(source ? sourceRemovalItems(source.id) : [])
 	]);
 
 	function onSelect(value: string) {
-		if (value === 'remove') {
-			confirmingRemove = true;
-			return;
-		}
 		open = false;
 		const s = source;
 		if (!s) return;
 		if (value === 'edit') onConfigure(s);
 		else if (value === 'reveal') onReveal(s);
 		else if (value === 'default') onToggleDefault(s);
-		else if (value === 'confirm-remove') onRemove(s);
+		else if (value === 'sync') onToggleSync?.(s);
+		else if (value === 'remove-source') onRemove(s);
+		else if (value === 'delete-source') onDelete(s);
 	}
 </script>
 

@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+
+import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 
 export interface Source {
 	id: string;
@@ -8,6 +10,7 @@ export interface Source {
 	path: string;
 	created_at: string;
 	accessed_at: string;
+	synced: boolean;
 	note_location: string;
 	asset_location: string;
 	ignore: string[];
@@ -37,6 +40,10 @@ export async function listSources(): Promise<Source[]> {
 	return await invoke<Source[]>('get_sources');
 }
 
+export async function externalSync(path: string): Promise<string | null> {
+	return await invoke<string | null>('external_sync', { path });
+}
+
 export async function getDefaultSourceId(): Promise<string | null> {
 	return await invoke<string | null>('get_default_source_id');
 }
@@ -49,7 +56,8 @@ export function pickCreationSource(
 	sources: Source[],
 	defaultId: string | null
 ): Source | undefined {
-	return sources.find((s) => s.id === defaultId) ?? sources[0];
+	const own = sources.filter((s) => !cloudStatus.guest(s.id));
+	return own.find((s) => s.id === defaultId) ?? own[0];
 }
 
 export async function creationSource(): Promise<Source | undefined> {
@@ -61,21 +69,25 @@ export async function touchSource(id: string): Promise<void> {
 	await invoke('touch_source', { id });
 }
 
-export async function removeSource(id: string): Promise<void> {
+export async function removeSource(id: string, trash = false): Promise<void> {
+	const source = trash ? (await listSources()).find((s) => s.id === id) : undefined;
 	await invoke('delete_source', { id });
 	await syncWatchers();
+	if (source) await invoke('trash_folder', { path: source.path });
 }
 
 export async function createSource(
 	path: string,
 	title: string,
-	config: SourceConfig
+	config: SourceConfig,
+	id?: string
 ): Promise<Source> {
 	const source = await invoke<Source>('create_source', {
 		path,
 		title,
 		noteLocation: config.note_location,
-		assetLocation: config.asset_location
+		assetLocation: config.asset_location,
+		id
 	});
 	await syncWatchers();
 	return source;
@@ -99,6 +111,27 @@ export async function updateSource(id: string, config: SourceConfig): Promise<vo
 		noteLocation: config.note_location,
 		assetLocation: config.asset_location
 	});
+}
+
+export async function moveSource(
+	id: string,
+	path: string,
+	joining?: string,
+	guest = false
+): Promise<void> {
+	const held = new Set([id, joining]);
+	const rest = (await listSources()).filter((s) => !held.has(s.id));
+	const [kept, dropped] = guest && joining ? [joining, id] : [id, joining];
+	const takesDefault = !!dropped && (await getDefaultSourceId()) === dropped;
+	await invoke('set_watched_paths', { targets: rest.map((s) => ({ id: s.id, path: s.path })) });
+	try {
+		await invoke('move_source', { id, path, joining, guest: kept !== id });
+		if (dropped) await invoke('delete_source', { id: dropped });
+		if (takesDefault) await setDefaultSource(kept);
+	} finally {
+		await syncWatchers();
+	}
+	requestReconcile(kept);
 }
 
 export async function updateSourcePath(id: string, path: string): Promise<void> {
@@ -147,6 +180,7 @@ const RECONCILE_DEBOUNCE_MS = 500;
 // cpu spike
 const FOCUS_DWELL_MS = 1000;
 const reconcileTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const reconcileScans = new Set<string>();
 
 const selfWrites = new Map<string, number>();
 
@@ -171,13 +205,15 @@ function isSelfWrite(e: FsChanged): boolean {
 	);
 }
 
-export function requestReconcile(id: string): void {
+export function requestReconcile(id: string, scan = true): void {
+	if (scan) reconcileScans.add(id);
 	clearTimeout(reconcileTimers.get(id));
 	reconcileTimers.set(
 		id,
 		setTimeout(() => {
 			reconcileTimers.delete(id);
-			void reconcileSource(id);
+			if (reconcileScans.delete(id)) void reconcileSource(id);
+			else void emit('source-reconciled', { source_id: id, skipped: 0, unreachable: false });
 		}, RECONCILE_DEBOUNCE_MS)
 	);
 }
@@ -226,6 +262,7 @@ export async function startWatching(missingSources: Set<string>): Promise<Unlist
 		clearTimeout(dwellTimer);
 		for (const timer of reconcileTimers.values()) clearTimeout(timer);
 		reconcileTimers.clear();
+		reconcileScans.clear();
 	};
 }
 
@@ -247,9 +284,12 @@ export function onDocChanged(
 	});
 }
 
-export function onSourceReconciled(cb: (sourceId: string) => void): () => void {
-	const unlisten = listen<{ source_id: string; skipped: number }>('source-reconciled', (e) =>
-		cb(e.payload.source_id)
+export function onSourceReconciled(
+	cb: (sourceId: string, unreachable: boolean) => void
+): () => void {
+	const unlisten = listen<{ source_id: string; skipped: number; unreachable: boolean }>(
+		'source-reconciled',
+		(e) => cb(e.payload.source_id, e.payload.unreachable)
 	);
 	return () => {
 		unlisten.then((f) => f());

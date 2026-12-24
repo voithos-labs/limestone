@@ -20,7 +20,7 @@
 	import { moveNote } from '#lib/views/move.svelte.js';
 	import MarkdownHandle from '#lib/models/MarkdownHandle.js';
 	import type { AnyDoc } from '#lib/models/Doc.js';
-	import { sourceName, listSources, type Source } from '#lib/models/Source.js';
+	import { getSource, sourceName, listSources, type Source } from '#lib/models/Source.js';
 	import Folder, { folderId, folderIdPath, folderIdSource } from '#lib/models/Folder.js';
 	import { isAssignedUnit, listSavedViewJSON } from '#lib/models/View.svelte.js';
 	import { foldersHidden } from '#lib/models/Settings.svelte.js';
@@ -32,6 +32,11 @@
 	import { isValidSegment, nameGuard, segmentProblem } from '#lib/util/paths.js';
 	import type { MenuEntry } from '#lib/overlays.svelte.js';
 	import Menu from '../ui/Menu.svelte';
+	import SyncMark from '../ui/SyncMark.svelte';
+	import ShareMark from '../ui/ShareMark.svelte';
+	import ShareDialog from '../dialogs/ShareDialog.svelte';
+	import { copyToNotes, describeShareError, restoreShared } from '#lib/services/cloud.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import TagMenu from '../views/editors/TagMenu.svelte';
 	import MoveDialog from '../dialogs/MoveDialog.svelte';
 	import DocProperties from './DocProperties.svelte';
@@ -48,12 +53,14 @@
 		TriangleAlert,
 		FileText,
 		RefreshCw,
+		RotateCcw,
 		History,
 		ArrowLeft,
 		ArrowRight,
 		X,
 		ArrowUpRight,
-		Bookmark
+		Bookmark,
+		Users
 	} from '@lucide/svelte';
 	import { tagIcon } from '#lib/views/filterDisplay.js';
 	import { onMount, untrack, type Component, type Snippet } from 'svelte';
@@ -82,7 +89,8 @@
 		onEnter,
 		onError = reportError,
 		extra,
-		bar = false
+		bar = false,
+		showSync = false
 	}: {
 		handle: AnyDoc;
 		onDelete?: () => void;
@@ -107,6 +115,7 @@
 		/** extra items for the end of the meta row, like a pdf's edition chip */
 		extra?: Snippet;
 		bar?: boolean;
+		showSync?: boolean;
 	} = $props();
 
 	const isNote = $derived(handle instanceof MarkdownHandle);
@@ -125,6 +134,22 @@
 		fmMenuOpen = false;
 		if (value === 'reveal') revealDoc();
 		else onFrontmatterFix?.(value as 'keep' | 'rebuild');
+	}
+
+	let deniedMenuOpen = $state(false);
+	let deniedAnchor: HTMLElement | null = $state(null);
+	const deniedItems: MenuEntry[] = [
+		{ value: 'restore', label: 'Restore shared version', icon: RotateCcw, danger: true }
+	];
+
+	async function onDeniedSelect() {
+		deniedMenuOpen = false;
+		try {
+			await flushAll();
+			await restoreShared(source.id, handle.id);
+		} catch (e) {
+			reportError(e, "The shared version couldn't be restored.");
+		}
 	}
 
 	let title = $state(untrack(() => handle.title));
@@ -336,13 +361,14 @@
 
 	async function onPickFolder(groupId: string, path?: string) {
 		const targetSourceId = folderIdSource(groupId);
-		const target = sources.find((s) => s.id === targetSourceId) ?? source;
+		const target =
+			sources.find((s) => s.id === targetSourceId) ?? (await getSource(targetSourceId));
 		const dir = path ?? folderIdPath(groupId);
 		const file = fileName(relPath);
 		const newRel = dir ? `${dir}/${file}` : file;
 		if (target.id === source.id && newRel === relPath) return;
 		try {
-			if (!(await moveNote(handle, target, newRel))) return;
+			if (!(await moveNote(handle, target, newRel)) || handle.deletedAt) return;
 			source = target;
 			folderList = await Folder.list();
 		} catch (e) {
@@ -469,11 +495,19 @@
 	});
 	const showProps = $derived(propCount > 0 && !frontmatterError);
 	let rowWidth = $state(0);
+	const hasSync = $derived(cloudStatus.summary(source.id, handle.id).kind !== 'none');
 	const actionsInMenu = $derived(
 		bar
 			? rowWidth > 0 && rowWidth < 760
 			: lineWidth > 0 && titleWidth + 12 + actionsWidth > lineWidth - 30
 	);
+
+	let shareOpen = $state(false);
+	const guest = $derived(!!cloudStatus.guest(source.id));
+	const locked = $derived(!cloudStatus.canEdit(source.id, relPath, handle.id));
+	const denied = $derived(cloudStatus.denied(source.id, relPath, handle.id));
+
+	const syncInMenu = $derived(hasSync && (!showSync || actionsInMenu));
 
 	const menuItems: MenuEntry[] = $derived([
 		...((bar ? showProps : actionsInMenu)
@@ -502,14 +536,27 @@
 		...(onOpenFolder
 			? [{ value: 'parent', label: `Go to ${locPlace.kind}`, icon: FolderOpen } as MenuEntry]
 			: []),
-		{ value: 'move', label: 'Move to…', icon: FolderInput },
-		...(isNote
+		...(isNote ? [{ value: 'share', label: 'Share…', icon: Users } as MenuEntry] : []),
+		...(guest ? [] : [{ value: 'move', label: 'Move to…', icon: FolderInput } as MenuEntry]),
+		...(isNote && cloudStatus.canPlace(source.id, folderDir(relPath))
 			? [{ value: 'duplicate', label: 'Duplicate document', icon: Copy } as MenuEntry]
 			: []),
+		...(isNote && guest
+			? [{ value: 'copy-out', label: 'Copy to your notes…', icon: FolderInput } as MenuEntry]
+			: []),
 		{ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink },
-		confirmingDelete
-			? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
-			: { value: 'delete', label: 'Delete document', icon: Trash2, keepOpen: true }
+		...(guest
+			? []
+			: [
+					(confirmingDelete
+						? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
+						: {
+								value: 'delete',
+								label: 'Delete document',
+								icon: Trash2,
+								keepOpen: true
+							}) as MenuEntry
+				])
 	]);
 
 	async function duplicateDoc() {
@@ -534,6 +581,16 @@
 		}
 	}
 
+	let copyOpen = $state(false);
+
+	async function copyOut(folder: string) {
+		try {
+			onDuplicated?.(await copyToNotes(handle as MarkdownHandle, folder));
+		} catch (e) {
+			onError(e, describeShareError(e), () => copyOut(folder));
+		}
+	}
+
 	async function revealDoc() {
 		try {
 			await flushAll();
@@ -552,8 +609,10 @@
 		if (value === 'history') historyOpen = !historyOpen;
 		if (value === 'props') propsOpen = !propsOpen;
 		if (value === 'parent') onOpenFolder?.(locPlace.id, locPlace.name);
+		if (value === 'share') shareOpen = true;
 		if (value === 'move') folderOpen = true;
 		if (value === 'duplicate') duplicateDoc();
+		if (value === 'copy-out') copyOpen = true;
 		if (value === 'reveal') revealDoc();
 		if (value === 'confirm-delete') onDelete?.();
 	}
@@ -614,6 +673,12 @@
 	{/if}
 {/snippet}
 
+{#snippet syncHeader()}
+	<span class="sync-head">
+		<SyncMark sourceId={source.id} docId={handle.id} size={13} text />
+	</span>
+{/snippet}
+
 <div class="doc-hero">
 	<div class="hero-inner" bind:this={innerEl} bind:clientWidth={innerWidth}>
 		{#if back || forward}{@render backCard()}{/if}
@@ -632,6 +697,7 @@
 									: undefined}
 							bind:this={titleInput}
 							bind:value={title}
+							readonly={locked}
 							use:nameGuard
 							onblur={commitTitle}
 							onkeydown={onTitleKeydown}
@@ -642,6 +708,20 @@
 				<div class="top-actions">
 					{#if !actionsInMenu}
 						<span class="collapsible" bind:offsetWidth={actionsMeasured}>
+							{#if isNote}
+								<ShareMark
+									sourceId={source.id}
+									{relPath}
+									docId={handle.id}
+									text={!bar}
+									onOpen={() => (shareOpen = true)}
+								/>
+							{/if}
+							{#if showSync && hasSync && !denied}
+								<span class="props-chip meta-off">
+									<SyncMark sourceId={source.id} docId={handle.id} size={13} />
+								</span>
+							{/if}
 							{#if isNote && !bar}
 								<button
 									class="props-chip history-chip"
@@ -671,6 +751,17 @@
 							{/if}
 						</span>
 					{/if}
+					{#if denied}
+						<button
+							class="props-chip fm-error"
+							class:open={deniedMenuOpen}
+							bind:this={deniedAnchor}
+							title="Your edits are only on this device"
+							onclick={() => (deniedMenuOpen = !deniedMenuOpen)}
+						>
+							<TriangleAlert size={12} strokeWidth={1.75} />
+						</button>
+					{/if}
 					{#if frontmatterError}
 						<button
 							class="props-chip fm-error"
@@ -699,7 +790,8 @@
 						class="loc-chip"
 						class:icon-only={bar}
 						bind:this={pickAnchor}
-						title="Move document from {fullPath}"
+						title={guest ? fullPath : `Move document from ${fullPath}`}
+						disabled={guest}
 						onclick={() => (folderOpen = !folderOpen)}
 					>
 						{#if project?.emoji}
@@ -731,12 +823,13 @@
 				<span
 					class="tags-chip"
 					class:has-tags={chipTags.length > 0}
+					hidden={locked && !chipTags.length}
 					class:editing={tagMenuOpen}
 					bind:this={tagAnchor}
 					role="button"
 					tabindex="-1"
-					title={tagMenuOpen ? '' : 'Edit tags'}
-					onclick={() => (tagMenuOpen = !tagMenuOpen)}
+					title={tagMenuOpen || locked ? '' : 'Edit tags'}
+					onclick={() => !locked && (tagMenuOpen = !tagMenuOpen)}
 				>
 					{#each chipTags as t (t.id)}
 						{@const TagIcon = tagIcon(t.id)}
@@ -815,6 +908,7 @@
 	items={menuItems}
 	onSelect={onMenuSelect}
 	minWidth={140}
+	header={syncInMenu ? syncHeader : undefined}
 />
 
 <Menu bind:open={fmMenuOpen} anchor={fmAnchor} items={fmItems} onSelect={onFmSelect} minWidth={220}>
@@ -829,6 +923,33 @@
 		</div>
 	{/snippet}
 </Menu>
+<Menu
+	bind:open={deniedMenuOpen}
+	anchor={deniedAnchor}
+	items={deniedItems}
+	onSelect={onDeniedSelect}
+	minWidth={220}
+>
+	{#snippet header()}
+		<div class="fm-error-head">
+			<span class="fm-error-title">You can view this note but not change it</span>
+			<span class="fm-error-msg">
+				Your edits are only on this device. Restoring replaces them with the shared version.
+			</span>
+		</div>
+	{/snippet}
+</Menu>
+{#if isNote}
+	<ShareDialog
+		bind:open={shareOpen}
+		name={handle.title}
+		sourceId={source.id}
+		path={relPath}
+		docId={handle.id}
+	/>
+{/if}
+
+<MoveDialog bind:open={copyOpen} value={currentFolderId} name={title} copy onMove={copyOut} />
 <MoveDialog
 	bind:open={folderOpen}
 	value={currentFolderId}
@@ -1235,6 +1356,32 @@
 		color: var(--color-text-primary);
 	}
 
+	.sync-head {
+		display: flex;
+		max-width: 240px;
+		padding: 2px 4px;
+	}
+
+	.props-chip.history-chip {
+		padding: 0 8px;
+		border-radius: 6px;
+		background: var(--chip-bg);
+	}
+
+	.props-chip.history-chip:hover,
+	.props-chip.history-chip.open {
+		background: var(--chip-bg-hover);
+	}
+
+	.props-chip.history-chip.meta-off:hover {
+		background: var(--chip-bg);
+	}
+
+	.head-row.bar .props-chip.history-chip {
+		padding: 0 6px;
+		background: transparent;
+	}
+
 	.props-chip.meta-off {
 		cursor: default;
 	}
@@ -1285,6 +1432,10 @@
 	}
 
 	/* ── Tags ── */
+	.tags-chip[hidden] {
+		display: none;
+	}
+
 	.tags-chip {
 		position: relative;
 		display: inline-flex;

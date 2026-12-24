@@ -1,9 +1,13 @@
+import { tick } from 'svelte';
+
 import MarkdownHandle from '#lib/models/MarkdownHandle.js';
 import Doc, { type AnyDoc } from '#lib/models/Doc.js';
 import Folder, { folderIdPath, folderIdSource } from '#lib/models/Folder.js';
-import { mark, errorKind } from '#lib/overlays.svelte.js';
+import { mark, errorKind, toasts } from '#lib/overlays.svelte.js';
 import { getSource, sourceName, type Source } from '#lib/models/Source.js';
 import { flushAll } from '#lib/services/platform.js';
+import { copyIntoShare, describeShareError, dropCopy, sendShareCopy } from '#lib/services/cloud.js';
+import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 
 // Moving things between places by drag: a document or folder picked up in one list and dropped
 // on a folder chip or a breadcrumb. Native drag and drop (the window's Tauri drag-drop is off
@@ -114,6 +118,7 @@ export function readMove(e: DragEvent): MovePayload | null {
 }
 
 export function canMoveInto(targetId: string, p: MovePayload | null): boolean {
+	if (!cloudStatus.canPlace(folderIdSource(targetId), folderIdPath(targetId))) return false;
 	if (p?.kind !== 'folder') return true;
 	if (folderIdSource(p.id) !== folderIdSource(targetId)) return false;
 	const from = folderIdPath(p.id);
@@ -205,6 +210,88 @@ class MoveConflictController {
 
 export const moveConflict = new MoveConflictController();
 
+type ShareMove = { doc: MarkdownHandle; target: Source; dir: string };
+
+class ShareMoveController {
+	current = $state.raw<ShareMove | null>(null);
+	busy = $state(false);
+	error = $state('');
+	onMoved: ((docId: string, copy: MarkdownHandle) => void) | null = null;
+	private settle: ((moved: boolean) => void) | null = null;
+	private made: MarkdownHandle | null = null;
+	private sent = false;
+
+	readonly title = $derived(
+		this.current ? `Move to ${this.current.dir.split('/').pop() || 'shared notes'}?` : ''
+	);
+	readonly body = $derived.by(() => {
+		if (!this.current) return '';
+		const { doc, target, dir } = this.current;
+		const owner = cloudStatus.guest(target.id)?.owner;
+		const name = owner?.name || owner?.email || 'The owner';
+		const others = new Set(
+			cloudStatus
+				.people(target.id, `${dir}/`)
+				.filter((g) => g.user_id !== cloudStatus.me && g.email !== owner?.email)
+				.map((g) => g.email)
+		).size;
+		const who = others ? `${name} and ${others} ${others === 1 ? 'other' : 'others'}` : name;
+		const lose = cloudStatus.people(doc.source.id, doc.relPath, doc.id).length
+			? ' People you shared it with before will lose it.'
+			: '';
+		return `${who} will be able to see this note and its history, and it will belong to ${name}. Your original goes to your deleted notes.${lose}`;
+	});
+
+	ask(move: ShareMove): Promise<boolean> {
+		this.close();
+		this.error = '';
+		this.current = move;
+		return new Promise((resolve) => (this.settle = resolve));
+	}
+
+	async run(): Promise<boolean> {
+		const move = this.current!;
+		const { doc, target, dir } = move;
+		this.busy = true;
+		this.error = '';
+		try {
+			const copy = (this.made ??= await copyIntoShare(doc, target, dir));
+			if (!this.sent && !(await sendShareCopy(copy))) {
+				this.made = null;
+				await dropCopy(copy);
+				this.error = "You can't add notes to this folder any more.";
+				return false;
+			}
+			this.sent = true;
+			this.onMoved?.(doc.id, copy);
+			await tick();
+			await flushAll();
+			await doc.delete();
+			if (this.current === move) this.close(true);
+			return true;
+		} catch (e) {
+			console.error('moving into a share failed', e);
+			this.error = describeShareError(e);
+			return false;
+		} finally {
+			this.busy = false;
+		}
+	}
+
+	close(moved = false): void {
+		const settle = this.settle;
+		const left = this.sent ? null : this.made;
+		this.current = null;
+		this.settle = null;
+		this.made = null;
+		this.sent = false;
+		if (left) dropCopy(left).catch((e) => console.error('removing an unsent copy failed', e));
+		settle?.(moved);
+	}
+}
+
+export const shareMove = new ShareMoveController();
+
 async function decide(batch: MoveBatch, conflict: Omit<Conflict, 'remaining'>) {
 	const known = batch.decided[conflict.kind];
 	if (known) return known;
@@ -246,6 +333,22 @@ export async function moveNote(
 	newRel: string,
 	batch = new MoveBatch()
 ): Promise<boolean> {
+	const dir = newRel.split('/').slice(0, -1).join('/');
+	if (!cloudStatus.canPlace(target.id, dir)) {
+		toasts.push("You can't move notes there.");
+		return false;
+	}
+	if (target.id !== doc.source.id) {
+		if (cloudStatus.guest(doc.source.id)) {
+			toasts.push("Shared notes can't be moved out. Use Copy to your notes instead.");
+			return false;
+		}
+		if (cloudStatus.guest(target.id)) {
+			if (doc instanceof MarkdownHandle) return shareMove.ask({ doc, target, dir });
+			toasts.push("PDFs can't be moved into shared folders yet.");
+			return false;
+		}
+	}
 	const go = (rel: string) =>
 		target.id === doc.source.id ? doc.moveToPath(rel) : doc.moveToSource(target, rel);
 	try {

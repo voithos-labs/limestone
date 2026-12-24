@@ -220,9 +220,266 @@ pub async fn delete_source_asset(
     std::fs::remove_file(&target).map_err(OpError::from)
 }
 
+/* ------------------------------- CLoud sync ------------------------------- */
+
+#[derive(serde::Serialize)]
+pub struct AssetStat {
+    hash: String,
+    size: u64,
+}
+
+fn source_file(app: &AppHandle, source_id: Uuid, rel_path: &str) -> Result<PathBuf, OpError> {
+    let source = find_source(app, source_id).map_err(|_| OpError::new("source_missing"))?;
+    resolve_in_source(&source.path, rel_path).map_err(OpError::from)
+}
+
+fn network<E>(_: E) -> OpError {
+    OpError::new("network")
+}
+
+fn http() -> reqwest::Client {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(20))
+        .read_timeout(std::time::Duration::from_secs(60))
+        .build()
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub async fn asset_stat(
+    app: AppHandle,
+    source_id: Uuid,
+    rel_path: String,
+) -> Result<Option<AssetStat>, OpError> {
+    let path = source_file(&app, source_id, &rel_path)?;
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let bytes = std::fs::read(&path).map_err(OpError::from)?;
+    Ok(Some(AssetStat {
+        hash: blake3::hash(&bytes).to_hex().to_string(),
+        size: bytes.len() as u64,
+    }))
+}
+
+#[tauri::command(async)]
+pub fn asset_times(
+    app: AppHandle,
+    source_id: Uuid,
+    rel_paths: Vec<String>,
+) -> Result<std::collections::HashMap<String, (i64, u64)>, OpError> {
+    let source = find_source(&app, source_id).map_err(|_| OpError::new("source_missing"))?;
+    Ok(rel_paths
+        .into_iter()
+        .filter_map(|rel_path| {
+            let path = resolve_in_source(&source.path, &rel_path).ok()?;
+            let size = std::fs::metadata(&path).ok().filter(|m| m.is_file())?.len();
+            Some((rel_path, (crate::services::fs::mtime_ms(&path)?, size)))
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub async fn asset_upload(
+    app: AppHandle,
+    source_id: Uuid,
+    rel_path: String,
+    url: String,
+) -> Result<(), OpError> {
+    put(&source_file(&app, source_id, &rel_path)?, url).await
+}
+
+async fn put(path: &Path, url: String) -> Result<(), OpError> {
+    let bytes = std::fs::read(path).map_err(OpError::from)?;
+    let res = http().put(url).body(bytes).send().await.map_err(network)?;
+    if !res.status().is_success() {
+        return Err(OpError::new("network"));
+    }
+    Ok(())
+}
+
+fn content_kind(bytes: &[u8]) -> &'static str {
+    let head = &bytes[..bytes.len().min(1024)];
+    if head.windows(5).any(|w| w == b"%PDF-") {
+        return "pdf";
+    }
+    match infer::get(bytes).map(|t| t.matcher_type()) {
+        Some(infer::MatcherType::Image) => return "image",
+        Some(infer::MatcherType::Audio | infer::MatcherType::Video) => return "media",
+        _ => {}
+    }
+    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    if text.trim_ascii_start().starts_with(b"<") && text.windows(4).any(|w| w == b"<svg") {
+        return "svg";
+    }
+    "other"
+}
+
+async fn fetch(path: &Path, url: String, hash: &str, kind: Option<&str>) -> Result<(), OpError> {
+    let res = http().get(url).send().await.map_err(network)?;
+    if !res.status().is_success() {
+        return Err(OpError::new("network"));
+    }
+    let bytes = res.bytes().await.map_err(network)?;
+    if blake3::hash(&bytes).to_hex().as_str() != hash {
+        return Err(OpError::new("invalid_data"));
+    }
+    if kind.is_some_and(|k| k != content_kind(&bytes)) {
+        return Err(OpError::new("wrong_kind"));
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(OpError::from)?;
+    }
+    atomic_write(path, &bytes).map_err(OpError::from)
+}
+
+fn global_file(app: &AppHandle, name: &str) -> Result<(PathBuf, String), OpError> {
+    let (hash, ext) = name.split_once('.').unwrap_or((name, ""));
+    let hex = hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    if !hex || clean_ext(ext)? != ext {
+        return Err(OpError::new("invalid_name"));
+    }
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| OpError::new("other"))?;
+    Ok((dir.join("assets").join(name), hash.to_string()))
+}
+
+#[tauri::command]
+pub async fn global_asset_size(app: AppHandle, name: String) -> Result<Option<u64>, OpError> {
+    let (path, _) = global_file(&app, &name)?;
+    Ok(std::fs::metadata(path).ok().map(|m| m.len()))
+}
+
+#[tauri::command]
+pub async fn global_asset_upload(app: AppHandle, name: String, url: String) -> Result<(), OpError> {
+    put(&global_file(&app, &name)?.0, url).await
+}
+
+#[tauri::command]
+pub async fn global_asset_download(
+    app: AppHandle,
+    name: String,
+    url: String,
+) -> Result<(), OpError> {
+    let (path, hash) = global_file(&app, &name)?;
+    if path.exists() {
+        return Ok(());
+    }
+    fetch(&path, url, &hash, None).await
+}
+
+#[tauri::command]
+pub async fn asset_download(
+    app: AppHandle,
+    source_id: Uuid,
+    rel_path: String,
+    url: String,
+    hash: String,
+    replaces: Option<String>,
+    kind: Option<String>,
+) -> Result<bool, OpError> {
+    let path = source_file(&app, source_id, &rel_path)?;
+    if !may_write(&path, replaces.as_deref()) {
+        return Ok(false);
+    }
+    fetch(&path, url, &hash, kind.as_deref()).await?;
+    Ok(true)
+}
+
+fn may_write(path: &Path, replaces: Option<&str>) -> bool {
+    match std::fs::read(path) {
+        Ok(bytes) => replaces == Some(blake3::hash(&bytes).to_hex().as_str()),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+#[tauri::command]
+pub async fn asset_move(
+    app: AppHandle,
+    source_id: Uuid,
+    from: String,
+    to: String,
+) -> Result<bool, OpError> {
+    let source = find_source(&app, source_id).map_err(|_| OpError::new("source_missing"))?;
+    let old = resolve_in_source(&source.path, &from).map_err(OpError::from)?;
+    let new = resolve_in_source(&source.path, &to).map_err(OpError::from)?;
+    if !old.is_file() || new.exists() {
+        return Ok(false);
+    }
+    if let Some(dir) = new.parent() {
+        std::fs::create_dir_all(dir).map_err(OpError::from)?;
+    }
+    std::fs::rename(&old, &new).map_err(OpError::from)?;
+    let mut dir = old;
+    while dir.pop() && dir != source.path && std::fs::remove_dir(&dir).is_ok() {}
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn asset_set_aside(
+    app: AppHandle,
+    source_id: Uuid,
+    rel_path: String,
+) -> Result<String, OpError> {
+    let source = find_source(&app, source_id).map_err(|_| OpError::new("source_missing"))?;
+    let path = resolve_in_source(&source.path, &rel_path).map_err(OpError::from)?;
+    let dir = path.parent().ok_or_else(|| OpError::new("not_found"))?;
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let dest = unique_dest(dir, stem, ext);
+    std::fs::rename(&path, &dest).map_err(OpError::from)?;
+    Ok(dest
+        .strip_prefix(&source.path)
+        .unwrap_or(&dest)
+        .to_string_lossy()
+        .replace('\\', "/"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_only_replaces_the_expected_file() {
+        let dir = std::env::temp_dir().join(format!("limestone-may-write-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.png");
+        assert!(may_write(&path, None));
+        assert!(may_write(&path, Some("anything")));
+        std::fs::write(&path, b"old").unwrap();
+        let old = blake3::hash(b"old").to_hex().to_string();
+        assert!(!may_write(&path, None));
+        assert!(may_write(&path, Some(&old)));
+        std::fs::write(&path, b"changed since").unwrap();
+        assert!(!may_write(&path, Some(&old)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn content_kind_reads_the_bytes() {
+        let kinds: [(&[u8], &str); 12] = [
+            (b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR", "image"),
+            (b"\xff\xd8\xff\xe0\0\x10JFIF", "image"),
+            (b"%PDF-1.7\n", "pdf"),
+            (b"\r\n%PDF-1.4\n", "pdf"),
+            (b"ID3\x04\0\0", "media"),
+            (b"<?xml version=\"1.0\"?>\n<svg xmlns=\"\">", "svg"),
+            (b"\xEF\xBB\xBF <!-- drawn --><svg>", "svg"),
+            (b"MZ\x90\0\x03\0\0\0", "other"),
+            (b"<!DOCTYPE html><html>", "other"),
+            (b"@echo off\r\n", "other"),
+            (b"PK\x03\x04\x14\0", "other"),
+            (b"", "other"),
+        ];
+        for (bytes, kind) in kinds {
+            assert_eq!(content_kind(bytes), kind, "{bytes:?}");
+        }
+    }
 
     #[test]
     fn clean_ext_normalizes() {

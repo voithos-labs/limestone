@@ -4,17 +4,21 @@ import { exists } from '@tauri-apps/plugin-fs';
 import { listSources, sourceName } from '#lib/models/Source.js';
 import { folderIdPath, folderIdSource, isSourceRoot } from '#lib/models/Folder.js';
 import type { MenuEntry } from '#lib/overlays.svelte.js';
+import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 import {
 	Bookmark,
+	CircleMinus,
 	Copy,
 	Crop,
 	ExternalLink,
 	Eye,
 	EyeOff,
 	ImageUp,
+	MonitorX,
 	Pencil,
 	Settings,
 	Trash2,
+	Users,
 	X
 } from '@lucide/svelte';
 import type { SearchResult } from '#lib/services/search.js';
@@ -165,6 +169,19 @@ export class DocPicker {
 	}
 }
 
+export function sourceRemovalItems(sourceId: string): MenuEntry[] {
+	if (cloudStatus.guest(sourceId)) return [];
+	const synced = cloudStatus.synced.has(sourceId);
+	return [
+		{
+			value: 'remove-source',
+			label: synced ? 'Remove from this device' : 'Remove from Limestone',
+			icon: synced ? MonitorX : CircleMinus
+		},
+		{ value: 'delete-source', label: 'Delete', icon: Trash2, danger: true }
+	];
+}
+
 export function projectMenuItems(view: View, confirmingDelete: boolean): MenuEntry[] {
 	const unitKind = view.unit?.startsWith('folder:')
 		? 'folder'
@@ -172,6 +189,12 @@ export function projectMenuItems(view: View, confirmingDelete: boolean): MenuEnt
 			? 'tag'
 			: null;
 	const unitIsRoot = unitKind === 'folder' && isSourceRoot(view.unit!);
+	if (unitKind === 'folder' && !view.temporary && cloudStatus.guest(folderIdSource(view.unit!))) {
+		return [
+			{ value: 'share', label: 'Share…', icon: Users },
+			{ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink }
+		];
+	}
 	const items: MenuEntry[] = [];
 	const cover: MenuEntry[] = !view.cover
 		? [{ value: 'add-cover', label: 'Add cover', icon: ImageUp }]
@@ -197,29 +220,25 @@ export function projectMenuItems(view: View, confirmingDelete: boolean): MenuEnt
 		}
 		if (unitKind === 'folder') {
 			items.push({ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink });
+			if (!view.temporary) items.unshift({ value: 'share', label: 'Share…', icon: Users });
 		}
 		items.push({ kind: 'divider' });
 		items.push(...cover);
 		items.push(
 			view.temporary
 				? { value: 'project', label: 'Turn into project', icon: Bookmark }
-				: { value: 'unproject', label: 'Stop being a project', icon: Bookmark }
+				: { value: 'unproject', label: 'Remove project', icon: Bookmark }
 		);
+		if (unitIsRoot && cloudStatus.guest(folderIdSource(view.unit!))) return items;
 		items.push({ kind: 'divider' });
-		{
-			const what = unitIsRoot ? 'source' : unitKind === 'folder' ? 'folder' : 'tag';
-			const verb = unitIsRoot ? 'remove' : 'delete';
+		if (unitIsRoot) items.push(...sourceRemovalItems(folderIdSource(view.unit!)));
+		else {
 			items.push(
 				confirmingDelete
-					? {
-							value: 'confirm-delete',
-							label: `Confirm ${verb}`,
-							icon: Trash2,
-							danger: true
-						}
+					? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
 					: {
 							value: 'delete',
-							label: `${verb[0].toUpperCase()}${verb.slice(1)} ${what}`,
+							label: `Delete ${unitKind === 'folder' ? 'folder' : 'tag'}`,
 							icon: Trash2,
 							keepOpen: true
 						}

@@ -297,6 +297,22 @@ class AddSourceRequest {
 
 export const addSourceRequest = new AddSourceRequest();
 
+class SettingsRequest {
+	section = $state<string | null>(null);
+
+	open(section: string): void {
+		this.section = section;
+	}
+
+	take(): string | null {
+		const section = this.section;
+		this.section = null;
+		return section;
+	}
+}
+
+export const settingsRequest = new SettingsRequest();
+
 class ManualSortPrompt {
 	current: { sortedBy: string | null; apply: () => void } | null = $state(null);
 	private last: { face: string; at: number } | null = null;

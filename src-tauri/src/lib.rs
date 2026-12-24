@@ -12,14 +12,16 @@ mod linux_frame;
 mod services;
 
 const SCHEMA: &str = include_str!("../sql/schema.sql");
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 
 pub async fn create_pool(
     path: &std::path::Path,
 ) -> Result<SqlitePool, Box<dyn std::error::Error + Send + Sync>> {
     let options = sqlx::sqlite::SqliteConnectOptions::new()
         .filename(path)
-        .create_if_missing(true);
+        .create_if_missing(true)
+        .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+        .synchronous(sqlx::sqlite::SqliteSynchronous::Normal);
     let pool = SqlitePool::connect_with(options).await?;
     let version: i64 = sqlx::query_scalar("PRAGMA user_version")
         .fetch_one(&pool)
@@ -68,7 +70,13 @@ pub(crate) struct Reconciled<'a> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(all(desktop, not(debug_assertions)))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        commands::window_commands::focus_main(app)
+    }));
+    builder
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
@@ -113,6 +121,8 @@ pub fn run() {
                 .unwrap()
         })
         .setup(move |app| {
+            commands::window_commands::receive_links(app);
+
             #[cfg(desktop)]
             {
                 use tauri_plugin_window_state::StateFlags;
@@ -294,15 +304,21 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::source_commands::get_sources,
             commands::source_commands::is_empty_dir,
+            commands::source_commands::external_sync,
+            commands::source_commands::is_source_folder,
             commands::source_commands::get_source_by_id,
             commands::source_commands::update_source,
             commands::source_commands::create_source,
             commands::source_commands::delete_source,
+            commands::source_commands::trash_folder,
+            commands::source_commands::move_source,
             commands::source_commands::touch_source,
+            commands::source_commands::set_source_synced,
             commands::source_commands::get_default_source_id,
             commands::source_commands::set_default_source,
             commands::source_commands::list_dirs,
             commands::source_commands::make_dir,
+            commands::source_commands::remove_empty_dirs,
             commands::source_commands::create_folder,
             commands::source_commands::move_folder,
             commands::source_commands::delete_folder,
@@ -318,16 +334,23 @@ pub fn run() {
             commands::settings_commands::set_setting_global,
             commands::settings_commands::reset_setting_global,
             commands::settings_commands::reset_all_settings,
+            commands::settings_commands::get_secret,
+            commands::settings_commands::set_secret,
+            commands::settings_commands::delete_secret,
             commands::spelling_commands::read_spelling_words,
             commands::spelling_commands::add_spelling_word,
             commands::window_commands::set_mica,
+            commands::window_commands::take_opened_link,
             commands::document_commands::read_document,
             commands::document_commands::read_document_bytes,
             commands::document_commands::write_document,
+            commands::document_commands::body_files,
+            commands::document_commands::copy_body_files,
             commands::document_commands::rename_document,
             commands::document_commands::move_document,
             commands::document_commands::save_document_meta,
             commands::document_commands::set_document_tags,
+            commands::document_commands::set_document_properties,
             commands::document_commands::strip_body_tag,
             commands::document_commands::read_document_tags,
             commands::document_commands::file_digest,
@@ -358,16 +381,42 @@ pub fn run() {
             commands::asset_commands::import_source_asset,
             commands::asset_commands::import_source_asset_bytes,
             commands::asset_commands::delete_source_asset,
+            commands::asset_commands::asset_stat,
+            commands::asset_commands::asset_times,
+            commands::asset_commands::asset_upload,
+            commands::asset_commands::asset_download,
+            commands::asset_commands::asset_set_aside,
             commands::history_commands::history_load,
             commands::history_commands::history_append,
+            commands::history_commands::history_copy,
+            commands::history_commands::history_drop,
             commands::history_commands::history_remove,
             commands::history_commands::history_move,
+            commands::history_commands::sync_load,
+            commands::history_commands::sync_save,
+            commands::history_commands::sync_folders_load,
+            commands::history_commands::sync_folders_save,
+            commands::history_commands::share_load,
+            commands::history_commands::share_save,
+            commands::history_commands::sync_assets,
+            commands::history_commands::sync_assets_save,
+            commands::history_commands::sync_theirs_save,
+            commands::history_commands::sync_epoch,
+            commands::history_commands::sync_reset,
+            commands::history_commands::sync_purged_load,
+            commands::history_commands::sync_purged_set,
             commands::view_commands::view_file_read,
             commands::view_commands::view_file_write,
             commands::view_commands::view_file_remove,
             commands::view_commands::app_views_read,
             commands::view_commands::app_view_write,
             commands::view_commands::app_view_remove,
+            commands::view_commands::account_sync_read,
+            commands::view_commands::account_sync_write,
+            commands::asset_commands::asset_move,
+            commands::asset_commands::global_asset_size,
+            commands::asset_commands::global_asset_upload,
+            commands::asset_commands::global_asset_download,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

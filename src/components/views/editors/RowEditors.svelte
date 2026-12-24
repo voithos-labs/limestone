@@ -3,6 +3,7 @@
 		ArrowUpRight,
 		CircleDashed,
 		Columns2,
+		Copy,
 		FolderInput,
 		RotateCcw,
 		SquareArrowOutUpRight,
@@ -15,7 +16,9 @@
 	import type Tag from '#lib/models/Tag.js';
 	import type { FaceRows, RowTag } from '#lib/views/FaceRows.svelte.js';
 	import { isStatusField } from '#lib/models/View.svelte.js';
-	import { contextMenu, type CtxEntry } from '#lib/overlays.svelte.js';
+	import { contextMenu, mark, reportError, toasts, type CtxEntry } from '#lib/overlays.svelte.js';
+	import { copyToNotes, describeShareError } from '#lib/services/cloud.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import { folderDir, rawStatefulValue, statusOf, statusOptions } from '#lib/views/fieldValue.js';
 	import { folderId } from '#lib/models/Folder.js';
 	import { moveInto } from '#lib/views/move.svelte.js';
@@ -136,6 +139,7 @@
 							action: () => (confirmDelete = true)
 						}
 			];
+		const canEdit = cloudStatus.canEdit(row.source_id, row.rel_path, row.id);
 		const isTodo = rows.tagSlugsFor(rowId).includes('todo');
 		const status = statusField;
 		const current = status ? statusOf(row, status) : '';
@@ -148,14 +152,32 @@
 			},
 			{ label: 'Open to the side', icon: Columns2, action: () => onOpen?.(rowId, 'side') },
 			{ divider: true },
-			{
-				label: 'Move to…',
-				icon: FolderInput,
-				action: () => {
-					moving = row;
-					moveOpen = true;
-				}
-			},
+			...(canEdit
+				? [
+						{
+							label: 'Move to…',
+							icon: FolderInput,
+							action: () => {
+								moving = row;
+								copying = false;
+								moveOpen = true;
+							}
+						}
+					]
+				: []),
+			...(cloudStatus.guest(row.source_id) && row.document_type === 'md'
+				? [
+						{
+							label: 'Copy to your notes…',
+							icon: Copy,
+							action: () => {
+								moving = row;
+								copying = true;
+								moveOpen = true;
+							}
+						}
+					]
+				: []),
 			...(isTodo && status
 				? [
 						{
@@ -203,9 +225,20 @@
 	// ── Move: kept apart, a reload can drop the row ────────────────────────────
 	let moving: MemberRow | null = $state(null);
 	let moveOpen = $state(false);
+	let copying = $state(false);
+
+	async function copyOut(row: MemberRow, folder: string) {
+		try {
+			const copy = await copyToNotes({ id: row.id, source: { id: row.source_id } }, folder);
+			toasts.push(`${mark('note', copy.title)} copied to your notes.`);
+		} catch (e) {
+			reportError(e, describeShareError(e), () => copyOut(row, folder));
+		}
+	}
 
 	async function moveTo(target: string) {
-		if (moving) await moveInto(target, { kind: 'doc', id: moving.id });
+		if (moving && copying) await copyOut(moving, target);
+		else if (moving) await moveInto(target, { kind: 'doc', id: moving.id });
 	}
 
 	// a reload can drop the row a popover was opened on
@@ -254,6 +287,8 @@
 		bind:open={moveOpen}
 		value={folderId(moving.source_id, folderDir(moving.rel_path))}
 		name={moving.title}
+		shared={moving.document_type === 'md'}
+		copy={copying}
 		onMove={moveTo}
 	/>
 {/if}

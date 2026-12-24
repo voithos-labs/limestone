@@ -63,6 +63,7 @@ import {
 	type Source
 } from '#lib/models/Source.js';
 import { execute, select } from '#lib/services/db.js';
+import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 import { toasts } from '#lib/overlays.svelte.js';
 import { resolveRelativeDate, wallClockToMs } from '#lib/views/dateFormat.js';
 import { appSettings, foldersHidden } from '#lib/models/Settings.svelte.js';
@@ -1031,6 +1032,20 @@ function homeOf(json: Pick<ViewJSON, 'id' | 'unit'>): ViewHome {
 	return { kind: 'app', id: json.id };
 }
 
+const viewFileListeners = new Set<(sourceId: string) => void>();
+
+export function onViewFileChange(listener: (sourceId: string) => void): () => void {
+	viewFileListeners.add(listener);
+	return () => viewFileListeners.delete(listener);
+}
+
+const appViewListeners = new Set<() => void>();
+
+export function onAppViewChange(listener: () => void): () => void {
+	appViewListeners.add(listener);
+	return () => appViewListeners.delete(listener);
+}
+
 async function writeHome(home: ViewHome, json: ViewJSON): Promise<void> {
 	if (home.kind === 'folder') {
 		const { accessed_at: _a, temporary: _t, ...rest } = json;
@@ -1039,15 +1054,21 @@ async function writeHome(home: ViewHome, json: ViewJSON): Promise<void> {
 			relDir: home.relDir,
 			text: JSON.stringify(rest, null, 2)
 		});
+		for (const listener of viewFileListeners) listener(home.sourceId);
 	} else {
 		await invoke('app_view_write', { id: home.id, text: JSON.stringify(json, null, 2) });
+		for (const listener of appViewListeners) listener();
 	}
 }
 
 async function removeHome(home: ViewHome): Promise<void> {
-	if (home.kind === 'folder')
+	if (home.kind === 'folder') {
 		await invoke('view_file_remove', { sourceId: home.sourceId, relDir: home.relDir });
-	else await invoke('app_view_remove', { id: home.id });
+		for (const listener of viewFileListeners) listener(home.sourceId);
+	} else {
+		await invoke('app_view_remove', { id: home.id });
+		for (const listener of appViewListeners) listener();
+	}
 }
 
 function parseView(text: string): ViewJSON | null {
@@ -1086,7 +1107,8 @@ async function loadViews(): Promise<Map<string, ViewJSON>> {
 	for (const group of byId.values()) {
 		const keeper = group.find((e) => e.json.unit === e.row.id) ?? group[0];
 		for (const e of group) {
-			if (e !== keeper || all.has(e.json.id)) {
+			const arrived = !!e.json.unit && folderIdSource(e.json.unit) !== folderIdSource(e.row.id);
+			if (e !== keeper || arrived || all.has(e.json.id)) {
 				e.json = { ...e.json, id: uuidv4() };
 				dirty.add(e.json.id);
 			}
@@ -1120,7 +1142,14 @@ async function loadViews(): Promise<Map<string, ViewJSON>> {
 			if (copied.length === 0) remapAll(hint!, row.id);
 		}
 		const live = all.get(json.id)!;
-		all.set(json.id, { ...live, unit: row.id, accessed_at: new Date(row.accessed_at) });
+		const carried = moved && !!hintPath && live.cover?.startsWith(`${hintPath}/`);
+		const cover = carried ? newPath + live.cover!.slice(hintPath.length) : live.cover;
+		all.set(json.id, {
+			...live,
+			...(cover ? { cover } : {}),
+			unit: row.id,
+			accessed_at: new Date(row.accessed_at)
+		});
 		if (!ok) dirty.delete(json.id);
 		else if (moved || !hint) dirty.add(json.id);
 	}
@@ -1137,9 +1166,24 @@ function getViews(): Promise<Map<string, ViewJSON>> {
 	return (views ??= loadViews());
 }
 
-onSourceReconciled(() => {
+const openViews = new Set<WeakRef<View>>();
+
+function refreshOpenViews(lost: (home: ViewHome) => boolean): void {
 	views = null;
-});
+	for (const ref of openViews) {
+		const view = ref.deref();
+		if (view) void view.absorb(lost);
+		else openViews.delete(ref);
+	}
+}
+
+onSourceReconciled((sourceId, unreachable) =>
+	refreshOpenViews((home) => !unreachable && home.kind === 'folder' && home.sourceId === sourceId)
+);
+
+export function appViewsReplaced(): void {
+	refreshOpenViews((home) => home.kind === 'app');
+}
 
 export type CoverArt = { url: string; x: number; y: number; z: number };
 
@@ -1252,12 +1296,21 @@ class View {
 	coverHidden: boolean = $state(false);
 	accessedAt: Date = $state(new Date());
 	private pristine = '';
+	private base = '';
+	private fileBase = '';
+	private saving = false;
 
 	constructor(json: ViewJSON) {
 		this.id = json.id;
+		this.createdAt = new Date(json.created_at);
+		this.apply(json);
+		this.fileBase = JSON.stringify(json);
+		openViews.add(new WeakRef(this));
+	}
+
+	private apply(json: ViewJSON): void {
 		this.slug = json.slug;
 		this.unit = json.unit ?? null;
-		this.createdAt = new Date(json.created_at);
 		this.updatedAt = new Date(json.updated_at);
 		this.setOwnFields(
 			json.fields.map((f) =>
@@ -1277,6 +1330,39 @@ class View {
 		for (const f of this.fields.filter((f) => !isDerived(f.type) && !f.unit))
 			this.removeField(f.id);
 		this.markPristine();
+		this.base = JSON.stringify(this.stored());
+	}
+
+	private stored(): ViewJSON {
+		const { folder: _folder, ...state } = this.state;
+		return { ...this.toJSON(), state };
+	}
+
+	async absorb(lost: (home: ViewHome) => boolean = () => false): Promise<void> {
+		const file = (await getViews()).get(this.id);
+		if (!file) {
+			if (lost(homeOf(this)) && !this.temporary && !this.saving) this.temporary = true;
+			return;
+		}
+		const theirs = JSON.parse(JSON.stringify(file));
+		const seen = JSON.parse(this.fileBase);
+		const base = JSON.parse(this.base);
+		const mine = JSON.parse(JSON.stringify(this.stored()));
+		const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+		const keys = ['fields', 'filter', 'faces', 'state', 'emoji', 'cover', 'cover_hidden'];
+		if (!this.unit) keys.push('slug');
+		let changed = false;
+		for (const key of keys) {
+			if (same(theirs[key], seen[key]) || !same(mine[key], base[key])) continue;
+			if (same(mine[key], theirs[key])) continue;
+			mine[key] = theirs[key];
+			changed = true;
+		}
+		this.fileBase = JSON.stringify(theirs);
+		if (!changed) return;
+		const folder = this.state.folder;
+		this.apply({ ...mine, temporary: this.temporary, accessed_at: this.accessedAt });
+		if (folder !== undefined) this.state.folder = folder;
 	}
 
 	get builtin(): boolean {
@@ -1535,9 +1621,16 @@ class View {
 	/** Persist this view to its file and mark it as a saved (non-temporary) view. */
 	async save() {
 		this.temporary = false;
-		// the open subfolder belongs to the tab, not the project file
-		const { folder: _folder, ...state } = this.state;
-		await saveViewJSON({ ...this.toJSON(), state });
+		this.saving = true;
+		try {
+			await this.absorb();
+			const json = this.stored();
+			await saveViewJSON(json);
+			this.base = JSON.stringify(json);
+			this.fileBase = this.base;
+		} finally {
+			this.saving = false;
+		}
 	}
 
 	// a folder view's file is the user's; its access time lives on the folder row instead
@@ -1808,9 +1901,9 @@ export function describeBulkFailure(r: BulkResult): string {
 export async function bulkPerSource(
 	cmd: string,
 	args: Record<string, unknown>,
-	opts: { silent?: boolean } = {}
+	opts: { silent?: boolean; own?: boolean } = {}
 ): Promise<{ source: Source; result: BulkResult }[]> {
-	const sources = await listSources();
+	const sources = (await listSources()).filter((s) => !opts.own || !cloudStatus.guest(s.id));
 	const results: { source: Source; result: BulkResult }[] = [];
 	for (const s of sources) {
 		results.push({ source: s, result: await invoke<BulkResult>(cmd, { sourceId: s.id, ...args }) });

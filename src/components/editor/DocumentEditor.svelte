@@ -53,7 +53,7 @@
 		MIME_EXTS,
 		encodeDestination
 	} from '#lib/services/assets.js';
-	import { lastHistoryText } from '#lib/services/history.js';
+	import { lastHistoryText, registerLiveBody } from '#lib/services/history.js';
 	import { joinRel } from '#lib/services/links.svelte.js';
 	import { registerFlush } from '#lib/services/platform.js';
 	import { currentThemeType } from '#lib/services/theme.svelte.js';
@@ -81,6 +81,7 @@
 	import DocNotices from './DocNotices.svelte';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import HistoryPanel from './HistoryPanel.svelte';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 
 	/* -------------------------------------------------------------------------- */
 	/*                         Props, types and constants                         */
@@ -92,6 +93,7 @@
 		settings,
 		editor,
 		flow = false,
+		showSync = false,
 		readOnly = false,
 		findBarAnchor,
 		dockTarget,
@@ -106,6 +108,7 @@
 		settings: SettingsState;
 		editor?: EditorStateModel;
 		flow?: boolean;
+		showSync?: boolean;
 		/** Renders the document without a caret, for a history entry or anything else not to edit. */
 		readOnly?: boolean;
 		/** Where the editor should draw its find bar, for a page that scrolls the document itself. */
@@ -446,7 +449,7 @@
 		const body =
 			deleted || unavailable
 				? null
-				: (opts.body ?? liveBody ?? (instance ?? pendingEditor)?.doc.text ?? null);
+				: (opts.body ?? liveBody ?? shownBody(instance ?? pendingEditor));
 		pendingEditor = null;
 		// A frontmatter rebuild writes even an unchanged body: the repair is in the part of the file
 		// the editor never holds.
@@ -458,10 +461,12 @@
 			return;
 		// savedBody moves only once the write lands: setting it earlier would mark a failed save as
 		// saved, and the next attempt would be skipped as a no-op
+		const swaps = remoteSwaps;
 		const write: Promise<void> = handle
 			.saveContent(body, opts)
 			.then(() => {
 				savedBody = body;
+				if (swaps !== remoteSwaps) scheduleSave();
 				saveAttempts = 0;
 				if (saveProblem && problem === saveProblem) problem = null;
 				saveProblem = null;
@@ -509,6 +514,35 @@
 			offDisk();
 			offSelf();
 		};
+	});
+
+	let remoteSwaps = 0;
+	let remoteSwap: { from: string; to: string } | null = null;
+
+	function shownBody(editor: EditorInstance | null | undefined): string | null {
+		const shown = editor?.doc.text ?? null;
+		if (remoteSwap && shown === remoteSwap.from) return remoteSwap.to;
+		remoteSwap = null;
+		return shown;
+	}
+
+	$effect(() => {
+		const h = handle;
+		if (!h) return;
+		return registerLiveBody(h.id, {
+			read: () => (deleted || unavailable || !loaded ? null : (liveBody ?? shownBody(instance))),
+			write: (text) => {
+				savedBody = text;
+				remoteSwaps++;
+				if (liveBody !== null) {
+					liveBody = text;
+					return;
+				}
+				const from = instance?.doc.text;
+				remoteSwap = from === undefined || from === text ? null : { from, to: text };
+				swapContent(text, null);
+			}
+		});
 	});
 
 	/** Whether an edit here is still on its way to disk, so nothing from disk may replace it. */
@@ -801,8 +835,11 @@
 
 	// The mode and font are global, not the tab's: every open document follows the setting as it
 	// changes.
+	const locked = $derived(
+		!!handle && !cloudStatus.canEdit(handle.source.id, handle.relPath, handle.id)
+	);
 	let mode = $derived<PresentationMode>(
-		readOnly || previewing || unavailable?.settled
+		readOnly || locked || previewing || unavailable?.settled
 			? 'reading'
 			: settings.get('editor.mode') === 'source'
 				? 'source'
@@ -1240,6 +1277,7 @@
 			{forward}
 			{onOpenFolder}
 			{showOpenFolder}
+			{showSync}
 			{textTags}
 			onTextTag={findTextTag}
 			onRemoveTextTag={removeTextTag}
@@ -1262,6 +1300,8 @@
 	 editor from here. Code keeps the app's monospace whatever face the document wears. The px unit
 	 is load-bearing: a bare number makes the font-size rule it feeds invalid. -->
 <div
+	class:synced={!!handle && cloudStatus.synced.has(handle.source.id)}
+	class:blocked={!!handle && cloudStatus.blocked(handle.source.id, handle.id).length > 0}
 	class="doc-editor"
 	class:flow
 	class:history-open={historyOpen}
@@ -1287,6 +1327,7 @@
 			{forward}
 			{onOpenFolder}
 			{showOpenFolder}
+			{showSync}
 			{textTags}
 			onTextTag={findTextTag}
 			onRemoveTextTag={removeTextTag}
@@ -1341,6 +1382,71 @@
 </div>
 
 <style>
+	:global(.editor .md-image-broken) {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		box-sizing: border-box;
+		width: 240px;
+		max-width: 100%;
+		height: 150px;
+		padding: 0;
+		border: 1px solid var(--color-border);
+		border-radius: var(--md-image-radius, 4px);
+		background: transparent;
+		color: var(--color-ui-muted);
+		font-family: var(--font-ui);
+		font-size: 12px;
+		font-style: normal;
+		line-height: 16px;
+	}
+
+	:global(.editor .md-image-broken::before) {
+		content: 'Image not found';
+		padding-top: 30px;
+		background: linear-gradient(currentColor, currentColor) top center / 22px 22px no-repeat;
+		mask:
+			url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2 2 20 20M10.41 10.41a2 2 0 1 1-2.83-2.83M13.5 13.5 6 21M18 12l3 3M3.59 3.59A1.99 1.99 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.55 0 1.052-.22 1.41-.59M21 15V5a2 2 0 0 0-2-2H9'/%3E%3C/svg%3E")
+				top center / 22px 22px no-repeat,
+			linear-gradient(#000, #000) bottom / 100% 16px no-repeat;
+	}
+
+	.synced :global(.md-image-broken) {
+		animation: image-waiting 1.5s ease-in-out 10;
+	}
+
+	.synced :global(.md-image-broken::before) {
+		animation: image-quiet 15s;
+	}
+
+	.blocked :global(.md-image-broken),
+	.blocked :global(.md-image-broken::before) {
+		animation: none;
+	}
+
+	.blocked :global(.md-image-broken::before) {
+		content: 'Image blocked or not found';
+	}
+
+	@keyframes image-waiting {
+		from,
+		to {
+			border-color: transparent;
+			background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
+		}
+		50% {
+			border-color: transparent;
+			background: color-mix(in srgb, var(--color-text-primary) 11%, transparent);
+		}
+	}
+
+	@keyframes image-quiet {
+		from,
+		to {
+			visibility: hidden;
+		}
+	}
+
 	/* ---------------------- An annotation note's passage ---------------------- */
 
 	/* the passage above an annotation note's comment, styled like a citation card */

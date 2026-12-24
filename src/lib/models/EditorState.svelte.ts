@@ -55,6 +55,7 @@ export type TabContent =
 	| { type: 'view'; view: View }
 	| { type: 'new'; id: string }
 	| { type: 'home'; id: string }
+	| { type: 'shared'; id: string }
 	| { type: 'licenses'; id: string };
 
 // a tab's back stack travels with it, as the same shapes the tab itself serializes
@@ -74,6 +75,7 @@ type TabJSONBase =
 	| { type: 'view-ref'; viewId: string; state: Record<string, any>; pinned?: boolean }
 	| { type: 'new'; id: string; state: Record<string, any>; pinned?: boolean }
 	| { type: 'home'; id: string; state: Record<string, any>; pinned?: boolean }
+	| { type: 'shared'; id: string; state: Record<string, any>; pinned?: boolean }
 	| { type: 'licenses'; id: string; state: Record<string, any>; pinned?: boolean };
 // 'view' inlines the full JSON
 
@@ -113,6 +115,7 @@ export class TabState {
 				return content.view.id;
 			case 'new':
 			case 'home':
+			case 'shared':
 			case 'licenses':
 				return content.id;
 		}
@@ -138,6 +141,8 @@ export class TabState {
 				return 'New project';
 			case 'home':
 				return 'Home';
+			case 'shared':
+				return 'Shared';
 			case 'licenses':
 				return 'Licenses';
 		}
@@ -174,7 +179,12 @@ export class TabState {
 		if (content.type === 'markdown' || content.type === 'pdf') {
 			return { type: content.type, handleId: content.handle.id, state, pinned };
 		}
-		if (content.type === 'new' || content.type === 'home' || content.type === 'licenses') {
+		if (
+			content.type === 'new' ||
+			content.type === 'home' ||
+			content.type === 'shared' ||
+			content.type === 'licenses'
+		) {
 			return { type: content.type, id: content.id, state, pinned };
 		}
 		if (!content.view.temporary) {
@@ -222,6 +232,10 @@ export class TabState {
 
 	static forHome(): TabState {
 		return new TabState({ type: 'home', id: 'home' });
+	}
+
+	static forShared(): TabState {
+		return new TabState({ type: 'shared', id: 'shared' });
 	}
 
 	static forLicenses(): TabState {
@@ -276,7 +290,12 @@ export class TabState {
 			const view = new View({ ...saved, slug });
 			return new TabState({ type: 'view', view }, json.state ?? {}, json.pinned ?? false);
 		}
-		if (json.type === 'new' || json.type === 'home' || json.type === 'licenses') {
+		if (
+			json.type === 'new' ||
+			json.type === 'home' ||
+			json.type === 'shared' ||
+			json.type === 'licenses'
+		) {
 			return new TabState({ type: json.type, id: json.id }, json.state ?? {}, json.pinned ?? false);
 		}
 		throw new Error(`Unknown tab type: ${(json as { type: string }).type}`);
@@ -560,6 +579,11 @@ class EditorState {
 	openHome() {
 		const existing = this.tabs.find((t) => t.content.type === 'home');
 		const tab = existing ?? this.openTab(TabState.forHome());
+		this.focusTab({ kind: 'tab', id: tab.id });
+	}
+
+	openShared() {
+		const tab = this.openTab(TabState.forShared());
 		this.focusTab({ kind: 'tab', id: tab.id });
 	}
 

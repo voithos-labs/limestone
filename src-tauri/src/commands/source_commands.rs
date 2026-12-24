@@ -4,7 +4,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_fs::FsExt;
 use uuid::Uuid;
 
-use crate::services::fs::{clean_location, repath_meta, resolve_in_source};
+use crate::services::fs::{clean_location, merge_source, repath_meta, resolve_in_source};
 use crate::services::{self, dot_get, JsonSettingsStore, Source, SourceRecord, Sources};
 use crate::AppData;
 
@@ -171,13 +171,20 @@ pub fn create_source(
     title: String,
     note_location: Option<String>,
     asset_location: Option<String>,
+    id: Option<Uuid>,
 ) -> Result<Source, String> {
     let candidate = PathBuf::from(&path);
     let mut data = load_sources_file(&app);
     check_source_conflict(&candidate, &data.sources)?;
+    if let Some(existing) = data.sources.iter().find(|s| Some(s.id) == id) {
+        return Err(format!("\"{}\" is already this source", existing.title));
+    }
 
-    let source = services::create_source(Some(title), candidate, note_location, asset_location)
+    let mut source = services::create_source(Some(title), candidate, note_location, asset_location)
         .map_err(|e| e.to_string())?;
+    if let Some(id) = id {
+        source.id = id;
+    }
 
     // add fs access to new source dir
     let _ = app.fs_scope().allow_directory(&source.path, true);
@@ -205,6 +212,85 @@ pub fn check_sources(app: AppHandle) -> Vec<(String, bool)> {
         .into_iter()
         .map(|s| (s.id.to_string(), s.path.is_dir()))
         .collect()
+}
+
+fn folded(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase()
+}
+
+fn dropbox_roots(home: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![home.join("Dropbox")];
+    let files = ["APPDATA", "LOCALAPPDATA"]
+        .iter()
+        .filter_map(|v| std::env::var_os(v))
+        .map(|dir| PathBuf::from(dir).join("Dropbox").join("info.json"))
+        .chain([home.join(".dropbox").join("info.json")]);
+    for file in files {
+        let Ok(text) = std::fs::read_to_string(file) else {
+            continue;
+        };
+        let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        for account in json.as_object().into_iter().flat_map(|o| o.values()) {
+            if let Some(path) = account.get("path").and_then(|p| p.as_str()) {
+                roots.push(PathBuf::from(path));
+            }
+        }
+    }
+    roots
+}
+
+#[tauri::command(async)]
+pub fn external_sync(path: String) -> Option<&'static str> {
+    let dir = Path::new(&path);
+    if [".tmp.driveupload", ".tmp.drivedownload"]
+        .iter()
+        .any(|m| dir.join(m).is_dir())
+    {
+        return Some("Google Drive");
+    }
+    let here = folded(dir);
+    let under = |root: &Path| {
+        let root = folded(root);
+        !root.is_empty() && (here == root || here.starts_with(&format!("{root}/")))
+    };
+    if ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"]
+        .iter()
+        .filter_map(|v| std::env::var_os(v))
+        .any(|root| under(Path::new(&root)))
+    {
+        return Some("OneDrive");
+    }
+    let mut parts = here.split('/');
+    if parts.next().is_some_and(|d| d.ends_with(':'))
+        && parts
+            .next()
+            .is_some_and(|d| d == "my drive" || d == "shared drives")
+    {
+        return Some("Google Drive");
+    }
+    let home = PathBuf::from(std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?);
+    if under(&home.join("iCloudDrive")) || under(&home.join("Library").join("Mobile Documents")) {
+        return Some("iCloud Drive");
+    }
+    if dropbox_roots(&home).iter().any(|root| under(root)) {
+        return Some("Dropbox");
+    }
+    let mounts = folded(&home.join("Library").join("CloudStorage"));
+    let mount = here.strip_prefix(&format!("{mounts}/"))?;
+    [
+        ("onedrive", "OneDrive"),
+        ("googledrive", "Google Drive"),
+        ("dropbox", "Dropbox"),
+        ("box", "Box"),
+    ]
+    .iter()
+    .find(|(prefix, _)| mount.starts_with(prefix))
+    .map(|(_, name)| *name)
 }
 
 #[tauri::command]
@@ -263,6 +349,68 @@ pub fn update_source_path(app: AppHandle, id: Uuid, path: String) -> Result<(), 
     save_sources_file(&app, &data)
 }
 
+#[tauri::command(async)]
+pub fn move_source(
+    app: AppHandle,
+    id: Uuid,
+    path: PathBuf,
+    joining: Option<Uuid>,
+    guest: bool,
+) -> Result<(), super::OpError> {
+    let mut data = load_sources_file(&app);
+    let others: Vec<SourceRecord> = data
+        .sources
+        .iter()
+        .filter(|s| s.id != id && Some(s.id) != joining)
+        .cloned()
+        .collect();
+    check_source_conflict(&path, &others).map_err(|_| super::OpError::new("other"))?;
+    let source = data
+        .sources
+        .iter_mut()
+        .find(|s| s.id == id)
+        .ok_or_else(|| super::OpError::new("source_missing"))?;
+    let (from, to) = (normalize_path(&source.path), normalize_path(&path));
+    if !from.is_dir() {
+        return Err(super::OpError::new("source_missing"));
+    }
+    if to.starts_with(&from) || from.starts_with(&to) {
+        return Err(super::OpError::new("other"));
+    }
+    merge_source(&source.path, &path, &id.to_string(), guest)?;
+    source.path = path;
+    let _ = app.fs_scope().allow_directory(&source.path, true);
+    let _ = app
+        .asset_protocol_scope()
+        .allow_directory(&source.path, true);
+    save_sources_file(&app, &data).map_err(|_| super::OpError::new("other"))
+}
+
+#[tauri::command]
+pub fn set_source_synced(app: AppHandle, id: Uuid, synced: bool) -> Result<(), String> {
+    let mut data = load_sources_file(&app);
+    let source = data
+        .sources
+        .iter_mut()
+        .find(|s| s.id == id)
+        .ok_or_else(|| "source not found".to_string())?;
+    source.synced = synced;
+    if synced {
+        let dir = source.path.join(".limestone");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join(SYNCED_FILE), id.to_string()).map_err(|e| e.to_string())?;
+    }
+    save_sources_file(&app, &data)
+}
+
+const SYNCED_FILE: &str = "synced";
+
+#[tauri::command]
+pub fn is_source_folder(path: String, id: Uuid) -> bool {
+    let marker = Path::new(&path).join(".limestone").join(SYNCED_FILE);
+    std::fs::read_to_string(marker).is_ok_and(|text| text.trim() == id.to_string())
+}
+
 #[tauri::command]
 pub async fn touch_source(
     app: AppHandle,
@@ -318,6 +466,14 @@ pub async fn delete_source(
     save_sources_file(&app, &data)?;
 
     Ok(())
+}
+
+#[tauri::command(async)]
+pub fn trash_folder(path: PathBuf) -> Result<(), super::OpError> {
+    if !path.is_dir() {
+        return Ok(());
+    }
+    super::to_trash(&path)
 }
 
 #[tauri::command]
@@ -589,6 +745,18 @@ fn restore_from_trash(_full: &Path) -> Result<(), FolderOpError> {
 pub fn make_dir(path: String, rel: String) -> Result<(), String> {
     let dir = resolve_in_source(Path::new(&path), &rel).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn remove_empty_dirs(path: String, rel: String) -> Result<(), String> {
+    let root = Path::new(&path);
+    let mut dir = resolve_in_source(root, &rel).map_err(|e| e.to_string())?;
+    while dir != root && dir.starts_with(root) && std::fs::remove_dir(&dir).is_ok() {
+        if !dir.pop() {
+            break;
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]

@@ -163,6 +163,18 @@ pub fn set_tags(fm: &mut Value, tags: &[String]) {
     }
 }
 
+pub fn set_properties(fm: &mut Value, properties: &Map<String, Value>) {
+    let Some(root) = fm.as_object_mut() else {
+        return;
+    };
+    root.retain(|k, _| KNOWN_KEYS.contains(&k.as_str()));
+    for (k, v) in properties {
+        if !KNOWN_KEYS.contains(&k.as_str()) {
+            root.insert(k.clone(), v.clone());
+        }
+    }
+}
+
 /// Navigate to a nested object by key path
 fn object_at<'a>(root: &'a mut Value, path: &[&str]) -> &'a mut Map<String, Value> {
     let mut cur = root;

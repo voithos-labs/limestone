@@ -2,6 +2,7 @@
 	import { clickAway, describeError } from '#lib/overlays.svelte.js';
 	import {
 		createSource,
+		isEmptyDir,
 		listDirs,
 		listSources,
 		makeDir,
@@ -11,6 +12,8 @@
 		updateSourcePath,
 		type Source
 	} from '#lib/models/Source.js';
+	import { relocateSource } from '#lib/services/cloud.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import { open as openDialog } from '@tauri-apps/plugin-dialog';
 	import { ChevronDown, Folder, TriangleAlert } from '@lucide/svelte';
 	import { slide } from 'svelte/transition';
@@ -37,6 +40,12 @@
 	let setAsDefault = $state(false);
 	let error = $state('');
 	let busy = $state(false);
+	let waiting = $state(false);
+	let moveTo = $state('');
+	let moveNote = $state('');
+	let joinWith: Source | null = $state(null);
+	let combining = $state(false);
+	let guest = $state(false);
 
 	let wasOpen = false;
 	$effect(() => {
@@ -44,6 +53,9 @@
 			wasOpen = true;
 			error = '';
 			busy = false;
+			moveTo = '';
+			moveNote = '';
+			joinWith = null;
 			if (mode === 'edit' && source) {
 				folderPath = source.path;
 				noteLocation = source.note_location;
@@ -68,6 +80,50 @@
 			noteLocation = '';
 			assetLocation = 'assets';
 		}
+	}
+
+	const flat = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+	const within = (a: string, b: string) => a === b || a.startsWith(`${b}/`);
+
+	async function pickMove() {
+		const sel = await openDialog({ directory: true, multiple: false });
+		if (typeof sel !== 'string' || !source) return;
+		error = '';
+		moveTo = '';
+		moveNote = '';
+		joinWith = null;
+		const to = flat(sel);
+		const from = flat(source.path);
+		if (to === from) return;
+		if (within(to, from) || within(from, to)) {
+			error = 'Choose a folder outside this source.';
+			return;
+		}
+		const others = (await listSources()).filter((s) => s.id !== source.id);
+		const at = others.find((s) => flat(s.path) === to);
+		const near = others.find(
+			(s) => s !== at && (within(to, flat(s.path)) || within(flat(s.path), to))
+		);
+		if (near) {
+			error = `That folder overlaps the source ${sourceName(near)}. Choose a different folder.`;
+			return;
+		}
+		if (at?.synced && source.synced) {
+			error = `${sourceName(at)} also syncs, and two synced sources can't be combined.`;
+			return;
+		}
+		const empty = !at && (await isEmptyDir(sel));
+		moveTo = sel;
+		joinWith = at ?? null;
+		guest = !!at?.synced;
+		combining = !empty;
+		moveNote = guest
+			? `${sourceName(at!)} is a synced source in this folder. Saving moves this source's notes into it, and they sync as part of ${sourceName(at!)}. If two files share a name, both are kept.`
+			: at
+				? `${sourceName(at)} is already a source in this folder. Saving combines the two there as ${sourceName(source)}. If two files share a name, both are kept.`
+				: empty
+					? "Saving moves this source's files to this folder."
+					: 'This folder already has files. Saving combines them with this source. If two files share a name, both are kept.';
 	}
 
 	async function relocate() {
@@ -132,7 +188,13 @@
 				const created = await createSource(folderPath, title, config);
 				if (setAsDefault) await setDefaultSource(created.id);
 			} else if (source) {
-				await updateSource(source.id, config);
+				const joined = !!moveTo && guest;
+				if (moveTo) {
+					const kept = guest && joinWith ? joinWith.id : source.id;
+					waiting = cloudStatus.sources.get(kept)?.phase === 'syncing';
+					await relocateSource(source.id, moveTo, joinWith?.id, guest);
+				}
+				if (!joined) await updateSource(source.id, config);
 			}
 			onSaved();
 			open = false;
@@ -146,6 +208,7 @@
 						);
 		}
 		busy = false;
+		waiting = false;
 	}
 
 	function onKey(e: KeyboardEvent) {
@@ -203,8 +266,20 @@
 							{folderPath || 'Choose folder…'}
 						</span>
 					</button>
-				{:else}
+				{:else if missing}
 					<div class="folder-static" title={folderPath}>{folderPath}</div>
+				{:else}
+					<button
+						class="folder-pick"
+						type="button"
+						title={moveTo || folderPath}
+						disabled={busy}
+						onclick={pickMove}
+					>
+						<Folder size={14} />
+						<span class="folder-text">{moveTo || folderPath}</span>
+					</button>
+					{#if moveNote}<span class="move-note">{moveNote}</span>{/if}
 				{/if}
 			</div>
 
@@ -257,7 +332,17 @@
 			<div class="actions">
 				<button class="btn" type="button" onclick={() => (open = false)}>Cancel</button>
 				<button class="btn primary" type="button" disabled={busy} onclick={submit}>
-					{mode === 'create' ? 'Create' : 'Save'}
+					{mode === 'create'
+						? 'Create'
+						: !moveTo
+							? 'Save'
+							: busy
+								? waiting
+									? 'Finishing the current sync…'
+									: 'Moving…'
+								: combining
+									? 'Combine'
+									: 'Move'}
 				</button>
 			</div>
 
@@ -447,6 +532,12 @@
 
 	.oc-desc {
 		font-size: 12px;
+		color: var(--color-ui-muted);
+	}
+
+	.move-note {
+		font-size: 12px;
+		line-height: 1.45;
 		color: var(--color-ui-muted);
 	}
 
