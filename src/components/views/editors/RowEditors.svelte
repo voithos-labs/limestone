@@ -1,18 +1,20 @@
 <script lang="ts">
-	import { TODO_ASSIGNED } from '#lib/models/View.svelte.js';
+	import { TODO_ASSIGNED, TODO_DUE, TODO_REPEAT, TODO_SCHEDULED } from '#lib/models/View.svelte.js';
 	import {
 		ArrowUpRight,
 		CircleDashed,
 		Columns2,
 		Copy,
 		FolderInput,
+		Repeat,
 		RotateCcw,
 		SquareArrowOutUpRight,
 		SquareCheck,
 		SquareMinus,
 		UserRound,
 		TextCursorInput,
-		Trash2
+		Trash2,
+		Sun
 	} from '@lucide/svelte';
 	import type View from '#lib/models/View.svelte.js';
 	import type { MemberRow, ViewField } from '#lib/models/View.svelte.js';
@@ -26,12 +28,14 @@
 		fieldLabel,
 		folderDir,
 		rawStatefulValue,
+		repeatDay,
 		statusOf,
 		statusOptions
 	} from '#lib/views/fieldValue.js';
 	import { getFieldIcon } from '#lib/views/filterDisplay.js';
 	import { folderId } from '#lib/models/Folder.js';
 	import { moveInto } from '#lib/views/move.svelte.js';
+	import { repeatEntries } from '#lib/views/repeatMenu.svelte.js';
 	import CellEditor from './CellEditor.svelte';
 	import CellTextEditor from './CellTextEditor.svelte';
 	import TagMenu from './TagMenu.svelte';
@@ -119,6 +123,8 @@
 	// ── Row menu ───────────────────────────────────────────────────────────────
 	let menuRowId: string | null = $state(null);
 	let menuEl: HTMLElement | null = null;
+	let pinEl: HTMLElement | null = $state(null);
+	let menuAt = $state({ x: 0, y: 0 });
 	let confirmDelete = $state(false);
 	$effect(() => {
 		if (!contextMenu.open) {
@@ -128,6 +134,10 @@
 	});
 	const statusField = $derived(view.fields.find((f) => isStatusField(f)));
 	const assigned = $derived(view.fields.find((f) => f.id === TODO_ASSIGNED));
+	const datesRepeat = $derived(
+		editingField?.id === TODO_SCHEDULED || editingField?.id === TODO_DUE
+	);
+	const repeat = $derived(view.fields.find((f) => f.id === TODO_REPEAT));
 
 	function rowMenu(rowId: string): CtxEntry[] {
 		const row = rows.rows.find((r) => r.id === rowId);
@@ -156,11 +166,13 @@
 		const status = statusField;
 		const current = status ? statusOf(row, status) : '';
 		const anchor = menuEl;
+		const onToday = rows.todayToggle(row);
 		const settable = rows.shown.filter(
 			(f) =>
 				rows.memberOf(row, f) &&
 				!isStatusField(f) &&
 				f.id !== TODO_ASSIGNED &&
+				f.id !== TODO_REPEAT &&
 				!isReadOnlyField(f) &&
 				(f.type === 'tags' || !isDerived(f.type))
 		);
@@ -173,6 +185,16 @@
 			},
 			{ label: 'Open to the side', icon: Columns2, action: () => onOpen?.(rowId, 'side') },
 			{ divider: true },
+			...(onToday
+				? [
+						{
+							label: onToday.on ? 'Remove from today' : 'Add to today',
+							icon: Sun,
+							action: onToday.run
+						},
+						{ divider: true as const }
+					]
+				: []),
 			...(canEdit
 				? [
 						{
@@ -225,6 +247,17 @@
 						}
 					]
 				: []),
+			...(isTodo && canEdit && repeat
+				? [
+						{
+							label: 'Repeat',
+							icon: Repeat,
+							children: repeatEntries(rawStatefulValue(row, repeat), repeatDay(row), (v) =>
+								rows.writeCell(row, repeat, v)
+							)
+						}
+					]
+				: []),
 			...(isTodo && status
 				? [
 						{
@@ -266,7 +299,8 @@
 		e.preventDefault();
 		e.stopPropagation();
 		menuRowId = rowId;
-		menuEl = e.currentTarget as HTMLElement;
+		menuAt = { x: e.clientX, y: e.clientY };
+		menuEl = pinEl;
 		contextMenu.show(e.clientX, e.clientY, () => rowMenu(rowId));
 	}
 
@@ -298,6 +332,8 @@
 	});
 </script>
 
+<span class="pin" bind:this={pinEl} style:left="{menuAt.x}px" style:top="{menuAt.y}px"></span>
+
 {#if editingField && editingRow}
 	{#if editingField.type === 'text'}
 		<CellTextEditor
@@ -315,6 +351,11 @@
 			sourceId={editingRow.source_id}
 			relPath={editingRow.rel_path}
 			docId={editingRow.id}
+			day={repeatDay(editingRow)}
+			repeat={repeat && rawStatefulValue(editingRow, repeat)}
+			onRepeat={datesRepeat && repeat && rows.tagSlugsFor(editingRow.id).includes('todo')
+				? (v) => editingRow && rows.writeCell(editingRow, repeat, v)
+				: undefined}
 			onChange={(v) => editingRow && editingField && rows.writeCell(editingRow, editingField, v)}
 			onRenameOption={(oldV, newV) =>
 				editingField && view.renameOption(editingField, oldV, newV).then(() => rows.load(true))}
@@ -342,3 +383,12 @@
 		onMove={moveTo}
 	/>
 {/if}
+
+<style>
+	.pin {
+		position: fixed;
+		width: 0;
+		height: 0;
+		pointer-events: none;
+	}
+</style>

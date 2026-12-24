@@ -54,7 +54,7 @@
 	import { DocPicker } from '#lib/views/project.svelte.js';
 	import { convertFileSrc } from '@tauri-apps/api/core';
 	import { buildCover, parseCover } from '#lib/models/View.svelte.js';
-	import { getSource } from '#lib/models/Source.js';
+	import { getSource, knownSourcePath } from '#lib/models/Source.js';
 	import Cover from '../ui/Cover.svelte';
 	import CoverTools from '../ui/CoverTools.svelte';
 	import Menu from '../ui/Menu.svelte';
@@ -63,11 +63,12 @@
 	import { projectMenuItems } from '#lib/views/project.svelte.js';
 	import NoteDialog from '../views/NoteDialog.svelte';
 	import FeedFace from '../views/faces/FeedFace.svelte';
-	import { Crop, FilePlus, FolderPlus, ImageUp, Settings, SquareCheck, X } from '@lucide/svelte';
+	import { Crop, FilePlus, FolderPlus, ImageUp, SquareCheck, X } from '@lucide/svelte';
 	import { globalCoverUrl } from '#lib/services/assets.js';
 	import { readInk } from '#lib/util/coverInk.js';
 	import { fabContextMenu } from '../views/NewFab.svelte';
 	import { createInView } from '#lib/views/FaceRows.svelte.js';
+	import { useForToday } from '#lib/views/daily.js';
 
 	let {
 		view,
@@ -303,25 +304,6 @@
 	let adjusting = $state(false);
 	const coverGeo = $derived(parseCover(view.cover));
 
-	let coverUrl = $state('');
-	$effect(() => {
-		const cover = view.cover;
-		if (!cover) {
-			coverUrl = '';
-			return;
-		}
-		const { ref } = parseCover(cover);
-		let cancelled = false;
-		void coverUrlFor(ref)
-			.catch(() => '')
-			.then((url) => {
-				if (!cancelled) coverUrl = url;
-			});
-		return () => {
-			cancelled = true;
-		};
-	});
-
 	let lastSig = '';
 	let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -503,11 +485,29 @@
 		view.unit?.startsWith('folder:') ? folderIdSource(view.unit) : undefined
 	);
 
-	async function coverUrlFor(ref: string): Promise<string> {
+	let coverRoot: string | null = $state(null);
+	$effect(() => {
+		const id = coverSourceId;
+		coverRoot = null;
+		if (!id) return;
+		let cancelled = false;
+		getSource(id)
+			.then((s) => s.path)
+			.catch(() => '')
+			.then((path) => {
+				if (!cancelled) coverRoot = path;
+			});
+		return () => {
+			cancelled = true;
+		};
+	});
+	const coverUrl = $derived.by(() => {
+		if (!view.cover) return '';
+		const { ref } = parseCover(view.cover);
 		if (!coverSourceId) return globalCoverUrl(ref);
-		const source = await getSource(coverSourceId);
-		return convertFileSrc(`${source.path}/${ref}`);
-	}
+		const root = coverRoot ?? knownSourcePath(coverSourceId);
+		return root ? convertFileSrc(`${root}/${ref}`) : '';
+	});
 
 	let coverDialogOpen = $state(false);
 
@@ -551,7 +551,6 @@
 	const unitKind = $derived(
 		view.unit?.startsWith('folder:') ? 'folder' : view.unit?.startsWith('tag:') ? 'tag' : null
 	);
-	const unitIsRoot = $derived(unitKind === 'folder' && isSourceRoot(view.unit!));
 	const subject = $derived(mark(unitKind === 'tag' ? 'tag' : 'project', view.slug));
 
 	// new folders go into the folder being shown
@@ -629,6 +628,7 @@
 	const covered = $derived(coverShown);
 	let scrolled = $state(false);
 	let lifted = $state(false);
+	const fadesIn = untrack(() => activeFace?.type !== 'masonry');
 	let faceView: { reload(): unknown } | null = $state(null);
 	let probe: HTMLImageElement | null = $state.raw(null);
 	let ink = $state('');
@@ -795,6 +795,7 @@
 		}
 		if (value === 'configure') configureSource();
 		if (value === 'reveal') revealUnit();
+		if (value === 'today' && view.unit) void useForToday(view.unit);
 		if (value === 'project' && view.unit)
 			openProjectSetup(editor, { id: view.unit, name: view.slug }, tab);
 		if (value === 'unproject') unproject();
@@ -914,7 +915,12 @@
 				/>
 			</div>
 
-			<div class="view-inner" class:board={activeFace?.type === 'kanban'} class:column={columned}>
+			<div
+				class="view-inner"
+				class:board={activeFace?.type === 'kanban'}
+				class:column={columned}
+				class:fades-in={fadesIn}
+			>
 				{#if activeFace?.type === 'journal'}
 					<JournalFace
 						bind:this={faceView}
@@ -1125,6 +1131,7 @@
 
 	.view-body.restoring > :global(:not(.view-chrome)) {
 		opacity: 0;
+		animation: none;
 	}
 
 	.view-body.flow {
@@ -1141,6 +1148,16 @@
 
 	.view-inner {
 		padding: 16px 24px 72px;
+	}
+
+	.view-body:not(.restoring) > .view-inner.fades-in {
+		animation: content-in 140ms ease backwards;
+	}
+
+	@keyframes content-in {
+		from {
+			opacity: 0;
+		}
 	}
 
 	.view-inner.column {

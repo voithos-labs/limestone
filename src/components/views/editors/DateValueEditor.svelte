@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { ChevronLeft, ChevronRight, Clock, X } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight, Clock, Repeat, X } from '@lucide/svelte';
+	import { repeatLabel } from '#lib/views/repeat.js';
+	import { repeatPrompt } from '#lib/views/repeatMenu.svelte.js';
+	import RepeatEditor from './RepeatEditor.svelte';
 	import { isRelativeDate, resolveRelativeDate } from '#lib/views/dateFormat.js';
 
 	let {
@@ -12,6 +15,8 @@
 		clearable = true,
 		relative = false,
 		title,
+		repeat,
+		onRepeat,
 		onChange
 	}: {
 		open: boolean;
@@ -21,10 +26,14 @@
 		allowTime?: boolean;
 		clearable?: boolean;
 		title?: string;
+		repeat?: unknown;
+		onRepeat?: (value: string | null) => void;
 		relative?: boolean; // keep "today", "tomorrow" etc. as tokens instead of resolving them
 		onChange: (value: string | null) => void;
 	} = $props();
 
+	let repeatOpen = $state(false);
+	let repeatEl: HTMLButtonElement | null = $state(null);
 	let popEl: HTMLDivElement | null = $state(null);
 	let textEl: HTMLInputElement | null = $state(null);
 	let timeEl: HTMLInputElement | null = $state(null);
@@ -419,6 +428,10 @@
 	let wasOpen = false;
 
 	$effect(() => {
+		if (repeatPrompt.current) open = false;
+	});
+
+	$effect(() => {
 		if (open && !wasOpen) {
 			wasOpen = true;
 			untrack(() => {
@@ -463,7 +476,10 @@
 				document.removeEventListener('keydown', onKey);
 			};
 		}
-		if (!open) wasOpen = false;
+		if (!open) {
+			wasOpen = false;
+			repeatOpen = false;
+		}
 	});
 
 	// Keep the text field mirroring the calendar selection, except while the user
@@ -515,7 +531,7 @@
 	}
 
 	function onKey(e: KeyboardEvent) {
-		if (!open) return;
+		if (!open || repeatOpen) return;
 		if (e.key === 'Escape') {
 			open = false;
 			e.preventDefault();
@@ -614,7 +630,7 @@
 			{/each}
 		</div>
 
-		{#if (allowTime && mode === 'date') || showTime || (hasSelection && clearable)}
+		{#if (allowTime && mode === 'date') || showTime || (hasSelection && clearable) || onRepeat}
 			<div class="opts">
 				{#if showTime}
 					<div class="time-row" class:invalid={timeInvalid} title="Times shown in {tzLabel}">
@@ -661,6 +677,17 @@
 						<span>Add time</span>
 					</button>
 				{/if}
+				{#if onRepeat}
+					<button
+						type="button"
+						class="opt-btn"
+						bind:this={repeatEl}
+						onclick={() => (repeatOpen = !repeatOpen)}
+					>
+						<Repeat size={13} strokeWidth={1.75} />
+						<span>{repeatLabel(repeat) || 'Repeat'}</span>
+					</button>
+				{/if}
 				{#if hasSelection && clearable}
 					<button type="button" class="opt-btn" onclick={clear}>
 						<X size={13} strokeWidth={2} />
@@ -668,6 +695,19 @@
 					</button>
 				{/if}
 			</div>
+		{/if}
+		{#if onRepeat}
+			<RepeatEditor
+				bind:open={repeatOpen}
+				anchor={repeatEl}
+				placement="right"
+				value={repeat}
+				day={compose() ?? undefined}
+				onChange={(v) => {
+					open = false;
+					onRepeat(v);
+				}}
+			/>
 		{/if}
 	</div>
 {/if}

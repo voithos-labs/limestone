@@ -1376,7 +1376,7 @@
 		background: linear-gradient(var(--chip-bg), var(--chip-bg)), var(--fill);
 	}
 
-	.col .col-body :global(.card-btn) {
+	.col .col-body :global(.card:is(:hover, :focus-within) .card-btn) {
 		background: linear-gradient(var(--fill), var(--fill)), var(--color-surface);
 	}
 

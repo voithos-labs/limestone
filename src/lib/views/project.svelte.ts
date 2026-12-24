@@ -25,9 +25,11 @@ import {
 	Settings,
 	SquareCheck,
 	Trash2,
-	Users
+	Users,
+	Sun
 } from '@lucide/svelte';
 import type { SearchResult } from '#lib/services/search.js';
+import { appSettings } from '#lib/models/Settings.svelte.js';
 
 // The project face's sections: which are shown and in what order. Kept on the
 // face so a project remembers how it was left
@@ -103,7 +105,7 @@ export function applyProjectTemplate(view: View, id: string) {
 	const todoList = () =>
 		ViewFace.create(
 			'list',
-			keep([`${TODO}/done`, title, tags, `${TODO}/due`]),
+			keep([`${TODO}/done`, title, `${TODO}/subtasks`, tags, `${TODO}/due`]),
 			onlyTodo,
 			[{ field_id: `${TODO}/due`, direction: 'asc', nulls: 'last' }],
 			{ right: [`${TODO}/due`], hide_tag: TODO, group_by: `${TODO}/done` }
@@ -115,7 +117,7 @@ export function applyProjectTemplate(view: View, id: string) {
 			tasks.name = 'Todo List';
 			const board = ViewFace.create(
 				'kanban',
-				keep([title, tags, `${TODO}/due`, updated]),
+				keep([title, `${TODO}/subtasks`, tags, `${TODO}/due`, updated]),
 				onlyTodo,
 				[],
 				{ group_by: `${TODO}/status`, right: [`${TODO}/due`, updated], hide_tag: TODO }
@@ -288,6 +290,8 @@ export function projectMenuItems(view: View, confirmingDelete: boolean): MenuEnt
 		if (unitKind === 'folder') {
 			items.push({ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink });
 			if (!view.temporary) items.unshift({ value: 'share', label: 'Share…', icon: Users });
+			if (!unitIsRoot && appSettings?.get('today.folder') !== view.unit)
+				items.push({ value: 'today', label: 'Use for Today', icon: Sun });
 		}
 		items.push({ kind: 'divider' });
 		items.push(...cover);

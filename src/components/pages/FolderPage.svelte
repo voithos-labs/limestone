@@ -17,7 +17,12 @@
 	} from '#lib/models/Settings.svelte.js';
 	import SourceRemoval from '../dialogs/SourceRemoval.svelte';
 	import { sourceRemovalItems } from '#lib/views/project.svelte.js';
-	import Folder, { folderIdPath, folderIdSource, isSourceRoot } from '#lib/models/Folder.js';
+	import Folder, {
+		folderIdPath,
+		folderIdSource,
+		isSourceRoot,
+		folderId
+	} from '#lib/models/Folder.js';
 	import { getSource, onSourceReconciled, sourceName, type Source } from '#lib/models/Source.js';
 	import Doc from '#lib/models/Doc.js';
 	import { mark } from '#lib/overlays.svelte.js';
@@ -40,6 +45,7 @@
 	import { fabContextMenu } from '../views/NewFab.svelte';
 	import { undoKey } from '#lib/views/FaceRows.svelte.js';
 	import { createInView } from '#lib/views/FaceRows.svelte.js';
+	import { useForToday } from '#lib/views/daily.js';
 	import {
 		ChevronDown,
 		ChevronUp,
@@ -56,7 +62,8 @@
 		Bookmark,
 		FolderInput,
 		ArrowDownUp,
-		SquareCheck
+		SquareCheck,
+		Sun
 	} from '@lucide/svelte';
 
 	// A folder or a source opened as a place, not as a filtered view: what's directly inside it,
@@ -379,6 +386,11 @@
 			? { value: 'configure', label: 'Configure source', icon: Settings }
 			: { value: 'rename', label: 'Rename', icon: Pencil },
 		{ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink },
+		...(isRoot ||
+		cloudStatus.guest(sourceId) ||
+		settings.get('today.folder') === folderId(sourceId, path)
+			? []
+			: [{ value: 'today', label: 'Use for Today', icon: Sun }]),
 		{ kind: 'divider' as const },
 		...(isRoot
 			? sourceRemovalItems(sourceId)
@@ -415,6 +427,9 @@
 				break;
 			case 'rename':
 				nameOpen = true;
+				break;
+			case 'today':
+				void useForToday(folderId(sourceId, path));
 				break;
 			case 'reveal':
 				if (source) revealItemInDir(`${source.path}/${path}`).catch(console.error);

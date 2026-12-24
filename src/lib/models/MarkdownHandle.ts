@@ -41,7 +41,6 @@ import {
 import { sanitizeSegment } from '#lib/util/paths.js';
 import { creationSource, defaultNoteDir, noteSelfWrite, type Source } from './Source';
 import Tag, { tagSlug } from './Tag';
-import Folder from './Folder';
 import Doc, { type DocumentRow } from './Doc';
 
 // ── Interfaces ───────────────────────────────────────────────────────────────────────
@@ -110,6 +109,7 @@ export function readErrorKind(e: unknown): ReadErrorKind {
 
 class MarkdownHandle extends Doc {
 	private hasFile = true;
+	private unlisted = false;
 	private static unopened = new Set<string>();
 
 	frontmatterError: string | null = null;
@@ -216,6 +216,43 @@ class MarkdownHandle extends Doc {
 			await doc.saveContent(opts.body ?? '');
 		}
 		return doc;
+	}
+
+	static draftAt(source: Source, relPath: string): MarkdownHandle {
+		const now = Date.now();
+		const doc = new MarkdownHandle(
+			{
+				id: uuidv4(),
+				source_id: source.id,
+				document_type: 'md',
+				rel_path: relPath,
+				title: relPath.split('/').pop()!.replace(/\.md$/i, ''),
+				created_at: now,
+				updated_at: now,
+				accessed_at: now,
+				mtime: null,
+				deleted_at: null,
+				properties: '{}'
+			},
+			source
+		);
+		doc.hasFile = false;
+		doc.unlisted = true;
+		return doc;
+	}
+
+	private async list(): Promise<void> {
+		this.unlisted = false;
+		try {
+			await execute(
+				`INSERT INTO documents (id, source_id, rel_path, title, properties)
+             VALUES (?1, ?2, ?3, ?4, ?5)`,
+				[this.id, this.source.id, this._relPath, this.title, JSON.stringify(this.properties)]
+			);
+		} catch (e) {
+			this.unlisted = true;
+			throw e;
+		}
 	}
 
 	static async createDraft(): Promise<MarkdownHandle | null> {
@@ -352,6 +389,7 @@ class MarkdownHandle extends Doc {
 	}
 
 	async engage(body: string): Promise<void> {
+		if (this.unlisted) return;
 		await this.markAccessed();
 		this.recordHistory(body);
 	}
@@ -422,6 +460,10 @@ class MarkdownHandle extends Doc {
 			dropUnit?: string;
 		} = {}
 	): Promise<void> {
+		if (this.unlisted) {
+			if (!body.trim()) return;
+			await this.list();
+		}
 		const gen = historyGen(this.id);
 		await this.refreshMetaFromDisk(); // this is hmm possibly not needed
 		if (opts.unit) {
@@ -616,6 +658,10 @@ class MarkdownHandle extends Doc {
 	}
 
 	// ── Util ─────────────────────────────────────────────────────────────────────────
+
+	get isUnlisted(): boolean {
+		return this.unlisted;
+	}
 
 	get isDraft(): boolean {
 		return !this.hasFile;

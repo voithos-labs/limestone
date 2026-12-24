@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { SvelteSet } from 'svelte/reactivity';
 	import type View from '#lib/models/View.svelte.js';
 	import type {
 		FilterNode,
@@ -28,6 +29,7 @@
 	import { history } from '#lib/views/FaceRows.svelte.js';
 	import { highlightTitle } from '#lib/util/dom.js';
 	import RowChips from '../RowChips.svelte';
+	import Subtasks from '../Subtasks.svelte';
 	import SectionHead from '../SectionHead.svelte';
 	import RowEditors from '../editors/RowEditors.svelte';
 	import NoteCard from '../NoteCard.svelte';
@@ -43,6 +45,7 @@
 	import { openHow } from '#lib/views/FaceRows.svelte.js';
 	import { onMount, tick } from 'svelte';
 	import SharedMark from '../../ui/SharedMark.svelte';
+	import TodayMark from '../../ui/TodayMark.svelte';
 	import { startMove, endMove } from '#lib/views/move.svelte.js';
 	import { nameGuard } from '#lib/util/paths.js';
 	import { selectionIn, restoreSelection } from '#lib/util/dom.js';
@@ -93,6 +96,12 @@
 		return id ? (view.fields.find((f) => f.id === id) ?? null) : null;
 	});
 	const TODO_DONE = 'tag:todo/done';
+	const unfolded = new SvelteSet<string>();
+
+	function toggleSubtasks(id: string) {
+		if (!unfolded.delete(id)) unfolded.add(id);
+	}
+
 	const dateSort = $derived(dateGroupSort(face, view.fields));
 	const dated = $derived(!!dateSort && face.config.layout !== 'grid');
 
@@ -1237,6 +1246,7 @@
 									)}
 								</span>
 							{/if}
+							{#if rows.onToday(row)}<TodayMark />{/if}
 							<SharedMark sharing={rows.sharing(row)} />
 							<span
 								class="inline"
@@ -1247,6 +1257,8 @@
 								<RowChips
 									{row}
 									fields={besideDay(lanes.inline, row)}
+									unfolded={unfolded.has(row.id)}
+									onSubtasks={() => toggleSubtasks(row.id)}
 									{rows}
 									{editMode}
 									onEdit={(r, f, a) => editors.edit(r, f, a)}
@@ -1263,6 +1275,8 @@
 								<RowChips
 									{row}
 									fields={besideDay(lanes.meta, row)}
+									unfolded={unfolded.has(row.id)}
+									onSubtasks={() => toggleSubtasks(row.id)}
 									{rows}
 									{editMode}
 									onEdit={(r, f, a) => editors.edit(r, f, a)}
@@ -1292,6 +1306,7 @@
 								<PanelRight size={14} strokeWidth={1.75} />
 							</button>
 						</div>
+						{#if unfolded.has(row.id) && row.subtasks && !done}<Subtasks {row} {rows} />{/if}
 					{/each}
 					{#if !onNew && g.key === newGroup}
 						{@render newRow(null)}
@@ -1386,6 +1401,10 @@
 	.new-card:hover {
 		background: var(--row-hover-bg, rgba(127, 127, 127, 0.06));
 		color: var(--color-text-primary);
+	}
+
+	.group {
+		--subtask-indent: 42px;
 	}
 
 	.row {

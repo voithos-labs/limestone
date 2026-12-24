@@ -49,6 +49,7 @@
 	import { fieldLabel, seedProperties, statusIsDone } from '#lib/views/fieldValue.js';
 	import { stampTitle } from '#lib/views/dateFormat.js';
 	import { nameGuard } from '#lib/util/paths.js';
+	import { repeatPrompt } from '#lib/views/repeatMenu.svelte.js';
 	import TodoCard from '../editor/TodoCard.svelte';
 	import CellEditor from './editors/CellEditor.svelte';
 	import CellValue from './CellValue.svelte';
@@ -448,7 +449,7 @@
 	});
 
 	function onLeave(e: Event) {
-		if (!open || busy || editorMenu) return;
+		if (!open || busy || editorMenu || repeatPrompt.current) return;
 		if (composerEl?.contains(e.target as Node)) return;
 		void file();
 	}

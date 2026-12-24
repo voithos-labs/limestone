@@ -117,6 +117,19 @@
 		return () => clearTimeout(timer);
 	});
 
+	let faceEl: HTMLElement | null = $state(null);
+	$effect(() => {
+		if (!ready) return;
+		faceEl?.querySelectorAll(':scope > .slot').forEach((slot, i) =>
+			slot.animate([{ opacity: 0 }, { opacity: 1 }], {
+				duration: 200,
+				delay: Math.min(i, WARM) * 30,
+				easing: 'ease',
+				fill: 'backwards'
+			})
+		);
+	});
+
 	let order: string[] = [];
 	let cards: MemberRow[] = $state([]);
 	let pinTop: string | null = $state(null);
@@ -235,7 +248,7 @@
 	<p class="error">{rows.error}</p>
 {/if}
 
-<div class="feed-face" class:waiting={!ready && cards.length > 0}>
+<div class="feed-face" bind:this={faceEl} class:waiting={!ready && cards.length > 0}>
 	{#if composer && (!rows.query || drafting)}
 		<div class="composer">
 			<input
@@ -270,6 +283,7 @@
 			tint={tintOf(row)}
 			place={places.of(row)}
 			sharing={rows.sharing(row)}
+			onToday={rows.onToday(row)}
 			tags={rows.tagSlugsFor(row.id).filter((s) => !rows.hiddenTags.has(s))}
 			date={cardDate(view, face, row)}
 			done={doneField && rows.memberOf(row, doneField) ? checkDone(row, doneField) : null}

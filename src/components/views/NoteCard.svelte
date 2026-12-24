@@ -5,7 +5,7 @@
 </script>
 
 <script lang="ts">
-	import { Bookmark, Check, Cloud, PanelRight } from '@lucide/svelte';
+	import { Bookmark, Check, Cloud, PanelRight, Sun } from '@lucide/svelte';
 	import { openHow } from '#lib/views/FaceRows.svelte.js';
 	import { startMove, endMove } from '#lib/views/move.svelte.js';
 	import type { MemberRow, ViewField } from '#lib/models/View.svelte.js';
@@ -20,6 +20,7 @@
 	import PdfIcon from '../ui/PdfIcon.svelte';
 	import Avatar from '../ui/Avatar.svelte';
 	import SharedMark from '../ui/SharedMark.svelte';
+	import TodayMark from '../ui/TodayMark.svelte';
 	import type RowEditors from './editors/RowEditors.svelte';
 	import { isBuiltinUnit } from '#lib/models/View.svelte.js';
 	import { formatDateCompact, isStampTitle } from '#lib/views/dateFormat.js';
@@ -99,6 +100,8 @@
 	);
 
 	const sharing = $derived(quiet && !person && !project ? rows.sharing(row) : null);
+	const onToday = $derived(quiet && !person && !project && rows.onToday(row));
+	const todayToggle = $derived(quiet && !project && !done ? rows.todayToggle(row) : null);
 	const footed = $derived(
 		!!place ||
 			!!person ||
@@ -108,12 +111,17 @@
 			(!!sharing && untitled)
 	);
 	const imgOk = $derived(!!preview?.image && !failedImages.has(preview.image));
+	const hasBody = $derived(
+		body === 'fixed' || (body !== 'none' && (snippet || preview?.text || (preview?.image && imgOk)))
+	);
 </script>
 
 <div
 	class="card"
 	class:done
 	class:quiet
+	class:sunny={onToday}
+	class:slim={!hasBody && !footed}
 	class:untitled
 	class:project={!!project}
 	class:editable={editMode}
@@ -189,10 +197,32 @@
 			{/if}
 		</span>
 		{#if sharing && !footed}
-			<span class="head-shared"><SharedMark {sharing} /></span>
+			<span class="head-shared">
+				<SharedMark {sharing} />
+			</span>
 		{/if}
-		{#if !project}<button
-				class="card-btn"
+		{#if todayToggle}
+			<button
+				class="card-btn today-btn"
+				class:on={todayToggle.on}
+				type="button"
+				tabindex="-1"
+				aria-pressed={todayToggle.on}
+				aria-label={todayToggle.on ? 'Remove from today' : 'Add to today'}
+				title={todayToggle.on ? 'Remove from today' : 'Add to today'}
+				onclick={(e) => {
+					e.stopPropagation();
+					todayToggle.run();
+				}}
+			>
+				<Sun size={14} strokeWidth={1.75} />
+			</button>
+		{:else if onToday}
+			<span class="today-fixed"><TodayMark /></span>
+		{/if}
+		{#if !project}
+			<button
+				class="card-btn side-btn"
 				type="button"
 				tabindex="-1"
 				aria-label="Open to the side"
@@ -206,7 +236,7 @@
 			</button>{/if}
 	</div>
 
-	{#if body === 'fixed' || (body !== 'none' && (snippet || preview?.text || (preview?.image && imgOk)))}
+	{#if hasBody}
 		<div class="body" class:flow={body === 'flow'} class:brief={body === 'brief'}>
 			{#if preview?.image && imgOk}
 				<img
@@ -437,6 +467,47 @@
 		background: var(--color-surface);
 	}
 
+	.quiet .side-btn {
+		top: auto;
+		bottom: 10px;
+	}
+
+	.quiet.slim .side-btn {
+		top: 10px;
+		bottom: auto;
+	}
+
+	.quiet.slim .card-btn ~ .side-btn,
+	.quiet.slim.sunny .side-btn {
+		right: 38px;
+	}
+
+	.quiet.sunny .head {
+		padding-right: 24px;
+	}
+
+	.today-btn.on {
+		opacity: 1;
+	}
+
+	.today-btn.on :global(circle) {
+		fill: currentColor;
+	}
+
+	.quiet:not(:hover, :focus-within) .today-btn.on {
+		background: none;
+	}
+
+	.today-fixed {
+		position: absolute;
+		top: 10px;
+		right: 10px;
+		display: grid;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+	}
+
 	.quiet-foot {
 		display: flex;
 		align-items: center;
@@ -568,6 +639,7 @@
 	.head-shared {
 		display: inline-flex;
 		align-items: center;
+		gap: 6px;
 		flex-shrink: 0;
 		height: 20px;
 	}

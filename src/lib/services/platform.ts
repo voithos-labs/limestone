@@ -1,7 +1,5 @@
 export type WindowStyle = 'windows' | 'macos' | 'linux';
 
-export const WINDOW_STYLE_AUTO = 'auto';
-
 export function hostWindowStyle(): WindowStyle {
 	const ua = navigator.userAgent;
 	if (ua.includes('Mac OS X') || ua.includes('Macintosh')) return 'macos';

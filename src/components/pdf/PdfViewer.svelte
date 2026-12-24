@@ -2705,10 +2705,6 @@
 		background: var(--color-border);
 	}
 
-	.meta-fill {
-		flex: 1;
-	}
-
 	/* ---------------------------- Digest and pages ---------------------------- */
 
 	.digest {

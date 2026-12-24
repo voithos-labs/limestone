@@ -1592,14 +1592,17 @@ async function syncViews(
 			try {
 				const size = await invoke<number | null>('global_asset_size', { name });
 				if ((size !== null) !== uploads) continue;
-				const step = uploads ? 'intent' : 'url';
-				const res = await send(cloud, 'POST', `/views/files/${step}`, { name, size: size ?? 0 });
+				const file = { source_id: null, rel_path: name, hash: name.slice(0, 64), size };
+				const res = await send(cloud, 'POST', `/assets/${uploads ? 'intent' : 'url'}`, file);
 				if (res.status === 404) continue;
 				if (!res.ok && ![413, 429, 507].includes(res.status))
 					throw new Error(`answered ${res.status}`);
 				const url = res.ok ? (await res.json()).url : null;
-				if (url && uploads) await invoke('global_asset_upload', { name, url });
-				else if (url) {
+				if (url && uploads) {
+					await invoke('global_asset_upload', { name, url });
+					const committed = await send(cloud, 'POST', '/assets/commit', file);
+					if (!committed.ok) throw new Error(`commit answered ${committed.status}`);
+				} else if (url) {
 					await invoke('global_asset_download', { name, url });
 					replaced = true;
 				}

@@ -30,14 +30,23 @@ export function defaultNoteDir(source: Pick<Source, 'note_location'>): string {
 	return source.note_location.replace(/^[\\/]+|[\\/]+$/g, '');
 }
 
+const paths = new Map<string, string>();
+
+export function knownSourcePath(id: string): string | undefined {
+	return paths.get(id);
+}
+
 export async function getSource(id: string): Promise<Source> {
 	const result = await invoke<Source | null>('get_source_by_id', { id });
 	if (!result) throw new Error(`Source not found: ${id}`);
+	paths.set(result.id, result.path);
 	return result;
 }
 
 export async function listSources(): Promise<Source[]> {
-	return await invoke<Source[]>('get_sources');
+	const sources = await invoke<Source[]>('get_sources');
+	for (const s of sources) paths.set(s.id, s.path);
+	return sources;
 }
 
 export async function externalSync(path: string): Promise<string | null> {

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Check } from '@lucide/svelte';
+	import { Check, ListChecks } from '@lucide/svelte';
 	import type { MemberRow, ViewField } from '#lib/models/View.svelte.js';
 	import {
 		isDerived,
@@ -36,6 +36,8 @@
 		editMode = false,
 		compact = false,
 		pick = 'all',
+		unfolded = false,
+		onSubtasks,
 		onEdit,
 		onTags
 	}: {
@@ -45,6 +47,8 @@
 		editMode?: boolean;
 		compact?: boolean; // cards: dates without a time of day
 		pick?: 'all' | 'filled' | 'empty'; // cards draw the two apart
+		unfolded?: boolean;
+		onSubtasks?: () => void;
 		onEdit?: (row: MemberRow, field: ViewField, anchor: HTMLElement) => void;
 		onTags?: (row: MemberRow, anchor: HTMLElement) => void;
 	} = $props();
@@ -95,7 +99,29 @@
 
 {#each fields as f (f.id)}
 	{@const has = hasValue(f)}
-	{#if rows.memberOf(row, f) && (has || offered(f)) && (pick === 'all' || (pick === 'filled') === has)}
+	{#if f.type === 'subtasks'}
+		{#if has && pick !== 'empty' && rows.memberOf(row, f)}
+			{#if onSubtasks}
+				<button
+					class="subtasks"
+					type="button"
+					tabindex="-1"
+					aria-expanded={unfolded}
+					title={unfolded ? 'Hide subtasks' : 'Show subtasks'}
+					onclick={(e) => {
+						e.stopPropagation();
+						onSubtasks();
+					}}
+				>
+					{valueFor(f, row)}
+				</button>
+			{:else}
+				<span class="subtasks" title="Subtasks">
+					<ListChecks size={13} strokeWidth={1.75} />{valueFor(f, row)}
+				</span>
+			{/if}
+		{/if}
+	{:else if rows.memberOf(row, f) && (has || offered(f)) && (pick === 'all' || (pick === 'filled') === has)}
 		{@const Icon = getFieldIcon(f.type)}
 		{@const due = has ? dueState(row, f) : null}
 		<span
@@ -136,6 +162,32 @@
 {/each}
 
 <style>
+	.subtasks {
+		flex-shrink: 0;
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		height: 22px;
+		padding: 0;
+		border: none;
+		border-radius: 6px;
+		background: transparent;
+		font: inherit;
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+		color: var(--color-ui-muted);
+	}
+
+	button.subtasks {
+		padding: 0 6px;
+		cursor: pointer;
+	}
+
+	button.subtasks:hover {
+		background: var(--chip-bg-hover);
+		color: var(--color-text-primary);
+	}
+
 	.value {
 		flex: 0 1 auto;
 		display: inline-flex;

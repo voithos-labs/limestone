@@ -260,9 +260,12 @@
 	const checkField = $derived(model.check ? fieldsById.get(model.check) : undefined);
 	const fieldsIn = (ids: string[]) =>
 		ids.map((id) => fieldsById.get(id)).filter((f): f is ViewField => !!f);
+	const hiddenNote = $derived(
+		arranges ? fieldsIn(model.hidden).filter((f) => isDerived(f.type) && !isBuiltinField(f)) : []
+	);
 	const hiddenOwn = $derived(
 		arranges
-			? fieldsIn(model.hidden).filter((f) => !isBuiltinField(f))
+			? fieldsIn(model.hidden).filter((f) => !isLockedField(f))
 			: view.fields.filter((f) => f.type !== 'title' && !isLockedField(f))
 	);
 	const hiddenBuiltin = $derived(
@@ -590,39 +593,38 @@
 			{#if arranges || canManage}
 				{#if arranges || settings.length > 0}<div class="rule"></div>{/if}
 				<div class="shelf" class:over={overLane === 'hidden'} data-lane="hidden">
-					<span class="shelf-label" class:bad={overLane === 'check' && rejected}>
-						{#if !arranges}
-							Fields
-						{:else if overLane === 'check' && rejected}
-							Only a checkbox or the status can go there
-						{:else}
-							Drag fields onto the {cards ? 'card' : 'row'}
-						{/if}
-					</span>
-					<div class="group">
-						{#if hiddenBuiltin.length > 0}<span class="unit">general</span>{/if}
-						<div class="chips">
-							{#each hiddenOwn as f (f.id)}
-								{@render chip(f, 'hidden')}
-							{:else}
-								{#if !canManage}<span class="shelf-empty">all shown</span>{/if}
-							{/each}
-							{#if canManage}
-								<button
-									class="add"
-									type="button"
-									bind:this={addEl}
-									onclick={(e) => {
-										e.stopPropagation();
-										addOpen = !addOpen;
-									}}
-								>
-									<Plus size={12} strokeWidth={2} />
-									<span>New field</span>
-								</button>
-							{/if}
+					{#if hiddenNote.length > 0}
+						<div class="group">
+							<span class="unit">note</span>
+							<div class="chips">
+								{#each hiddenNote as f (f.id)}
+									{@render chip(f, 'hidden')}
+								{/each}
+							</div>
 						</div>
-					</div>
+					{/if}
+					{#if hiddenOwn.length > 0 || canManage}<div class="group">
+							<span class="unit">project</span>
+							<div class="chips">
+								{#each hiddenOwn as f (f.id)}
+									{@render chip(f, 'hidden')}
+								{/each}
+								{#if canManage}
+									<button
+										class="add"
+										type="button"
+										bind:this={addEl}
+										onclick={(e) => {
+											e.stopPropagation();
+											addOpen = !addOpen;
+										}}
+									>
+										<Plus size={12} strokeWidth={2} />
+										<span>New field</span>
+									</button>
+								{/if}
+							</div>
+						</div>{/if}
 					{#each hiddenBuiltin as g (g.name)}
 						<div class="group">
 							<span class="unit">{g.name}</span>
@@ -633,6 +635,15 @@
 							</div>
 						</div>
 					{/each}
+					{#if arranges}
+						<span class="shelf-label" class:bad={overLane === 'check' && rejected}>
+							{#if overLane === 'check' && rejected}
+								Only a checkbox or the status can go there
+							{:else}
+								Drag fields onto the {cards ? 'card' : 'row'}
+							{/if}
+						</span>
+					{/if}
 				</div>
 			{/if}
 		</div>
@@ -1094,21 +1105,15 @@
 	}
 
 	.shelf-label {
-		font-size: 10px;
-		font-weight: 600;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
+		padding: 4px 0;
+		font-size: 12px;
+		line-height: 16px;
+		text-align: center;
 		color: var(--color-ui-muted);
 	}
 
 	.shelf-label.bad {
 		color: var(--error-fg);
-	}
-
-	.shelf-empty {
-		font-size: 12px;
-		color: var(--color-ui-muted);
-		opacity: 0.6;
 	}
 
 	.ghost {

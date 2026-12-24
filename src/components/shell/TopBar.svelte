@@ -13,12 +13,10 @@
 	import {
 		Settings,
 		Search,
-		Cone,
 		Bookmark,
 		ChevronDown,
 		X,
 		Plus,
-		TextSearch,
 		GripVertical,
 		LayoutGridCircles,
 		LayoutPanelTop,
@@ -29,7 +27,8 @@
 		Scale,
 		Columns2,
 		Copy,
-		Users
+		Users,
+		Sun
 	} from '@lucide/svelte';
 	import { ctxMenu, contextMenu, type CtxEntry } from '#lib/overlays.svelte.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
@@ -51,7 +50,6 @@
 	let collapsePinned = $derived(settings.get<boolean>('appearance.collapse_pinned_tabs') ?? true);
 
 	const settingsTab: FocusTarget = { kind: 'settings' };
-	const searchTab: FocusTarget = { kind: 'search' };
 
 	// ── Bookmarks: not a tab, a menu of places. Sources in a flyout, then the saved views ──
 	let bmSources: Source[] = $state([]);
@@ -96,6 +94,16 @@
 					icon: SquareArrowOutUpRight,
 					label: 'Open in new tab',
 					action: () => editor.openHome()
+				}
+			},
+			{
+				label: 'Today',
+				icon: Sun,
+				action: () => editor.showPlace(TabState.forToday()),
+				aux: {
+					icon: SquareArrowOutUpRight,
+					label: 'Open in new tab',
+					action: () => editor.openToday()
 				}
 			},
 			{
@@ -378,6 +386,8 @@
 		{/if}
 	{:else if d.origin.type === 'home'}
 		<LayoutGridCircles size={13} />
+	{:else if d.origin.type === 'today'}
+		<Sun size={13} />
 	{:else if d.origin.type === 'shared'}
 		<Users size={13} />
 	{:else if d.origin.type === 'licenses'}
@@ -442,6 +452,8 @@
 							{/if}
 						{:else if shownPlace?.origin.type === 'home'}
 							<LayoutGridCircles size={14} />
+						{:else if shownPlace?.origin.type === 'today'}
+							<Sun size={14} />
 						{:else if shownPlace?.origin.type === 'shared'}
 							<Users size={14} />
 						{:else if shownPlace?.origin.type === 'markdown'}

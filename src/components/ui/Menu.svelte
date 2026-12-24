@@ -358,7 +358,7 @@
 	/* a size smaller than the label, so it sits on the label's baseline rather than centred */
 	.item-hint {
 		align-self: baseline;
-		line-height: 30px;
+		line-height: 20px;
 		margin-left: auto;
 		padding-left: 16px;
 		font-size: 12px;

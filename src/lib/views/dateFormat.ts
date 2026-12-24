@@ -130,17 +130,6 @@ export function formatDateISO(input: string | number | Date | null | undefined):
 		.replace(/\.\d{3}Z$/, ' UTC');
 }
 
-function pad2(n: number): string {
-	return String(n).padStart(2, '0');
-}
-
-export function toWallClock(input: string | number | Date): string | null {
-	if (input === '' || input === null || input === undefined) return null;
-	const d = parseDate(input);
-	if (!d) return null;
-	return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-}
-
 // a filter value may name a day relative to now: today, tomorrow, yesterday, today+N, today-N
 const RELATIVE_RE = /^(today|tomorrow|yesterday)(?:([+-])(\d+))?$/;
 

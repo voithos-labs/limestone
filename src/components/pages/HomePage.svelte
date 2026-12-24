@@ -6,16 +6,11 @@
 	import {
 		Calendar,
 		Clock,
-		Crop,
 		EllipsisVertical,
 		FolderInput,
 		Image as ImageIcon,
-		ImageUp,
-		Maximize2,
-		Minimize2,
 		Minus,
-		Plus,
-		X
+		Plus
 	} from '@lucide/svelte';
 	import { onMount, untrack } from 'svelte';
 
@@ -26,21 +21,18 @@
 	import View, {
 		ANNOTATION,
 		TODO,
-		buildCover,
 		coverArt,
-		parseCover,
 		type CoverArt,
 		type FilterNode
 	} from '#lib/models/View.svelte.js';
 
 	import { getViewIcon } from '#lib/views/filterDisplay.js';
 	import { openProjectSetup } from '#lib/views/project.svelte.js';
-	import { globalCoverUrl } from '#lib/services/assets.js';
-	import { readInk } from '#lib/util/coverInk.js';
+	import { PageCover } from '#lib/views/pageCover.svelte.js';
 	import NoteBar from '../views/NoteBar.svelte';
 	import MasonryFace from '../views/faces/MasonryFace.svelte';
 	import Menu from '../ui/Menu.svelte';
-	import Cover from '../ui/Cover.svelte';
+	import PageBanner from '../ui/PageBanner.svelte';
 	import CoverTools from '../ui/CoverTools.svelte';
 	import ClockHero from '../ui/ClockHero.svelte';
 	import CoverSourceDialog from '../dialogs/CoverSourceDialog.svelte';
@@ -51,91 +43,39 @@
 		onAddSource
 	}: { editor: EditorState; settings: SettingsState; onAddSource?: () => void } = $props();
 
-	const COVER_HEIGHT = 198;
-
 	const railed = $derived(settings.get<boolean>('appearance.sidebar') ?? false);
 
 	const header = $derived(settings.get<string>('home.header') ?? 'date');
-	const coverRef = $derived(settings.get<string>('home.cover') ?? '');
-	const cover = $derived(parseCover(coverRef));
-	let coverBroken = $state('');
-	const coverUrl = $derived(
-		cover.ref && cover.ref !== coverBroken ? globalCoverUrl(cover.ref) : ''
-	);
-	const coverFull = $derived(!!coverUrl && (settings.get<boolean>('home.cover_full') ?? false));
-	let adjusting = $state(false);
 	let homeEl: HTMLElement | null = $state(null);
-	let homeWidth = $state(0);
-	let homeHeight = $state(0);
-	let probe: HTMLImageElement | null = $state.raw(null);
-	let ink = $state('');
-	let dim = $state(0);
-	let toolInk = $state('');
-	let nearTop = $state(false);
-
-	$effect(() => {
-		void [homeWidth, homeHeight, coverFull, header];
-		const { x, y, z } = cover;
-		const box = homeEl?.querySelector('.banner')?.getBoundingClientRect();
-		const parts = [...(homeEl?.querySelectorAll('.masthead .hero, .masthead .cat') ?? [])]
-			.map((el) => el.getBoundingClientRect())
-			.filter((b) => b.width);
-		const tools = homeEl?.querySelector('.tools')?.getBoundingClientRect();
-		if (!probe) {
-			ink = '';
-			dim = 0;
-			toolInk = '';
-			return;
+	const cover = new PageCover(
+		untrack(() => settings),
+		'home',
+		{
+			root: () => homeEl,
+			contrast: () => (header === 'none' ? null : header === 'clock' ? 3.5 : 4.5)
 		}
-		if (!box || !tools) return;
-		const surface = getComputedStyle(homeEl!).getPropertyValue('--color-surface');
-		const corner = readInk(probe, box, tools, x, y, z, 3, surface).best;
-		if (!parts.length) {
-			({ ink, dim } = { ink: '', dim: 0 });
-			toolInk = corner;
-			return;
-		}
-		const left = Math.min(...parts.map((b) => b.left));
-		const top = Math.min(...parts.map((b) => b.top));
-		const text = new DOMRect(
-			left,
-			top,
-			Math.max(...parts.map((b) => b.right)) - left,
-			Math.max(...parts.map((b) => b.bottom)) - top
-		);
-		const read = readInk(probe, box, text, x, y, z, header === 'clock' ? 3.5 : 4.5, surface);
-		ink = read.ink;
-		dim = read.dim;
-		toolInk = read.dim ? read.ink : corner;
-	});
+	);
 
 	let configOpen = $state(false);
 	let configEl: HTMLElement | null = $state(null);
-	let coverOpen = $state(false);
 
 	const configItems = $derived([
 		{ value: 'date', label: 'Date', icon: Calendar },
 		{ value: 'clock', label: 'Clock', icon: Clock },
 		{ value: 'none', label: 'No header', icon: Minus },
-		...(coverUrl
+		...(cover.url
 			? []
 			: [{ kind: 'divider' as const }, { value: 'cover', label: 'Add cover', icon: ImageIcon }])
 	]);
 
-	function setHome(key: string, value: string | boolean) {
-		settings.set(`home.${key}`, value).catch((e) => reportError(e, "That couldn't be saved."));
-	}
-
-	function onPointerMove(e: PointerEvent) {
-		const scroll = homeEl?.querySelector('.scroll');
-		if (!homeEl || !scroll || !coverUrl) return;
-		nearTop = e.clientY - homeEl.getBoundingClientRect().top + scroll.scrollTop < COVER_HEIGHT;
+	function setHeader(value: string) {
+		settings.set('home.header', value).catch((e) => reportError(e, "That couldn't be saved."));
 	}
 
 	function onConfig(value: string) {
 		configOpen = false;
-		if (value === 'cover') coverOpen = true;
-		else setHome('header', value);
+		if (value === 'cover') cover.picking = true;
+		else setHeader(value);
 	}
 
 	const view = View.create('Home');
@@ -186,56 +126,26 @@
 	}
 </script>
 
-{#snippet banner()}
-	<div class="banner" style:--dim={dim}>
-		<Cover
-			url={coverUrl}
-			x={cover.x}
-			y={cover.y}
-			z={cover.z}
-			bind:adjusting
-			bind:loaded={probe}
-			onSave={(x, y, z) => setHome('cover', buildCover(cover.ref, x, y, z))}
-			onError={() => (coverBroken = cover.ref)}
-		/>
-	</div>
-{/snippet}
-
 <div
 	class="home"
-	class:full={coverFull}
-	class:adjusting
+	class:full={cover.full}
+	class:adjusting={cover.adjusting}
 	bind:this={homeEl}
-	bind:clientWidth={homeWidth}
-	bind:clientHeight={homeHeight}
 	role="presentation"
-	onpointermove={onPointerMove}
-	onpointerleave={() => (nearTop = false)}
+	onpointermove={(e) => cover.track(e)}
+	onpointerleave={() => (cover.nearTop = false)}
 >
-	{#if coverFull}{@render banner()}{/if}
+	{#if cover.full}<PageBanner {cover} />{/if}
 	<div class="scroll">
-		{#if coverUrl && !coverFull}{@render banner()}{/if}
+		{#if cover.url && !cover.full}<PageBanner {cover} />{/if}
 		<div
 			class="tools"
-			class:covered={!!coverUrl}
-			class:away={adjusting}
-			style:--tool-ink={toolInk || null}
+			class:covered={!!cover.url}
+			class:away={cover.adjusting}
+			style:--tool-ink={cover.toolInk || null}
 		>
-			{#if coverUrl}
-				<CoverTools
-					shown={nearTop}
-					split
-					tools={[
-						{ label: 'Adjust cover', icon: Crop, run: () => (adjusting = true) },
-						{ label: 'Replace cover', icon: ImageUp, run: () => (coverOpen = true) },
-						{
-							label: coverFull ? 'Cover the top only' : 'Cover the full page',
-							icon: coverFull ? Minimize2 : Maximize2,
-							run: () => setHome('cover_full', !coverFull)
-						},
-						{ label: 'Remove cover', icon: X, run: () => setHome('cover', '') }
-					]}
-				/>
+			{#if cover.url}
+				<CoverTools shown={cover.nearTop} split tools={cover.tools} />
 			{/if}
 			<button
 				class="config"
@@ -249,9 +159,9 @@
 				<EllipsisVertical size={16} />
 			</button>
 		</div>
-		<div class="inner" class:covered={!!coverUrl}>
-			{#if header !== 'none' || coverUrl}
-				<div class="masthead" class:centered={header === 'clock'} style:--ink={ink || null}>
+		<div class="inner" class:covered={!!cover.url}>
+			{#if header !== 'none' || cover.url}
+				<div class="masthead" class:centered={header === 'clock'} style:--ink={cover.ink || null}>
 					{#if header !== 'none'}<ClockHero clock={header === 'clock'} />{/if}
 					{#if header === 'date'}<pre class="cat" aria-hidden="true">{catAsleep}</pre>{/if}
 				</div>
@@ -259,8 +169,8 @@
 			<NoteBar
 				draftKey="home-draft"
 				{projects}
-				covered={!!coverUrl}
-				typing={!coverOpen && !configOpen && !adjusting}
+				covered={!!cover.url}
+				typing={!cover.picking && !configOpen && !cover.adjusting}
 				bind:searching
 				bind:query={() => query, (v) => (view.state.search = v)}
 				onFiled={() => grid?.reload()}
@@ -271,14 +181,14 @@
 				<div class="chips">
 					{#each projects.slice(0, 6) as v (v.id)}
 						{@const Icon = getViewIcon(v)}
-						{@const cover = covers[v.id]}
+						{@const art = covers[v.id]}
 						<button class="chip" type="button" onclick={() => editor.openView(v)}>
-							{#if cover}
+							{#if art}
 								<span
 									class="cover"
-									style:background-image="url('{cover.url}')"
-									style:background-position="{cover.x}% {cover.y}%"
-									style:background-size="{cover.z * 100}%"
+									style:background-image="url('{art.url}')"
+									style:background-position="{art.x}% {art.y}%"
+									style:background-size="{art.z * 100}%"
 								></span>
 							{/if}
 							{#if v.emoji}
@@ -332,14 +242,7 @@
 	minWidth={180}
 />
 
-<CoverSourceDialog
-	bind:open={coverOpen}
-	maxEdge={3840}
-	onPicked={(ref) => {
-		coverBroken = '';
-		setHome('cover', ref);
-	}}
-/>
+<CoverSourceDialog bind:open={cover.picking} maxEdge={3840} onPicked={(ref) => cover.pick(ref)} />
 
 <style>
 	.home {
@@ -366,27 +269,6 @@
 
 	.scroll::-webkit-scrollbar {
 		display: none;
-	}
-
-	.banner {
-		position: absolute;
-		inset: 0 0 auto;
-		height: calc(var(--box-top) + var(--box) / 2);
-		border-radius: 6px;
-		overflow: hidden;
-	}
-
-	.banner::after {
-		content: '';
-		position: absolute;
-		inset: 0;
-		background: rgba(0, 0, 0, var(--dim, 0));
-		transition: background-color 200ms ease;
-		pointer-events: none;
-	}
-
-	.full .banner {
-		height: 100%;
 	}
 
 	.full {

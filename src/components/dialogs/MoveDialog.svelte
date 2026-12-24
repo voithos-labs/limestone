@@ -29,6 +29,7 @@
 		shared = true,
 		copy = false,
 		folder,
+		pick = false,
 		onMove
 	}: {
 		open: boolean;
@@ -37,6 +38,7 @@
 		shared?: boolean;
 		copy?: boolean;
 		folder?: string;
+		pick?: boolean;
 		onMove: (folderId: string) => Promise<void> | void;
 	} = $props();
 
@@ -52,7 +54,7 @@
 	const sourcePlaces = $derived(
 		sources.map((s): Place => ({ id: folderId(s.id, ''), slug: sourceName(s) }))
 	);
-	const verb = $derived(copy ? 'Copy' : 'Move');
+	const verb = $derived(pick ? 'Folder for' : copy ? 'Copy' : 'Move');
 	const inShare = $derived(!copy && !!cloudStatus.guest(folderIdSource(value)));
 	const sharePlaces = $derived(
 		cloudStatus
@@ -189,6 +191,10 @@
 			? ([...folders, ...sourcePlaces, ...sharePlaces].find((p) => p.id === selected)?.slug ?? '')
 			: ''
 	);
+	function parentOf(id: string): string {
+		return folderId(folderIdSource(id), folderIdPath(id).split('/').slice(0, -1).join('/'));
+	}
+
 	const canMove = $derived(!!target && target !== value && canPlace(target) && !busy);
 
 	function canPlace(id: string): boolean {
@@ -229,7 +235,7 @@
 	$effect(() => {
 		if (!open) return;
 		untrack(() => {
-			at = !copy && canPlace(value) ? value : null;
+			at = !copy && canPlace(value) ? (pick ? parentOf(value) : value) : null;
 			if (copy)
 				creationSource().then((s) => {
 					if (s && at === null) at = folderId(s.id, '');
@@ -435,9 +441,11 @@
 					<span class="btn-label">
 						{target === value
 							? 'Already here'
-							: selected
-								? `${verb} to ${targetName}`
-								: `${verb} here`}
+							: pick
+								? `Use ${targetName || (crumbs.at(-1)?.slug ?? '')}`
+								: selected
+									? `${verb} to ${targetName}`
+									: `${verb} here`}
 					</span>
 				</button>
 			</div>

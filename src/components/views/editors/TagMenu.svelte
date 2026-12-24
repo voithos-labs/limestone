@@ -9,7 +9,6 @@
 		Trash2,
 		ArrowLeft,
 		Check,
-		X,
 		EllipsisVertical,
 		Pilcrow
 	} from '@lucide/svelte';
