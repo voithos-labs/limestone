@@ -22,7 +22,7 @@
 	import CellEditor from '../views/editors/CellEditor.svelte';
 	import CellTextEditor from '../views/editors/CellTextEditor.svelte';
 	import { registerFlush } from '#lib/services/platform.js';
-	import { Box, Eraser } from '@lucide/svelte';
+	import { Box, Check, Eraser } from '@lucide/svelte';
 	import { onMount, onDestroy, untrack } from 'svelte';
 
 	// The toggle lives in the document header's meta bar, so open state and the
@@ -31,12 +31,14 @@
 		handle,
 		open = false,
 		inline = false,
+		place,
 		onCount,
 		onError = reportError
 	}: {
 		handle: Doc;
 		open?: boolean;
 		inline?: boolean;
+		place?: string;
 		onCount?: (n: number) => void;
 		onError?: ReportError;
 	} = $props();
@@ -170,33 +172,44 @@
 {#if open && entries.length > 0 && row}
 	<div class="doc-props" class:inline>
 		{#each entries as entry (entry.view.id)}
-			{#if inline}<span class="row-sep" data-sep></span>{/if}
 			<div class="view-row">
-				<span class="view-label">
-					{#if entry.view.emoji}
-						<span class="view-emoji">{entry.view.emoji}</span>
-					{:else}
-						<Box size={12} strokeWidth={1.75} />
-					{/if}
-					<span class="view-name">{entry.view.slug}</span>
-				</span>
+				{#if !inline || entry.view.unit !== place}
+					<span class="view-label">
+						{#if entry.view.emoji}
+							<span class="view-emoji">{entry.view.emoji}</span>
+						{:else}
+							<Box size={inline ? 14 : 12} strokeWidth={1.75} />
+						{/if}
+						<span class="view-name">{entry.view.slug}</span>
+					</span>
+				{/if}
 				{#each entry.fields as field (field.id)}
 					{@const Icon = getFieldIcon(field.type)}
 					{@const raw = rawStatefulValue(row!, field)}
 					{@const filled = raw != null && raw !== '' && !(Array.isArray(raw) && raw.length === 0)}
-					<span class="sep"></span>
+					{@const pill =
+						inline && filled && (field.type === 'select' || field.type === 'multiselect')}
+					{#if !inline}<span class="sep"></span>{/if}
 					<button
 						class="prop"
+						class:empty={!filled}
+						class:pill
 						type="button"
 						title={fieldLabel(field)}
 						use:ctxMenu={() => propMenu(entry.view, field)}
 						onclick={(e) => onCellClick(e, entry.view, field)}
 					>
-						<Icon size={12} strokeWidth={1.75} />
-						{#if !filled || listPrefixed(field.type)}
+						{#if inline && field.type === 'boolean'}
+							<span class="box" class:on={raw === true}><Check size={10} strokeWidth={3} /></span>
+						{:else if !pill}
+							<Icon size={inline ? 14 : 12} strokeWidth={1.75} />
+						{/if}
+						{#if inline ? !pill : !filled || listPrefixed(field.type)}
 							<span class="prop-label">{fieldLabel(field)}</span>
 						{/if}
-						<span class="prop-value"><CellValue {field} row={row!} /></span>
+						{#if !inline || (filled && field.type !== 'boolean')}
+							<span class="prop-value"><CellValue {field} row={row!} /></span>
+						{/if}
 					</button>
 				{/each}
 			</div>
@@ -221,6 +234,8 @@
 			field={editingField}
 			value={editingValue}
 			sourceId={handle.source.id}
+			relPath={handle.relPath}
+			docId={handle.id}
 			onChange={(v) => {
 				if (editingEntry && editingField) writeCell(editingEntry.view, editingField, v);
 			}}
@@ -246,14 +261,6 @@
 
 	.doc-props.inline {
 		display: contents;
-	}
-
-	.row-sep {
-		flex-shrink: 0;
-		width: 1px;
-		height: 16px;
-		margin: 0 4px;
-		background: var(--color-border);
 	}
 
 	.view-row {
@@ -336,6 +343,62 @@
 	.prop-value :global(.pill) {
 		padding: 0 8px;
 		border-radius: 6px;
+	}
+
+	.inline .view-row {
+		gap: 2px;
+		background: transparent;
+		font-size: 13px;
+	}
+
+	.inline .view-label {
+		gap: 6px;
+		font-weight: 400;
+	}
+
+	.inline .view-emoji {
+		display: inline-flex;
+		justify-content: center;
+		width: 14px;
+		font-size: 12px;
+	}
+
+	.inline .prop-value :global(.pill),
+	.inline .prop-value :global(.status-pill) {
+		height: 22px;
+		font-size: 12px;
+		line-height: 22px;
+	}
+
+	.box {
+		box-sizing: border-box;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 14px;
+		height: 14px;
+		border: 1.5px solid var(--color-ui-muted);
+		border-radius: 4px;
+		color: transparent;
+	}
+
+	.box.on {
+		background: var(--color-accent);
+		border-color: var(--color-accent);
+		color: #fff;
+	}
+
+	.inline .prop {
+		gap: 6px;
+		padding: 0 8px;
+	}
+
+	.inline .prop-label::first-letter {
+		text-transform: uppercase;
+	}
+
+	.inline .prop.empty .prop-label {
+		color: var(--color-ui-dulled);
 	}
 
 	.prop:hover {

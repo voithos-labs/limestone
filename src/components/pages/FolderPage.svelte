@@ -1,4 +1,5 @@
 <script lang="ts">
+	import NoteDialog from '../views/NoteDialog.svelte';
 	import { folderPresence, type FolderPresence } from '#lib/views/project.svelte.js';
 	import GonePage from './GonePage.svelte';
 	import type { GoneAction } from './GoneActions.svelte';
@@ -6,7 +7,7 @@
 	import { reportError, toasts } from '#lib/overlays.svelte.js';
 	import { onDestroy, onMount } from 'svelte';
 	import { revealItemInDir } from '@tauri-apps/plugin-opener';
-	import View, { listSavedViewJSON, coverArt } from '#lib/models/View.svelte.js';
+	import View, { listSavedViewJSON, coverArt, onViewFileChange } from '#lib/models/View.svelte.js';
 	import type { CoverArt, FilterNode, ViewField, ViewFieldType } from '#lib/models/View.svelte.js';
 	import type EditorState from '#lib/models/EditorState.svelte.js';
 	import { TabState } from '#lib/models/EditorState.svelte.js';
@@ -16,12 +17,7 @@
 	} from '#lib/models/Settings.svelte.js';
 	import SourceRemoval from '../dialogs/SourceRemoval.svelte';
 	import { sourceRemovalItems } from '#lib/views/project.svelte.js';
-	import Folder, {
-		folderId,
-		folderIdPath,
-		folderIdSource,
-		isSourceRoot
-	} from '#lib/models/Folder.js';
+	import Folder, { folderIdPath, folderIdSource, isSourceRoot } from '#lib/models/Folder.js';
 	import { getSource, onSourceReconciled, sourceName, type Source } from '#lib/models/Source.js';
 	import Doc from '#lib/models/Doc.js';
 	import { mark } from '#lib/overlays.svelte.js';
@@ -30,26 +26,21 @@
 	import ListFace from '../views/faces/ListFace.svelte';
 	import MasonryFace from '../views/faces/MasonryFace.svelte';
 	import Menu from '../ui/Menu.svelte';
+	import ViewHeader from '../views/ViewHeader.svelte';
+	import { backPlace, forwardPlace } from '../editor/tabPlaces.js';
+	import { contextMenu } from '#lib/overlays.svelte.js';
 	import InputPopover from '../ui/InputPopover.svelte';
 	import NewFolderDialog from '../dialogs/NewFolderDialog.svelte';
 	import frog from '#assets/art/frog.txt?raw';
-	import { openProjectSetup } from '#lib/views/project.svelte.js';
+	import { openProjectSetup, projectStarting } from '#lib/views/project.svelte.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
-	import {
-		isMove,
-		readMove,
-		movingNow,
-		moveInto,
-		type MovePayload
-	} from '#lib/views/move.svelte.js';
 	import SourceDialog from '../dialogs/SourceDialog.svelte';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import FolderChips from '../views/FolderChips.svelte';
-	import NewFab, { fabContextMenu } from '../views/NewFab.svelte';
+	import { fabContextMenu } from '../views/NewFab.svelte';
 	import { undoKey } from '#lib/views/FaceRows.svelte.js';
 	import { createInView } from '#lib/views/FaceRows.svelte.js';
 	import {
-		ChevronRight,
 		ChevronDown,
 		ChevronUp,
 		Folder as FolderIcon,
@@ -59,16 +50,13 @@
 		Settings,
 		Trash2,
 		ExternalLink,
-		Search,
-		X,
 		List,
 		LayoutDashboard,
 		FolderTree,
 		Bookmark,
 		FolderInput,
 		ArrowDownUp,
-		SquareCheck,
-		GitBranch
+		SquareCheck
 	} from '@lucide/svelte';
 
 	// A folder or a source opened as a place, not as a filtered view: what's directly inside it,
@@ -168,6 +156,23 @@
 
 	$effect(() => onSourceReconciled(() => loadFolders()));
 
+	async function becomeProject() {
+		const unit = unitId;
+		const saved = (await listSavedViewJSON()).find((v) => v.unit === unit);
+		if (!saved || !tab || saved.id === view.id || unitId !== unit || projectStarting()) return;
+		if (tab.content.type !== 'view' || tab.content.view !== view) return;
+		const project = new View({ ...saved, slug: view.slug });
+		if (tab.place === null) editor.replaceViewInTab(tab, project);
+		else editor.replaceTab(tab.id, TabState.forView(project));
+	}
+
+	$effect(() => {
+		void unitId;
+		void becomeProject();
+	});
+	$effect(() => onViewFileChange(() => void becomeProject()));
+	$effect(() => onSourceReconciled(() => void becomeProject()));
+
 	let presence = $state<FolderPresence>({ state: 'ok' });
 
 	async function checkPresence() {
@@ -186,7 +191,7 @@
 		p: FolderPresence,
 		kind: 'project' | 'folder'
 	): { headline: string; detail: string; actions: GoneAction[] } | null {
-		const close = { label: 'Close', run: () => editor.closeTab(view.id, false) };
+		const close = { label: 'Close', run: () => editor.closeTab(tab?.id ?? view.id, false) };
 		switch (p.state) {
 			case 'removed':
 				return {
@@ -241,10 +246,6 @@
 		const type = key && view.fields.find((f: ViewField) => f.id === key.field_id)?.type;
 		return type ? `${type}:${key.direction}` : 'updated_at:desc';
 	});
-	const sortLabel = $derived(SORTS.find((s) => s.value === sortValue)?.label ?? 'Sort');
-	let sortOpen = $state(false);
-	let sortEl: HTMLElement | null = $state(null);
-
 	function setSort(value: string) {
 		const [type, direction] = value.split(':') as [ViewFieldType, 'asc' | 'desc'];
 		const field = view.fields.find((f: ViewField) => f.type === type);
@@ -306,6 +307,8 @@
 		if (source) show(`folder:${sourceId}:`, sourceName(source));
 	}
 
+	let noteDialog: NoteDialog | null = $state(null);
+
 	function onOpenRow(rowId: string, newTab: boolean | 'side' = false) {
 		Doc.load(rowId)
 			.then((d) => {
@@ -313,7 +316,8 @@
 				if (newTab === 'side') editor.beside().openDetail(content, view.slug);
 				else if (newTab || !tab) editor.openDoc(d);
 				else if (editor.peer) editor.peer.openDetail(content, view.slug);
-				else editor.showDocInTab(tab, d);
+				else if (content.type === 'markdown' && !d.deletedAt && noteDialog) noteDialog.open(d);
+				else editor.openDoc(d);
 			})
 			.catch(console.error);
 	}
@@ -331,36 +335,6 @@
 	let foldersShowAll = $state(false);
 	let foldersHidden = $state(0);
 
-	// ── Drag: documents and folders dropped on a folder chip or a crumb move there ──
-	let overCrumb: string | null = $state(null);
-
-	function crumbCanTake(targetPath: string, p: MovePayload | null): boolean {
-		if (!cloudStatus.canPlace(sourceId, targetPath)) return false;
-		if (p?.kind === 'folder') {
-			const fp = folderIdPath(p.id);
-			return fp !== targetPath && !targetPath.startsWith(fp + '/');
-		}
-		return targetPath !== path;
-	}
-
-	function onCrumbDragOver(e: DragEvent, targetPath: string) {
-		if (!isMove(e) || !crumbCanTake(targetPath, movingNow())) return;
-		e.preventDefault();
-		if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-		overCrumb = targetPath;
-	}
-
-	function onCrumbDrop(e: DragEvent, targetPath: string) {
-		overCrumb = null;
-		if (!isMove(e)) return;
-		e.preventDefault();
-		const p = readMove(e);
-		if (p && crumbCanTake(targetPath, p))
-			moveInto(folderId(sourceId, targetPath), p).then((moved) => {
-				if (moved) loadFolders();
-			});
-	}
-
 	// ── Actions: the page's menu is the folder's menu ──────────────────────────
 	let menuOpen = $state(false);
 	let menuEl: HTMLElement | null = $state(null);
@@ -368,7 +342,6 @@
 	let sourceDialogOpen = $state(false);
 	let newFolderOpen = $state(false);
 
-	let fabEl: HTMLButtonElement | null = $state(null);
 	const fabItems = $derived([
 		{ value: 'new-note', label: 'New note', icon: FilePlus },
 		{ value: 'new-todo', label: 'New todo', icon: SquareCheck },
@@ -395,14 +368,17 @@
 		if (!menuOpen) confirmingDelete = false;
 	});
 
-	// making things here is the fab's job; this menu is about the folder itself
 	const menuItems = $derived([
+		...(hideFolders
+			? []
+			: [
+					{ value: 'new-folder', label: 'New folder', icon: FolderPlus },
+					{ kind: 'divider' as const }
+				]),
 		isRoot
 			? { value: 'configure', label: 'Configure source', icon: Settings }
 			: { value: 'rename', label: 'Rename', icon: Pencil },
 		{ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink },
-		{ kind: 'divider' as const },
-		{ value: 'project', label: 'Turn into project', icon: Bookmark },
 		{ kind: 'divider' as const },
 		...(isRoot
 			? sourceRemovalItems(sourceId)
@@ -434,6 +410,9 @@
 		}
 		menuOpen = false;
 		switch (value) {
+			case 'new-folder':
+				newFolderOpen = true;
+				break;
 			case 'rename':
 				nameOpen = true;
 				break;
@@ -442,9 +421,6 @@
 				break;
 			case 'configure':
 				if (source) sourceDialogOpen = true;
-				break;
-			case 'project':
-				openProjectSetup(editor, { id: unitId, name: crumbs.at(-1)?.slug ?? view.slug }, tab);
 				break;
 			case 'confirm-delete':
 				await deleteFolder();
@@ -485,6 +461,72 @@
 	}
 
 	let bodyEl: HTMLDivElement | null = $state(null);
+	let faceView: { reload(): unknown } | null = $state(null);
+	let scrolled = $state(false);
+	let lifted = $state(false);
+
+	const canNote = $derived(cloudStatus.canEdit(sourceId, `${path}/`));
+	const noteScope = $derived<FilterNode | null>(
+		folderField ? { field_id: folderField.id, op: 'is', value: unitId } : null
+	);
+
+	const nav = $derived.by(() => {
+		if (!tab) return {};
+		return { back: backPlace(editor, tab), forward: forwardPlace(editor, tab) };
+	});
+
+	const place = $derived.by(() => {
+		const rootCrumb = {
+			id: `folder:${sourceId}:`,
+			slug: source ? sourceName(source) : '',
+			repo: root?.repo
+		};
+		const all = [
+			rootCrumb,
+			...crumbs.map((c) => {
+				const id = `folder:${sourceId}:${c.path}`;
+				return { id, slug: c.slug, repo: folders.find((f) => f.id === id)?.repo };
+			})
+		];
+		return {
+			icon: isRoot ? FolderInput : FolderIcon,
+			trail: hideFolders ? all.slice(-1) : all,
+			action: {
+				label: 'Create project',
+				icon: Bookmark,
+				run: () =>
+					void openProjectSetup(editor, { id: unitId, name: crumbs.at(-1)?.slug ?? view.slug }, tab)
+			},
+			toggle: hideFolders
+				? undefined
+				: {
+						label: deep ? 'Including subfolders' : 'This folder only',
+						icon: FolderTree,
+						on: deep,
+						run: () => (view.state.deep = !deep)
+					},
+			tools: [
+				{
+					label: layout === 'list' ? 'Show as cards' : 'Show as a list',
+					icon: layout === 'list' ? LayoutDashboard : List,
+					run: () => setLayout(layout === 'list' ? 'masonry' : 'list')
+				},
+				{
+					label: 'Sort',
+					icon: ArrowDownUp,
+					run: (anchor: HTMLElement) =>
+						contextMenu.showAt(anchor, () =>
+							SORTS.map((s) => ({
+								label: s.label,
+								checked: s.value === sortValue,
+								action: () => setSort(s.value)
+							}))
+						)
+				}
+			],
+			onMoved: loadFolders
+		};
+	});
 
 	// nothing here at all: no search, no folders, and the list came back empty
 	let fileTotal: number | null = $state(null);
@@ -508,227 +550,141 @@
 			class="body"
 			class:bare
 			bind:this={bodyEl}
-			oncontextmenu={(e) => fabContextMenu(e, fabItems, onFabSelect, '.head')}
+			onscroll={() => {
+				scrolled = (bodyEl?.scrollTop ?? 0) > 52;
+				lifted = (bodyEl?.scrollTop ?? 0) > 4;
+			}}
+			oncontextmenu={(e) => fabContextMenu(e, fabItems, onFabSelect, '.one, .one-note')}
 			role="presentation"
 		>
 			<div class="inner" class:bare>
-				<header class="head">
-					<span class="place-icon">
-						{#if isRoot}<FolderInput size={18} strokeWidth={1.75} />{:else}<FolderIcon
-								size={18}
-								strokeWidth={1.75}
-							/>{/if}
-					</span>
-					<nav class="crumbs" aria-label="Location">
-						<button
-							class="crumb"
-							class:current={isRoot}
-							class:over={overCrumb === ''}
-							type="button"
-							onclick={openRoot}
-							ondragover={(e) => onCrumbDragOver(e, '')}
-							ondragleave={() => overCrumb === '' && (overCrumb = null)}
-							ondrop={(e) => onCrumbDrop(e, '')}
-						>
-							{#if root?.repo}
-								<GitBranch size={13} strokeWidth={1.75} />
+				<ViewHeader
+					{view}
+					{nav}
+					{place}
+					{canNote}
+					{lifted}
+					docked={scrolled}
+					{noteScope}
+					onOpenUnit={show}
+					onOpenNewTab={async (id, name) => editor.openView(await View.forUnit(id, name))}
+					onFiled={() => faceView?.reload()}
+					onMore={(anchor) => {
+						menuEl = anchor;
+						menuOpen = !menuOpen;
+					}}
+				/>
+
+				<div class="column">
+					{#if projectChildren.length > 0}
+						<div class="section-label">
+							{@render fold('projects', 'Projects')}
+						</div>
+						{#if !folded.projects}
+							<div class="strip">
+								<FolderChips
+									folders={projectChildren}
+									{projects}
+									cards
+									whereOf={(f) => (query ? relDir(f) : '')}
+									onOpen={openInNewTab}
+									onChanged={loadFolders}
+									bind:selected={selectedFolder}
+									owner={view.id}
+									within={unitId}
+								/>
+							</div>
+						{/if}
+					{/if}
+
+					{#if plainChildren.length > 0 && !hideFolders}
+						<div class="section-label">
+							{@render fold('folders', 'Folders')}
+							{#if !folded.folders && (foldersHidden > 0 || foldersShowAll)}
+								<button
+									class="more-btn"
+									type="button"
+									onclick={() => (foldersShowAll = !foldersShowAll)}
+								>
+									{#if foldersShowAll}
+										<ChevronUp size={13} strokeWidth={1.75} />
+									{:else}
+										<ChevronDown size={13} strokeWidth={1.75} />
+									{/if}
+									<span>{foldersShowAll ? 'fewer' : `${foldersHidden} more`}</span>
+								</button>
 							{/if}
-							{hideFolders && !isRoot ? crumbs.at(-1)?.slug : source ? sourceName(source) : ''}
-						</button>
-						{#each hideFolders ? [] : crumbs as c, i (c.path)}
-							<ChevronRight size={14} strokeWidth={2} class="sep" />
-							<button
-								class="crumb"
-								class:current={i === crumbs.length - 1}
-								class:over={overCrumb === c.path}
-								type="button"
-								onclick={() => openCrumb(c.path)}
-								ondragover={(e) => onCrumbDragOver(e, c.path)}
-								ondragleave={() => overCrumb === c.path && (overCrumb = null)}
-								ondrop={(e) => onCrumbDrop(e, c.path)}
-							>
-								{#if folders.find((f) => f.id === `folder:${sourceId}:${c.path}`)?.repo}
-									<GitBranch size={13} strokeWidth={1.75} />
-								{/if}
-								{c.slug}
-							</button>
-						{/each}
-						<button
-							class="crumb-menu"
-							type="button"
-							aria-label="Folder menu"
-							bind:this={menuEl}
-							onclick={() => (menuOpen = !menuOpen)}
-						>
-							<ChevronDown size={14} strokeWidth={2} />
-						</button>
-					</nav>
-
-					<label class="search">
-						<Search size={14} strokeWidth={1.75} />
-						<input
-							type="text"
-							placeholder="Search in {isRoot && source
-								? sourceName(source)
-								: (crumbs.at(-1)?.slug ?? '')}"
-							value={view.state.search ?? ''}
-							oninput={(e) => (view.state.search = (e.currentTarget as HTMLInputElement).value)}
-						/>
-						{#if view.state.search}
-							<button
-								class="clear"
-								type="button"
-								aria-label="Clear"
-								onclick={() => (view.state.search = '')}
-							>
-								<X size={12} strokeWidth={2} />
-							</button>
+						</div>
+						{#if !folded.folders}
+							<div class="strip">
+								<FolderChips
+									folders={plainChildren}
+									rows={query ? 99 : 3}
+									whereOf={(f) => (query ? relDir(f) : '')}
+									onOpen={openFolder}
+									onOpenNewTab={openInNewTab}
+									onMakeProject={(f) => openProjectSetup(editor, { id: f.id, name: f.slug }, tab)}
+									onChanged={loadFolders}
+									bind:selected={selectedFolder}
+									bind:showAll={foldersShowAll}
+									onHidden={(n) => (foldersHidden = n)}
+									owner={view.id}
+									within={unitId}
+								/>
+							</div>
 						{/if}
-					</label>
-				</header>
+					{/if}
 
-				{#if projectChildren.length > 0}
-					<div class="section-label">
-						{@render fold('projects', 'Projects')}
+					<div class="section-label files">
+						{@render fold('files', 'Files')}
 					</div>
-					{#if !folded.projects}
-						<div class="strip">
-							<FolderChips
-								folders={projectChildren}
-								{projects}
-								cards
-								whereOf={(f) => (query ? relDir(f) : '')}
-								onOpen={openInNewTab}
-								onChanged={loadFolders}
-								bind:selected={selectedFolder}
-								owner={view.id}
+					{#if face && !folded.files}
+						{#if layout === 'masonry'}
+							<MasonryFace
+								bind:this={faceView}
+								{view}
+								{face}
+								{onOpenRow}
+								{scope}
+								moveable
+								quiet
+								editable={false}
+								onTotal={(n) => (fileTotal = n)}
 							/>
+						{:else}
+							<ListFace
+								bind:this={faceView}
+								{view}
+								{face}
+								{onOpenRow}
+								{scope}
+								moveable
+								editable={false}
+								onTotal={(n) => (fileTotal = n)}
+							/>
+						{/if}
+					{/if}
+					{#if bare}
+						<div class="nothing">
+							<pre class="frog">{frog}</pre>
+							<p class="bare-text">pretty empty...</p>
 						</div>
 					{/if}
-				{/if}
-
-				{#if plainChildren.length > 0 && !hideFolders}
-					<div class="section-label">
-						{@render fold('folders', 'Folders')}
-						{#if !folded.folders && (foldersHidden > 0 || foldersShowAll)}
-							<button
-								class="more-btn"
-								type="button"
-								onclick={() => (foldersShowAll = !foldersShowAll)}
-							>
-								{#if foldersShowAll}
-									<ChevronUp size={13} strokeWidth={1.75} />
-								{:else}
-									<ChevronDown size={13} strokeWidth={1.75} />
-								{/if}
-								<span>{foldersShowAll ? 'fewer' : `${foldersHidden} more`}</span>
-							</button>
-						{/if}
-					</div>
-					{#if !folded.folders}
-						<div class="strip">
-							<FolderChips
-								folders={plainChildren}
-								rows={query ? 99 : 3}
-								whereOf={(f) => (query ? relDir(f) : '')}
-								onOpen={openFolder}
-								onOpenNewTab={openInNewTab}
-								onMakeProject={(f) => openProjectSetup(editor, { id: f.id, name: f.slug }, tab)}
-								onChanged={loadFolders}
-								bind:selected={selectedFolder}
-								bind:showAll={foldersShowAll}
-								onHidden={(n) => (foldersHidden = n)}
-								owner={view.id}
-							/>
-						</div>
-					{/if}
-				{/if}
-
-				<div class="section-label files">
-					{@render fold('files', 'Files')}
-					<span class="controls">
-						<button
-							class="chip-btn"
-							type="button"
-							bind:this={sortEl}
-							onclick={() => (sortOpen = !sortOpen)}
-						>
-							<ArrowDownUp size={13} strokeWidth={1.75} />
-							<span>{sortLabel}</span>
-							<ChevronDown size={12} strokeWidth={2} />
-						</button>
-						{#if !hideFolders}
-							<button
-								class="lay"
-								class:on={deep}
-								type="button"
-								title={deep ? 'Including subfolders' : 'This folder only'}
-								aria-pressed={deep}
-								onclick={() => (view.state.deep = !deep)}
-							>
-								<FolderTree size={14} strokeWidth={1.75} />
-							</button>
-						{/if}
-						<span class="layout" role="group" aria-label="Layout">
-							<button
-								class="lay"
-								class:on={layout === 'list'}
-								type="button"
-								title="List"
-								aria-pressed={layout === 'list'}
-								onclick={() => setLayout('list')}
-							>
-								<List size={14} strokeWidth={1.75} />
-							</button>
-							<button
-								class="lay"
-								class:on={layout === 'masonry'}
-								type="button"
-								title="Masonry"
-								aria-pressed={layout === 'masonry'}
-								onclick={() => setLayout('masonry')}
-							>
-								<LayoutDashboard size={14} strokeWidth={1.75} />
-							</button>
-						</span>
-					</span>
 				</div>
-				{#if face && !folded.files}
-					{#if layout === 'masonry'}
-						<MasonryFace
-							{view}
-							{face}
-							{onOpenRow}
-							{scope}
-							moveable
-							editable={false}
-							onTotal={(n) => (fileTotal = n)}
-						/>
-					{:else}
-						<ListFace
-							{view}
-							{face}
-							{onOpenRow}
-							{scope}
-							moveable
-							editable={false}
-							onTotal={(n) => (fileTotal = n)}
-						/>
-					{/if}
-				{/if}
-				{#if bare}
-					<div class="nothing">
-						<pre class="frog">{frog}</pre>
-						<p class="bare-text">pretty empty...</p>
-					</div>
-				{/if}
 			</div>
 		</div>
 
 		<ScrollThumb scroller={bodyEl} top={63} />
-
-		<NewFab items={fabItems} onSelect={onFabSelect} bind:el={fabEl} />
 	{/if}
+	<NoteDialog
+		bind:this={noteDialog}
+		{tab}
+		{editor}
+		{settings}
+		moveable
+		onOpen={onOpenRow}
+		onChanged={() => faceView?.reload()}
+	/>
 </div>
 
 <Menu
@@ -738,17 +694,6 @@
 	onSelect={onMenuSelect}
 	minWidth={200}
 />
-<Menu
-	bind:open={sortOpen}
-	anchor={sortEl}
-	items={SORTS}
-	selected={sortValue}
-	onSelect={(v) => {
-		setSort(v);
-		sortOpen = false;
-	}}
-	minWidth={170}
-/>
 <SourceDialog
 	bind:open={sourceDialogOpen}
 	mode="edit"
@@ -757,7 +702,7 @@
 />
 <InputPopover
 	bind:open={nameOpen}
-	anchor={nameOpen ? menuEl : null}
+	anchor={nameOpen ? (bodyEl?.querySelector<HTMLElement>('.title-inline') ?? menuEl) : null}
 	value={crumbs.at(-1)?.slug ?? ''}
 	placeholder="Folder name"
 	icon={FolderIcon}
@@ -773,7 +718,7 @@
 
 <SourceRemoval
 	bind:this={removal}
-	onDone={() => editor.closeTab(view.id, false)}
+	onDone={() => editor.closeTab(tab?.id ?? view.id, false)}
 	onError={(message) => toasts.push(message)}
 />
 
@@ -786,183 +731,6 @@
 		width: 100%;
 		overflow: hidden;
 		font-family: var(--font-ui);
-	}
-
-	.head {
-		display: flex;
-		align-items: center;
-		gap: 10px;
-		position: sticky;
-		top: 0;
-		z-index: 10;
-		padding: 11px 24px;
-		background: var(--color-surface);
-		border-bottom: 1px solid var(--color-bg);
-	}
-
-	.place-icon {
-		display: inline-flex;
-		align-items: center;
-		flex-shrink: 0;
-		margin-right: -6px;
-		color: var(--color-ui-muted);
-	}
-
-	.crumbs {
-		display: flex;
-		align-items: center;
-		gap: 2px;
-		min-width: 0;
-		flex-shrink: 0;
-	}
-
-	.crumbs :global(.sep) {
-		color: var(--color-ui-muted);
-		flex-shrink: 0;
-	}
-
-	/* one size and weight all the way along; colour says where you are */
-	.crumb {
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-		padding: 4px 6px;
-		border: none;
-		border-radius: 6px;
-		background: transparent;
-		font: inherit;
-		font-size: 16px;
-		font-weight: 500;
-		color: var(--color-ui-muted);
-		cursor: pointer;
-		white-space: nowrap;
-	}
-
-	.crumb:hover {
-		background: var(--chip-bg);
-		color: var(--color-text-primary);
-	}
-
-	.crumb.current {
-		color: var(--color-text-primary);
-	}
-
-	.crumb-menu {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 24px;
-		height: 24px;
-		margin-left: 2px;
-		border: none;
-		border-radius: 6px;
-		background: transparent;
-		color: var(--color-ui-muted);
-		cursor: pointer;
-	}
-
-	.crumb.over {
-		background: var(--chip-bg-hover);
-		box-shadow: inset 0 0 0 1.5px var(--color-accent);
-	}
-
-	.crumb-menu:hover {
-		background: var(--chip-bg);
-		color: var(--color-text-primary);
-	}
-
-	.search {
-		display: inline-flex;
-		align-items: center;
-		gap: 7px;
-		height: 32px;
-		flex: 1;
-		min-width: 120px;
-		max-width: 720px;
-		margin-left: auto;
-		padding: 0 13px;
-		background: var(--chip-bg);
-		border-radius: 999px;
-		color: var(--color-ui-muted);
-		font-size: 13px;
-	}
-
-	.search input {
-		flex: 1;
-		min-width: 0;
-		border: none;
-		background: transparent;
-		font: inherit;
-		font-size: 13px;
-		color: var(--color-text-primary);
-		outline: none;
-	}
-
-	.search input::placeholder {
-		color: var(--color-ui-muted);
-	}
-
-	.clear {
-		display: inline-flex;
-		border: none;
-		background: transparent;
-		color: var(--color-ui-muted);
-		cursor: pointer;
-	}
-
-	.controls {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		margin-left: auto;
-	}
-
-	/* a filter chip like the view bar's, one field, quick ranges */
-	.chip-btn {
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-		height: 24px;
-		padding: 0 6px;
-		border: 1px solid transparent;
-		border-radius: 6px;
-		background: transparent;
-		font: inherit;
-		font-size: 12px;
-		color: var(--color-ui-muted);
-		cursor: pointer;
-	}
-
-	.chip-btn:hover {
-		color: var(--color-text-primary);
-	}
-
-	/* bare icons; the chosen one gets a box, nothing layered underneath */
-	.layout {
-		display: inline-flex;
-		gap: 2px;
-	}
-
-	.lay {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 24px;
-		height: 24px;
-		border: 1px solid transparent;
-		border-radius: 6px;
-		background: transparent;
-		color: var(--color-ui-muted);
-		cursor: pointer;
-	}
-
-	.lay:hover {
-		color: var(--color-text-primary);
-	}
-
-	.lay.on {
-		border-color: var(--color-border);
-		color: var(--color-text-primary);
 	}
 
 	.body {
@@ -987,6 +755,39 @@
 		flex-direction: column;
 		box-sizing: border-box;
 		min-height: 100%;
+	}
+
+	.column {
+		width: 100%;
+		max-width: var(--view-max-width, 1000px);
+		margin-inline: auto;
+	}
+
+	.inner.bare .column {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+	}
+
+	:global(:where([data-narrow~='1040'])) .column > :global(.list-face) {
+		margin-right: 38px;
+	}
+
+	:global(:where([data-narrow~='1040']))
+		.column
+		> :global(.list-face .row:is(.row, :hover, :focus)) {
+		margin-right: -24px;
+		padding-right: 24px;
+		border-radius: 8px;
+	}
+
+	:global(:where([data-narrow~='1040'])) .column > :global(.list-face .row::before) {
+		display: none;
+	}
+
+	:global(:where([data-narrow~='1040'])) .column > :global(.list-face .row-btn) {
+		left: calc(100% - 24px);
+		width: 24px;
 	}
 
 	.strip {

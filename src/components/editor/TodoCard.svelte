@@ -6,7 +6,8 @@
 		CalendarClock,
 		CalendarX,
 		CircleDashed,
-		SquareMinus
+		SquareMinus,
+		UserRound
 	} from '@lucide/svelte';
 	import View from '#lib/models/View.svelte.js';
 	import type { MemberRow, ViewField } from '#lib/models/View.svelte.js';
@@ -14,9 +15,20 @@
 	import type Doc from '#lib/models/Doc.js';
 	import { rawStatefulValue, withStatefulValue } from '#lib/views/fieldValue.js';
 	import { formatDateCompact } from '#lib/views/dateFormat.js';
-	import { dueState, statusIsDone, statusOf, statusOptions } from '#lib/views/fieldValue.js';
+	import {
+		dueState,
+		statusColor,
+		statusIsDone,
+		statusKind,
+		statusOf,
+		statusOptions
+	} from '#lib/views/fieldValue.js';
 	import { isoDay, addDays, startOfDay } from '#lib/views/journalDays.svelte.js';
-	import { toasts, mark, ctxMenu, type CtxEntry } from '#lib/overlays.svelte.js';
+	import { toasts, mark, contextMenu, ctxMenu, type CtxEntry } from '#lib/overlays.svelte.js';
+	import StatusIcon from '../views/StatusIcon.svelte';
+	import Avatar from '../ui/Avatar.svelte';
+	import { readPerson } from '#lib/views/people.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import CellEditor from '../views/editors/CellEditor.svelte';
 	import { tagIcon } from '#lib/views/filterDisplay.js';
 
@@ -24,9 +36,21 @@
 	// its dates, and the way out. The registry defines the fields; this only draws them
 	let {
 		handle,
+		draft,
 		version = 0,
+		soft = false,
+		editOpen = $bindable(false),
+		onDraft,
 		onRemove
-	}: { handle: Doc; version?: number; onRemove: () => void } = $props();
+	}: {
+		handle?: Doc;
+		draft?: string;
+		version?: number;
+		soft?: boolean;
+		editOpen?: boolean;
+		onDraft?: (properties: string) => void;
+		onRemove: () => void;
+	} = $props();
 
 	const TODO = 'tag:todo';
 	let view = $state<View | null>(null);
@@ -35,6 +59,11 @@
 	const doneField = $derived(view?.fields.find((f) => f.id === `${TODO}/done`) ?? null);
 	const dueField = $derived(view?.fields.find((f) => f.id === `${TODO}/due`) ?? null);
 	const schedField = $derived(view?.fields.find((f) => f.id === `${TODO}/scheduled`) ?? null);
+	const whoField = $derived(view?.fields.find((f) => f.id === `${TODO}/assigned`) ?? null);
+	const who = $derived(row && whoField ? readPerson(rawStatefulValue(row, whoField)) : null);
+	const shared = $derived(
+		!!handle && !!cloudStatus.sharing(handle.source.id, handle.relPath, handle.id)
+	);
 	const done = $derived(!!row && !!doneField && rawStatefulValue(row, doneField) === true);
 
 	const due = $derived(row && dueField ? dueState(row, dueField) : null);
@@ -46,12 +75,15 @@
 	}
 
 	$effect(() => {
-		void handle.id;
+		const id = handle?.id;
+		const properties = draft;
 		void version;
 		let live = true;
 		View.forUnit(TODO, 'todo')
 			.then(async (v) => {
-				const [r] = await v.getMembers({ ids_in: [handle.id] });
+				const [r] = id
+					? await v.getMembers({ ids_in: [id] })
+					: [{ id: '', source_id: '', rel_path: '', properties } as MemberRow];
 				if (!live) return;
 				view = v;
 				row = (r as MemberRow) ?? null;
@@ -66,12 +98,17 @@
 		if (!view || !row) return;
 		const before = row;
 		row = { ...before, properties: withStatefulValue(before.properties, field, value) };
+		if (!handle) {
+			onDraft?.(row.properties);
+			return;
+		}
+		const title = handle.title;
 		try {
 			const result = await view.writeFieldValue(handle.source.id, field, value, [before.id]);
 			if (result.failed > 0) toasts.push(describeBulkFailure(result));
 		} catch (e) {
 			row = before;
-			reportError(e, `${mark('note', handle.title)} couldn't be saved.`, () => write(field, value));
+			reportError(e, `${mark('note', title)} couldn't be saved.`, () => write(field, value));
 		}
 	}
 
@@ -84,6 +121,17 @@
 		if (doneField && want !== done) await write(doneField, want);
 	}
 
+	function statusItems(): CtxEntry[] {
+		if (!statusField || !row) return [];
+		const current = statusOf(row, statusField);
+		return statusOptions(statusField).map((o) => ({
+			label: o.value,
+			pill: o.color,
+			checked: o.value === current,
+			action: () => setStatus(o.value)
+		}));
+	}
+
 	function menu(): CtxEntry[] {
 		const items: CtxEntry[] = [];
 		const today = startOfDay(new Date());
@@ -93,19 +141,18 @@
 				icon: Check,
 				action: () => write(doneField, !done)
 			});
-		if (statusField && row) {
-			const current = statusOf(row, statusField);
+		if (statusField && row)
+			items.push({ label: 'Set status', icon: CircleDashed, children: statusItems() });
+		if (whoField && handle)
 			items.push({
-				label: 'Set status',
-				icon: CircleDashed,
-				children: statusOptions(statusField).map((o) => ({
-					label: o.value,
-					pill: o.color,
-					checked: o.value === current,
-					action: () => setStatus(o.value)
-				}))
+				label: 'Assign to…',
+				icon: UserRound,
+				action: () => {
+					editing = whoField;
+					editAnchor = chipEl;
+					editOpen = true;
+				}
 			});
-		}
 		if (dueField || schedField) items.push({ divider: true });
 		if (schedField && !dateOf(schedField))
 			items.push({
@@ -147,7 +194,6 @@
 	let chipEl: HTMLElement | null = $state(null);
 	let editing: ViewField | null = $state(null);
 	let editAnchor: HTMLElement | null = $state(null);
-	let editOpen = $state(false);
 
 	function edit(e: MouseEvent, f: ViewField | null) {
 		if (!f) return;
@@ -159,10 +205,12 @@
 
 {#if view && row}
 	{@const TodoIcon = tagIcon(TODO)}
-	<div class="todo" class:done bind:this={chipEl} use:ctxMenu={menu}>
-		<span class="label"><TodoIcon size={12} strokeWidth={1.75} />todo</span>
-		{#if dateOf(schedField)}
-			<span class="sep"></span>
+	<div class="todo" class:done class:soft bind:this={chipEl} use:ctxMenu={menu}>
+		{#if handle && !soft}<span class="label">
+				<TodoIcon size={12} strokeWidth={1.75} />todo
+			</span>{/if}
+		{#if !handle || dateOf(schedField)}
+			{#if handle && !soft}<span class="sep"></span>{/if}
 			<button
 				class="date"
 				class:set={!!dateOf(schedField)}
@@ -171,11 +219,13 @@
 				aria-label={dateOf(schedField) ? `Scheduled ${dateOf(schedField)}` : 'Scheduled'}
 				onclick={(e) => edit(e, schedField)}
 			>
-				<CalendarClock size={12} strokeWidth={1.75} />
-				{#if dateOf(schedField)}<span class="date-value">{dateOf(schedField)}</span>{/if}
+				<CalendarClock size={soft ? 14 : 12} strokeWidth={1.75} />
+				{#if soft}<span class="date-label">Scheduled</span>{/if}
+				{#if dateOf(schedField)}<span class="date-value">{dateOf(schedField)}</span>
+				{:else if !handle && !soft}Schedule{/if}
 			</button>
 		{/if}
-		<span class="sep"></span>
+		{#if !soft}<span class="sep"></span>{/if}
 		<button
 			class="date"
 			class:set={!!dateOf(dueField)}
@@ -186,21 +236,57 @@
 			aria-label={dateOf(dueField) ? `Due ${dateOf(dueField)}` : 'Due'}
 			onclick={(e) => edit(e, dueField)}
 		>
-			<Calendar size={12} strokeWidth={1.75} />
-			{#if dateOf(dueField)}<span class="date-value">{dateOf(dueField)}</span>{/if}
+			<Calendar size={soft ? 14 : 12} strokeWidth={1.75} />
+			{#if soft}<span class="date-label">Due</span>{/if}
+			{#if dateOf(dueField)}<span class="date-value">{dateOf(dueField)}</span>
+			{:else if !handle && !soft}Due{/if}
 		</button>
-		<span class="sep"></span>
-		<button
-			class="check"
-			type="button"
-			role="checkbox"
-			aria-checked={done}
-			aria-label={done ? 'Mark not done' : 'Mark done'}
-			title={done ? 'Todo: done' : 'Todo: not done'}
-			onclick={() => doneField && write(doneField, !done)}
-		>
-			<span class="box"><Check size={8} strokeWidth={3.5} /></span>
-		</button>
+		{#if whoField && (who || shared)}
+			{#if !soft}<span class="sep"></span>{/if}
+			<button
+				class="date"
+				class:set={!!who}
+				type="button"
+				title={who ? `Assigned to ${who.name}` : 'Assign to someone'}
+				onclick={(e) => edit(e, whoField)}
+			>
+				{#if who}
+					<Avatar seed={who.seed} name={who.name} size={16} />
+					<span class="date-value">{who.name}</span>
+				{:else}
+					<UserRound size={soft ? 14 : 12} strokeWidth={1.75} />Assign
+				{/if}
+			</button>
+		{/if}
+		{#if !soft}<span class="sep"></span>{/if}
+		{#if handle}
+			<button
+				class="check"
+				type="button"
+				role="checkbox"
+				aria-checked={done}
+				aria-label={done ? 'Mark not done' : 'Mark done'}
+				title={done ? 'Todo: done' : 'Todo: not done'}
+				onclick={() => doneField && write(doneField, !done)}
+			>
+				<span class="box"><Check size={soft ? 10 : 8} strokeWidth={soft ? 3 : 3.5} /></span>
+				{#if soft}{done ? 'Done' : 'Todo'}{/if}
+			</button>
+		{:else if statusField}
+			<button
+				class="date set"
+				type="button"
+				title="Status"
+				onclick={(e) => contextMenu.showAt(e.currentTarget, statusItems)}
+			>
+				<StatusIcon
+					kind={statusKind(statusField, statusOf(row, statusField))}
+					color={statusColor(statusField, statusOf(row, statusField))}
+					size={soft ? 14 : 12}
+				/>
+				{statusOf(row, statusField)}
+			</button>
+		{/if}
 	</div>
 	{#if editing}
 		<CellEditor
@@ -208,7 +294,9 @@
 			anchor={editAnchor}
 			field={editing}
 			value={rawStatefulValue(row, editing)}
-			sourceId={handle.source.id}
+			sourceId={handle?.source.id}
+			relPath={handle?.relPath}
+			docId={handle?.id}
 			title={editing.id === schedField?.id ? 'Scheduled' : 'Due'}
 			onChange={(v) => editing && write(editing, v)}
 		/>
@@ -346,6 +434,33 @@
 	.date:hover:not(.today):not(.overdue) {
 		background: var(--chip-bg-hover);
 		color: var(--color-text-primary);
+	}
+
+	.todo.soft {
+		gap: 2px;
+		background: transparent;
+		font-size: 13px;
+	}
+
+	.todo.soft .date {
+		gap: 6px;
+		padding: 0 8px;
+	}
+
+	.todo.soft .date.set:not(.today):not(.overdue) .date-label {
+		color: var(--color-ui-muted);
+	}
+
+	.todo.soft .check {
+		order: -1;
+		gap: 6px;
+		padding: 0 8px;
+		font-weight: 400;
+		color: var(--color-text-secondary);
+	}
+
+	.todo.soft .check:hover {
+		background: var(--chip-bg-hover);
 	}
 
 	/* a pressing date keeps its colour on hover; only its wash deepens */

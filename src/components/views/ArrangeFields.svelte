@@ -1,10 +1,40 @@
+<script module lang="ts">
+	import type { MenuEntry } from '#lib/overlays.svelte.js';
+	import type { ViewFace } from '#lib/models/View.svelte.js';
+
+	export type FaceSetting =
+		| {
+				label: string;
+				value: string;
+				items: MenuEntry[];
+				selected: string[];
+				multiple?: boolean;
+				pick: (value: string) => void;
+		  }
+		| { label: string; on: boolean; set: (on: boolean) => void };
+
+	export const arrangesFields = (face: ViewFace) =>
+		face.type === 'list' || face.type === 'kanban' || face.type === 'masonry';
+</script>
+
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
-	import { Check, Hash, Plus, Pencil, Trash2 } from '@lucide/svelte';
+	import {
+		Check,
+		ChevronDown,
+		CircleSlash,
+		Hash,
+		Plus,
+		Pencil,
+		SlidersHorizontal,
+		Trash2,
+		Triangle
+	} from '@lucide/svelte';
 	import type View from '#lib/models/View.svelte.js';
-	import type { ViewFace, ViewField, ViewFieldType } from '#lib/models/View.svelte.js';
+	import type { ViewField, ViewFieldType } from '#lib/models/View.svelte.js';
 	import {
 		isStatusField,
+		BUILTIN_UNITS,
 		CREATABLE_FIELD_TYPES,
 		isBuiltinField,
 		isDerived,
@@ -25,6 +55,8 @@
 		open = $bindable(false),
 		view,
 		face,
+		title = 'Arrange fields',
+		settings = [],
 		canManage = false,
 		onAddField,
 		onRename,
@@ -33,6 +65,8 @@
 		open: boolean;
 		view: View;
 		face: ViewFace;
+		title?: string;
+		settings?: FaceSetting[];
 		canManage?: boolean; // a saved unit view owns its fields; anything else only arranges
 		onAddField?: (type: ViewFieldType) => ViewField;
 		onRename?: (fieldId: string, name: string) => void;
@@ -43,6 +77,8 @@
 	const cards = $derived(
 		face.config.layout === 'grid' || face.type === 'kanban' || face.type === 'masonry'
 	);
+
+	const arranges = $derived(arrangesFields(face));
 
 	type Lane = 'check' | 'left' | 'right' | 'hidden';
 	type Model = { check: string | null; left: string[]; right: string[]; hidden: string[] };
@@ -112,7 +148,7 @@
 	}
 
 	function armDrag(e: PointerEvent, id: string) {
-		if (e.button !== 0) return;
+		if (e.button !== 0 || !arranges) return;
 		arm = { id, x: e.clientX, y: e.clientY };
 		window.addEventListener('pointermove', onMove);
 		window.addEventListener('pointerup', onUp);
@@ -205,12 +241,15 @@
 
 	// ── Dialog plumbing ────────────────────────────────────────────────────────
 	function onDocKey(e: KeyboardEvent) {
-		if (e.key === 'Escape' && !dragId) open = false;
+		if (e.key !== 'Escape' || dragId || document.querySelector('.menu, .ctx-menu')) return;
+		open = false;
 	}
 
 	$effect(() => {
 		if (!open) return;
+		void [face, face.type];
 		untrack(() => (model = fromFace()));
+		menuFor = null;
 		document.addEventListener('keydown', onDocKey);
 		return () => {
 			document.removeEventListener('keydown', onDocKey);
@@ -221,10 +260,28 @@
 	const checkField = $derived(model.check ? fieldsById.get(model.check) : undefined);
 	const fieldsIn = (ids: string[]) =>
 		ids.map((id) => fieldsById.get(id)).filter((f): f is ViewField => !!f);
-	// the shelf splits: the view's own fields, and the registry's behind their unit's name
-	const hiddenOwn = $derived(fieldsIn(model.hidden).filter((f) => !isBuiltinField(f)));
-	const hiddenBuiltin = $derived(fieldsIn(model.hidden).filter(isBuiltinField));
+	const hiddenOwn = $derived(
+		arranges
+			? fieldsIn(model.hidden).filter((f) => !isBuiltinField(f))
+			: view.fields.filter((f) => f.type !== 'title' && !isLockedField(f))
+	);
+	const hiddenBuiltin = $derived(
+		!arranges
+			? []
+			: Object.values(BUILTIN_UNITS)
+					.map((u) => ({
+						name: u.unit.replace(/^tag:/, ''),
+						fields: fieldsIn(model.hidden).filter((f) => isBuiltinField(f) && f.unit === u.unit)
+					}))
+					.filter((g) => g.fields.length > 0)
+	);
 	const unitOf = (f: ViewField) => (f.unit ?? '').replace(/^tag:/, '');
+
+	let menuFor: string | null = $state(null);
+	let menuEl: HTMLElement | null = $state(null);
+	const menuSetting = $derived(
+		settings.filter((s) => 'items' in s).find((s) => s.label === menuFor)
+	);
 
 	// ── Manage: rename in place, delete with a second click, add from a type list ─────
 	let renamingId: string | null = $state(null);
@@ -238,10 +295,38 @@
 		icon: getFieldIcon(t)
 	}));
 
+	function setDefault(f: ViewField, value: string | null) {
+		if (value === null) delete f.config.default;
+		else f.config.default = f.type === 'multiselect' ? [value] : value;
+	}
+
+	function defaultEntries(f: ViewField): CtxEntry[] {
+		const options = (f.config?.options ?? []) as { value: string; color: number }[];
+		const set = f.config?.default;
+		const current = (Array.isArray(set) ? set[0] : set) ?? null;
+		return [
+			{
+				label: 'None',
+				icon: CircleSlash,
+				checked: current === null,
+				action: () => setDefault(f, null)
+			},
+			...options.map((o) => ({
+				label: o.value,
+				pill: o.color,
+				checked: current === o.value,
+				action: () => setDefault(f, o.value)
+			}))
+		];
+	}
+
 	function chipMenu(f: ViewField): CtxEntry[] {
 		if (!canManage || isLockedField(f)) return [];
 		return [
 			{ label: 'Rename', icon: Pencil, action: () => startRename(f) },
+			...(f.type === 'select' || f.type === 'multiselect'
+				? [{ label: 'Default value', icon: Triangle, children: defaultEntries(f) }]
+				: []),
 			{ label: 'Delete', icon: Trash2, danger: true, action: () => (confirmId = f.id) }
 		];
 	}
@@ -316,6 +401,8 @@
 			class:ghosted={lane === 'hidden'}
 			class:dragging={dragId === f.id}
 			class:managed={canManage && !isLockedField(f)}
+			class:still={!arranges}
+			title={isBuiltinField(f) ? `${unitOf(f)}: ${fieldLabel(f)}` : undefined}
 			data-id={f.id}
 			role="presentation"
 			use:ctxMenu={() => chipMenu(f)}
@@ -331,7 +418,6 @@
 			{:else if lane === 'hidden' || pill || (labelled && isDerived(f.type))}
 				<Icon size={12} strokeWidth={1.75} />
 			{/if}
-			{#if isBuiltinField(f)}<span class="from">{unitOf(f)}:</span>{/if}
 			{#if renamingId === f.id}
 				<span class="rename">
 					<span class="rename-ghost">{renameDraft || ' '}</span>
@@ -375,57 +461,104 @@
 			tabindex="-1"
 			onclick={(e) => e.stopPropagation()}
 		>
-			<h3 class="title-h">Drag to arrange fields</h3>
+			<h3 class="title-h">
+				<SlidersHorizontal size={16} strokeWidth={1.75} />
+				<span>{title}</span>
+			</h3>
 
-			<div class="mock" class:card={cards} onclick={() => (confirmId = null)} role="presentation">
-				{#if cards}
-					<div class="card-head">
-						{@render checkSlot()}
-						<span class="title">Title</span>
+			<div class="top" class:split={arranges && cards}>
+				{#if arranges}
+					<div
+						class="mock"
+						class:card={cards}
+						onclick={() => (confirmId = null)}
+						role="presentation"
+					>
+						{#if cards}
+							<div class="card-head">
+								{@render checkSlot()}
+								<span class="title">Title</span>
+							</div>
+							{#if !face.config.no_preview}
+								<div class="card-preview">
+									<span></span><span></span><span class="short"></span>
+								</div>
+							{/if}
+							<div class="card-foot">
+								<div class="lane stack" class:over={overLane === 'left'} data-lane="left">
+									{#each fieldsIn(model.left) as f (f.id)}
+										{@render chip(f, 'left')}
+									{/each}
+								</div>
+							</div>
+						{:else}
+							{@render checkSlot()}
+							<span class="title">Title</span>
+							<div class="lane left" class:over={overLane === 'left'} data-lane="left">
+								{#each fieldsIn(model.left) as f (f.id)}
+									{@render chip(f, 'left')}
+								{/each}
+							</div>
+							<div class="lane right" class:over={overLane === 'right'} data-lane="right">
+								{#each fieldsIn(model.right) as f (f.id)}
+									{@render chip(f, 'right')}
+								{/each}
+							</div>
+						{/if}
 					</div>
-					{#if !face.config.no_preview}
-						<div class="card-preview"><span></span><span></span><span class="short"></span></div>
-					{/if}
-					<div class="card-foot">
-						<div class="lane stack" class:over={overLane === 'left'} data-lane="left">
-							{#each fieldsIn(model.left) as f (f.id)}
-								{@render chip(f, 'left')}
-							{/each}
-						</div>
+				{/if}
+
+				{#if arranges && !cards}
+					<div class="legend">
+						<span class="lg check"></span>
+						<span class="lg title">Title</span>
+						<span class="lg left">after title</span>
+						<span class="lg right">right side</span>
 					</div>
-				{:else}
-					{@render checkSlot()}
-					<span class="title">Title</span>
-					<div class="lane left" class:over={overLane === 'left'} data-lane="left">
-						{#each fieldsIn(model.left) as f (f.id)}
-							{@render chip(f, 'left')}
+				{/if}
+
+				{#if settings.length > 0 || (arranges && cards)}
+					{#if !(arranges && cards)}<div class="rule"></div>{/if}
+					<div class="settings">
+						{#each settings as s (s.label)}
+							{#if 'items' in s}
+								<button
+									class="opt"
+									type="button"
+									onclick={(e) => {
+										const same = menuFor === s.label;
+										menuEl = e.currentTarget.querySelector('.opt-value');
+										menuFor = same ? null : s.label;
+									}}
+								>
+									<span>{s.label}</span>
+									<span class="opt-value">
+										<span>{s.value}</span>
+										<ChevronDown size={13} strokeWidth={2} />
+									</span>
+								</button>
+							{:else}
+								<label class="opt">
+									<span>{s.label}</span>
+									<Toggle bind:checked={() => s.on, s.set} />
+								</label>
+							{/if}
 						{/each}
-					</div>
-					<div class="lane right" class:over={overLane === 'right'} data-lane="right">
-						{#each fieldsIn(model.right) as f (f.id)}
-							{@render chip(f, 'right')}
-						{/each}
+						{#if arranges && cards}
+							<label class="opt">
+								<span>Preview contents</span>
+								<Toggle
+									bind:checked={
+										() => !face.config.no_preview,
+										(v) => (face.config.no_preview = v ? undefined : true)
+									}
+								/>
+							</label>
+						{/if}
 					</div>
 				{/if}
 			</div>
 
-			{#if cards}
-				<label class="opt">
-					<span>Preview contents</span>
-					<Toggle
-						bind:checked={
-							() => !face.config.no_preview, (v) => (face.config.no_preview = v ? undefined : true)
-						}
-					/>
-				</label>
-			{/if}
-
-			<div class="legend" class:card={cards}>
-				<span class="lg check">check</span>
-				<span class="lg title"></span>
-				<span class="lg left">{cards ? 'foot left' : 'after title'}</span>
-				<span class="lg right">{cards ? 'foot right' : 'right'}</span>
-			</div>
 			{#snippet checkSlot()}
 				<div
 					class="slot check"
@@ -438,6 +571,7 @@
 							class="chip checkbox"
 							class:dragging={dragId === checkField.id}
 							data-id={checkField.id}
+							title={fieldLabel(checkField)}
 							role="presentation"
 							onpointerdown={(e) => armDrag(e, checkField.id)}
 						>
@@ -453,57 +587,70 @@
 				</div>
 			{/snippet}
 
-			{#if (overLane === 'check' && rejected) || checkField}
-				<div class="hint">
-					{#if overLane === 'check' && rejected}
-						<span class="note bad">Only a checkbox or the status can go here</span>
-					{:else if checkField && isStatusField(checkField)}
-						<span class="note">
-							<StatusIcon kind="doing" color={4} size={12} />
-							<b>{fieldLabel(checkField)}</b> shown as its ring
-						</span>
-					{:else if checkField}
-						<span class="note">
-							<span class="box tiny"><Check size={9} strokeWidth={3} /></span>
-							<b>{fieldLabel(checkField)}</b> shown as a checkbox
-						</span>
-					{/if}
-				</div>
-			{/if}
-
-			<div class="shelf" class:over={overLane === 'hidden'} data-lane="hidden">
-				<span class="shelf-label">other fields</span>
-				{#each hiddenOwn as f (f.id)}
-					{@render chip(f, 'hidden')}
-				{:else}
-					{#if !canManage}<span class="shelf-empty">everything is shown</span>{/if}
-				{/each}
-				{#if canManage}
-					<button
-						class="add"
-						type="button"
-						bind:this={addEl}
-						onclick={(e) => {
-							e.stopPropagation();
-							addOpen = !addOpen;
-						}}
-					>
-						<Plus size={12} strokeWidth={2} />
-						<span>New field</span>
-					</button>
-				{/if}
-			</div>
-
-			{#if hiddenBuiltin.length > 0}
-				<div class="shelf builtin" class:over={overLane === 'hidden'} data-lane="hidden">
-					<span class="shelf-label">built-in fields</span>
-					{#each hiddenBuiltin as f (f.id)}
-						{@render chip(f, 'hidden')}
+			{#if arranges || canManage}
+				{#if arranges || settings.length > 0}<div class="rule"></div>{/if}
+				<div class="shelf" class:over={overLane === 'hidden'} data-lane="hidden">
+					<span class="shelf-label" class:bad={overLane === 'check' && rejected}>
+						{#if !arranges}
+							Fields
+						{:else if overLane === 'check' && rejected}
+							Only a checkbox or the status can go there
+						{:else}
+							Drag fields onto the {cards ? 'card' : 'row'}
+						{/if}
+					</span>
+					<div class="group">
+						{#if hiddenBuiltin.length > 0}<span class="unit">general</span>{/if}
+						<div class="chips">
+							{#each hiddenOwn as f (f.id)}
+								{@render chip(f, 'hidden')}
+							{:else}
+								{#if !canManage}<span class="shelf-empty">all shown</span>{/if}
+							{/each}
+							{#if canManage}
+								<button
+									class="add"
+									type="button"
+									bind:this={addEl}
+									onclick={(e) => {
+										e.stopPropagation();
+										addOpen = !addOpen;
+									}}
+								>
+									<Plus size={12} strokeWidth={2} />
+									<span>New field</span>
+								</button>
+							{/if}
+						</div>
+					</div>
+					{#each hiddenBuiltin as g (g.name)}
+						<div class="group">
+							<span class="unit">{g.name}</span>
+							<div class="chips">
+								{#each g.fields as f (f.id)}
+									{@render chip(f, 'hidden')}
+								{/each}
+							</div>
+						</div>
 					{/each}
 				</div>
 			{/if}
 		</div>
 	</div>
+
+	<Menu
+		bind:open={() => !!menuSetting, (v) => !v && (menuFor = null)}
+		anchor={menuEl}
+		items={menuSetting?.items ?? []}
+		multiple={menuSetting?.multiple}
+		selectedValues={menuSetting?.selected ?? []}
+		onSelect={(v) => {
+			const s = menuSetting;
+			if (!s?.multiple) menuFor = null;
+			s?.pick(v);
+		}}
+		minWidth={170}
+	/>
 
 	<Menu bind:open={addOpen} anchor={addEl} items={addItems} onSelect={addField} minWidth={160} />
 
@@ -521,7 +668,9 @@
 
 	.dialog {
 		--w: min(560px, 100vw - 32px);
+		max-height: calc(100% - 32px);
 		padding: 20px;
+		overflow-y: auto;
 		font-size: 13px;
 		color: var(--color-text-primary);
 		user-select: none;
@@ -533,10 +682,24 @@
 	}
 
 	.title-h {
+		display: flex;
+		align-items: center;
+		gap: 8px;
 		margin: 0 0 16px;
 		font-size: 15px;
 		font-weight: 600;
 		letter-spacing: -0.01em;
+	}
+
+	.title-h :global(svg) {
+		flex-shrink: 0;
+		color: var(--color-ui-muted);
+	}
+
+	.title-h span {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	/* the schematic row: a real list row, just labelled */
@@ -556,7 +719,7 @@
 		align-items: center;
 		gap: 8px;
 		min-height: 28px;
-		border: 1.5px dashed transparent;
+		border: 1px dashed transparent;
 		border-radius: 7px;
 		transition:
 			border-color 100ms ease,
@@ -607,22 +770,26 @@
 
 	/* the card variant: the tile as the faces draw it, head, a preview and the fields stacked */
 	.mock.card {
+		flex: 0 0 240px;
 		flex-direction: column;
 		align-items: stretch;
 		gap: 8px;
 		height: auto;
-		width: 272px;
-		margin: 0 auto;
-		padding: 14px 14px 12px;
+		padding: 12px 16px;
 		border-radius: 10px;
 		background: var(--chip-bg);
+	}
+
+	.card-head .slot.check {
+		justify-content: flex-start;
+		margin-left: -6px;
+		padding: 0 5px;
 	}
 
 	.card-head {
 		display: flex;
 		align-items: center;
-		gap: 10px;
-		min-height: 22px;
+		gap: 4px;
 	}
 
 	.card-preview {
@@ -635,8 +802,7 @@
 	.card-preview span {
 		height: 7px;
 		border-radius: 4px;
-		background: var(--color-border);
-		opacity: 0.6;
+		background: rgb(var(--color-text-primary-rgb) / 0.12);
 	}
 
 	.card-preview .short {
@@ -657,11 +823,8 @@
 		justify-content: flex-start;
 		gap: 5px;
 		min-height: 36px;
-		padding: 4px 6px;
-	}
-
-	.legend.card {
-		display: none;
+		margin: 0 -6px;
+		padding: 4px 5px;
 	}
 
 	.chip.managed {
@@ -754,7 +917,11 @@
 	}
 
 	.chip.ghosted {
-		opacity: 0.55;
+		opacity: 0.85;
+	}
+
+	.chip.still {
+		cursor: default;
 	}
 
 	.chip.dragging {
@@ -784,6 +951,9 @@
 	}
 
 	.box.empty {
+		width: 18px;
+		height: 18px;
+		border-radius: 5px;
 		opacity: 0.35;
 	}
 
@@ -792,10 +962,7 @@
 		gap: 12px;
 		margin: 6px 0 0;
 		padding: 0 10px;
-		font-size: 10px;
-		font-weight: 600;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
+		font-size: 11px;
 		color: var(--color-ui-muted);
 	}
 
@@ -806,8 +973,14 @@
 	}
 
 	.lg.title {
-		width: 34px;
-		flex: 0 0 auto;
+		font-size: 14px;
+		letter-spacing: -0.005em;
+		visibility: hidden;
+		height: 0;
+	}
+
+	.lg.left {
+		padding-left: 7px;
 	}
 
 	.lg.left,
@@ -817,11 +990,27 @@
 
 	.lg.right {
 		text-align: right;
+		padding-right: 7px;
 	}
 
-	.hint {
-		margin: 10px 10px 0;
-		font-size: 12px;
+	.top.split {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-start;
+		gap: 12px 28px;
+	}
+
+	.settings {
+		flex: 1 1 200px;
+		min-width: 0;
+	}
+
+	.rule + .settings {
+		margin: 7px 0 -9px;
+	}
+
+	.split .settings {
+		margin-top: 9px;
 	}
 
 	.opt {
@@ -829,73 +1018,82 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
-		margin: 10px 10px 0;
-		font-size: 12px;
-		color: var(--color-text-secondary);
+		width: calc(100% + 20px);
+		height: 34px;
+		margin: 0 -10px;
+		padding: 0 10px;
+		border: none;
+		border-radius: 6px;
+		background: transparent;
+		font: inherit;
+		color: inherit;
+		text-align: left;
 		cursor: pointer;
 	}
 
-	.note {
+	.opt:hover,
+	.opt:focus-visible {
+		background: var(--menu-item-hover);
+		outline: none;
+	}
+
+	.opt-value {
 		display: inline-flex;
 		align-items: center;
-		gap: 6px;
-		height: 24px;
-		padding: 0 10px 0 8px;
-		border-radius: 999px;
-		background: var(--accent-a14);
-		color: var(--color-accent);
-		font-size: 12px;
+		gap: 5px;
+		min-width: 0;
+		color: var(--color-ui-muted);
 	}
 
-	.note b {
-		font-weight: 600;
+	.opt-value span {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
-	.note .box.tiny {
-		width: 12px;
-		height: 12px;
-		border-radius: 3px;
-		border-color: var(--color-accent);
-		background: var(--color-accent);
-		color: #fff;
+	.rule {
+		height: 1px;
+		margin: 16px 0 0;
+		background: var(--chip-divider);
 	}
 
-	.note.bad {
-		background: var(--error-bg);
-		color: var(--error-fg);
+	.top > .rule:first-child {
+		margin-top: 0;
 	}
 
 	.shelf {
 		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 8px;
-		margin: 14px 0 0;
-		padding: 10px;
-		min-height: 56px;
-		border: 1.5px dashed transparent;
+		flex-direction: column;
+		gap: 10px;
+		margin: 7px -10px -10px;
+		padding: 8px 9px;
+		border: 1px dashed transparent;
 		border-radius: 8px;
 		transition:
 			border-color 100ms ease,
 			background-color 100ms ease;
 	}
 
-	.shelf.builtin {
-		margin-top: 8px;
-		min-height: 0;
+	.group {
+		display: flex;
+		align-items: flex-start;
 	}
 
-	.chip .from {
-		margin-right: -2px;
+	.unit {
+		flex: 0 0 84px;
+		font-size: 12px;
+		line-height: 22px;
 		color: var(--color-ui-muted);
 	}
 
-	.shelf-label {
+	.chips {
 		display: flex;
-		align-items: center;
-		gap: 10px;
-		width: 100%;
-		margin-bottom: 2px;
+		flex-wrap: wrap;
+		gap: 6px;
+		min-width: 0;
+	}
+
+	.shelf-label {
 		font-size: 10px;
 		font-weight: 600;
 		letter-spacing: 0.04em;
@@ -903,11 +1101,8 @@
 		color: var(--color-ui-muted);
 	}
 
-	.shelf-label::after {
-		content: '';
-		flex: 1;
-		height: 1px;
-		background: var(--chip-divider);
+	.shelf-label.bad {
+		color: var(--error-fg);
 	}
 
 	.shelf-empty {

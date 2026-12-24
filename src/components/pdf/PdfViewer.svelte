@@ -2204,6 +2204,7 @@
 	class:themed
 	bind:this={rootEl}
 	{@attach measurePane}
+	style:--page-max-width="var(--view-max-width)"
 	{@attach findScroller}
 	{@attach followLinks(() => editor, followFromComment)}
 >
@@ -2669,8 +2670,7 @@
 	}
 
 	/* The header shares the pages' column, the way a note's shares its text's. */
-	/* The column's top padding keeps the hero's back card in place until the reader scrolls past
-	   it, and puts the title where a note's sits. */
+	/* The column's top padding puts the title where a note's sits. */
 	.column {
 		position: relative;
 		margin: 0 auto;
@@ -2681,11 +2681,6 @@
 		max-width: none;
 		padding-right: 0;
 		padding-left: 0;
-	}
-
-	.column :global(.back-slot) {
-		left: 0;
-		right: 0;
 	}
 
 	/* In flow the host spaces entries itself, as it does for a note's hero. */

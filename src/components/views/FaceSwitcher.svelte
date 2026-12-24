@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { flip } from 'svelte/animate';
 	import {
 		ChevronDown,
+		SlidersHorizontal,
 		Columns3,
 		List,
-		Rows3,
 		Pencil,
 		Copy,
 		Trash2,
@@ -16,105 +16,50 @@
 		LayoutDashboard,
 		GalleryVertical,
 		LayoutGrid,
+		Layers,
 		LayoutPanelTop,
-		CalendarClock,
-		ScanLine,
-		ScanBarcode,
-		ChevronRight,
-		Funnel,
-		EyeOff
+		ChevronRight
 	} from '@lucide/svelte';
 	import type View from '#lib/models/View.svelte.js';
-	import type { ViewFace, ViewFaceType, ViewField, FilterNode } from '#lib/models/View.svelte.js';
+	import type { ViewFace, ViewFaceType, ViewField } from '#lib/models/View.svelte.js';
 	import { isStatusField } from '#lib/models/View.svelte.js';
-	import { isMenuItem, type MenuEntry } from '#lib/overlays.svelte.js';
-	import { getFaceIcon, getFieldIcon, fieldMenuEntries } from '#lib/views/filterDisplay.js';
-	import { fieldLabel } from '#lib/views/fieldValue.js';
+	import { ctxMenu, type CtxEntry } from '#lib/overlays.svelte.js';
+	import { getFaceIcon } from '#lib/views/filterDisplay.js';
+	import { history } from '#lib/views/FaceRows.svelte.js';
 	import Menu from '../ui/Menu.svelte';
-	import { dashboardSections, DASH_SECTION_LABEL } from '#lib/views/project.svelte.js';
 
-	let { view, face }: { view: View; face: ViewFace } = $props();
+	let {
+		view,
+		face,
+		room = 0,
+		title = '',
+		onOptions
+	}: {
+		view: View;
+		face: ViewFace;
+		room?: number;
+		title?: string;
+		onOptions?: () => void;
+	} = $props();
 
 	const faceIcon = getFaceIcon;
 	const SwitchIcon = $derived(faceIcon(face));
 
-	// A journal is a day navigator around a body face, so the options that belong to
-	// what's actually drawn (fields, sort, grouping) act on the body.
-	const target = $derived(face.type === 'journal' ? (face.body ?? face) : face);
-
 	let anchorEl: HTMLButtonElement | null = $state(null);
 	let popEl: HTMLDivElement | null = $state(null);
 	let open = $state(false);
+	let switchEl: HTMLButtonElement | null = $state(null);
+
+	function show(anchor: HTMLButtonElement | null) {
+		anchorEl = anchor;
+		open = !open;
+	}
 	let pos: { top: number; left: number } = $state({ top: 0, left: 0 });
 
 	let confirmFor: string | null = $state(null);
 	let renamingId: string | null = $state(null);
 	let renameDraft = $state('');
 	let renameInput: HTMLInputElement | null = $state(null);
-
-	// ── Journal (compound face) ──────────────────────────────────────────────
-	let bodyEl: HTMLButtonElement | null = $state(null);
-	let bodyOpen = $state(false);
-
-	const bodyValue = $derived(face.body?.type ?? 'doc');
-	const BODY_ITEMS = [
-		{ value: 'doc', label: 'Document', icon: FileText },
-		{ value: 'list', label: 'List', icon: List },
-		{ value: 'masonry', label: 'Masonry', icon: LayoutDashboard }
-	];
-	const bodyLabel = $derived(BODY_ITEMS.find((i) => i.value === bodyValue)?.label ?? 'Document');
-	const BodyIcon = $derived(BODY_ITEMS.find((i) => i.value === bodyValue)?.icon ?? FileText);
-
-	function setBody(v: string) {
-		if (v !== bodyValue) view.setFaceBody(face, v as ViewFaceType);
-		bodyOpen = false;
-	}
-
-	let dateFieldEl: HTMLButtonElement | null = $state(null);
-	let dateFieldOpen = $state(false);
-
-	const dateFieldKey = $derived((face.config.date_field as string) ?? 'created_at');
-	const dateFieldItems = $derived.by((): MenuEntry[] => [
-		{ value: 'created_at', label: 'Created', icon: getFieldIcon('created_at') },
-		{ value: 'updated_at', label: 'Updated', icon: getFieldIcon('updated_at') },
-		...fieldMenuEntries(view.fields.filter((f: ViewField) => f.type === 'date'))
-	]);
-	const dateFieldLabel = $derived(
-		dateFieldItems.filter(isMenuItem).find((i) => i.value === dateFieldKey)?.label ?? 'Created'
-	);
-
-	function setDateField(v: string) {
-		face.config.date_field = v;
-		dateFieldOpen = false;
-	}
-
-	const showActivity = $derived(face.config.show_activity === true);
-
-	// a project face's sections: which ones show
-	let sectionsEl: HTMLButtonElement | null = $state(null);
-	let sectionsOpen = $state(false);
-	const sectionItems = $derived(
-		dashboardSections(target).map((s) => ({
-			value: s.id,
-			label: DASH_SECTION_LABEL[s.id],
-			keepOpen: true
-		}))
-	);
-	const shownSections = $derived(
-		dashboardSections(target)
-			.filter((s) => !s.hidden)
-			.map((s) => s.id)
-	);
-	function toggleSection(id: string) {
-		const all = dashboardSections(target);
-		const next = all.map((s) => (s.id === id ? { ...s, hidden: !s.hidden } : s));
-		if (next.every((s) => s.hidden)) return;
-		target.config.sections = next;
-	}
-
-	function toggleActivity() {
-		face.config.show_activity = !showActivity;
-	}
 
 	let closeOnSwapLeave = false;
 
@@ -127,15 +72,19 @@
 	function onPopLeave() {
 		if (dragId) return;
 		if (!closeOnSwapLeave) return;
-		if (quickOpen || addFaceOpen || renamingId || confirmFor) return;
-		if (bodyOpen || dateFieldOpen) return;
+		if (addFaceOpen || renamingId || confirmFor) return;
 		open = false;
 	}
 
 	let addFaceOpen = $state(false);
 	let addFaceEl: HTMLElement | null = $state(null);
-	const ADD_FACE_ITEMS = [
+	let plusOpen = $state(false);
+	let plusEl: HTMLElement | null = $state(null);
+	const ADD_FACE_ITEMS = $derived([
 		{ value: 'dashboard', label: 'Dashboard', icon: LayoutPanelTop },
+		...(view.unit?.startsWith('folder:')
+			? [{ value: 'projects', label: 'Overview', icon: Layers }]
+			: []),
 		{ value: 'list', label: 'List', icon: List },
 		{ value: 'grid', label: 'Grid', icon: LayoutGrid },
 		{ value: 'masonry', label: 'Masonry', icon: LayoutDashboard },
@@ -143,12 +92,13 @@
 		{ value: 'kanban', label: 'Board', icon: Columns3 },
 		{ value: 'doc', label: 'Document', icon: FileText },
 		{ value: 'journal', label: 'Journal', icon: NotebookText }
-	];
+	]);
 
 	// a grid is a list face that starts in cards; a board starts on the first select field,
 	// else the done checkbox
 	function addFaceOfType(type: string) {
 		addFaceOpen = false;
+		plusOpen = false;
 		const f = view.addFace((type === 'grid' ? 'list' : type) as ViewFaceType);
 		if (type === 'grid') f.config.layout = 'grid';
 		if (type === 'kanban') {
@@ -169,14 +119,46 @@
 	}
 
 	function deleteFace(id: string) {
-		const fallback = view.faces.find((f) => f.id !== id);
-		view.removeFace(id);
-		if (fallback && view.state.active_face_id === id) view.state.active_face_id = fallback.id;
 		confirmFor = null;
+		const at = view.faces.findIndex((f) => f.id === id);
+		const gone = view.faces[at];
+		const fallback = view.faces.find((f) => f.id !== id);
+		if (!gone || !fallback) return;
+		const wasActive = view.state.active_face_id === id;
+		const remove = () => {
+			view.removeFace(id);
+			if (view.state.active_face_id === id) view.state.active_face_id = fallback.id;
+		};
+		remove();
+		history.push(view.id, {
+			label: `Deleted ${gone.label}`,
+			back: async () => {
+				view.faces = view.faces.toSpliced(at, 0, gone);
+				if (wasActive) view.state.active_face_id = id;
+			},
+			forward: async () => remove()
+		});
 	}
 
 	const DRAG_PX = 4;
-	let dragArm: { id: string; x: number; y: number } | null = null;
+	let dragArm: { id: string; x: number; y: number; tabs: boolean } | null = null;
+	let pillsEl: HTMLElement | null = $state(null);
+	let pillsW = $state(0);
+	let needed = $state(0);
+	const pills = $derived(needed <= room);
+	const tabKey = $derived([title, ...view.faces.map((f) => f.label)].join('\n'));
+
+	$effect(() => {
+		void tabKey;
+		untrack(() => (needed = 0));
+	});
+
+	$effect(() => {
+		void [tabKey, pillsW];
+		if (!pillsEl || !room || renamingId) return;
+		const over = pillsEl.scrollWidth - pillsEl.clientWidth;
+		if (over > 1) needed = room + over;
+	});
 	let dragId: string | null = $state(null);
 	let dragOrder: string[] | null = $state(null);
 	let justDragged = false;
@@ -188,13 +170,14 @@
 			.filter((f): f is ViewFace => !!f);
 	});
 
-	function armDrag(e: PointerEvent, id: string) {
+	function armDrag(e: PointerEvent, id: string, tabs = false) {
 		if (e.button !== 0) return;
 		if (renamingId || confirmFor) return;
 		if ((e.target as HTMLElement).closest('.icon-btn, .confirm-btn, input')) return;
-		dragArm = { id, x: e.clientX, y: e.clientY };
+		dragArm = { id, x: e.clientX, y: e.clientY, tabs };
 		window.addEventListener('pointermove', onDragMove);
 		window.addEventListener('pointerup', onDragUp);
+		window.addEventListener('pointercancel', dragCleanup);
 		window.addEventListener('keydown', onDragKey, true);
 	}
 
@@ -206,18 +189,22 @@
 			dragOrder = view.faces.map((f) => f.id);
 		}
 		if (!dragOrder) return;
-		const rows = popEl ? Array.from(popEl.querySelectorAll<HTMLElement>('.list > .row')) : [];
+		const { tabs } = dragArm;
+		const rows = tabs
+			? Array.from(pillsEl?.children ?? [])
+			: Array.from(popEl?.querySelectorAll('.list > .row') ?? []);
+		const at = tabs ? e.clientX : e.clientY;
 		const cur = dragOrder.indexOf(dragId);
 		if (cur < 0 || rows.length !== dragOrder.length) return;
 		let next = cur;
 		for (let i = 0; i < rows.length; i++) {
 			const r = rows[i].getBoundingClientRect();
-			const mid = r.top + r.height / 2;
-			if (i < cur && e.clientY < mid) {
+			const mid = tabs ? r.left + r.width / 2 : r.top + r.height / 2;
+			if (i < cur && at < mid) {
 				next = i;
 				break;
 			}
-			if (i > cur && e.clientY > mid) next = i;
+			if (i > cur && at > mid) next = i;
 		}
 		if (next !== cur) {
 			const order = [...dragOrder];
@@ -254,10 +241,15 @@
 		dragOrder = null;
 		window.removeEventListener('pointermove', onDragMove);
 		window.removeEventListener('pointerup', onDragUp);
+		window.removeEventListener('pointercancel', dragCleanup);
 		window.removeEventListener('keydown', onDragKey, true);
 	}
 
-	function startRename(f: ViewFace) {
+	async function startRename(f: ViewFace) {
+		if (!pills && !open) {
+			show(switchEl);
+			await tick();
+		}
 		renamingId = f.id;
 		renameDraft = f.label;
 		queueMicrotask(() => {
@@ -267,31 +259,54 @@
 	}
 
 	function commitRename(f: ViewFace) {
+		if (renamingId !== f.id) return;
 		const next = renameDraft.trim();
 		renamingId = null;
 		f.name = next;
 	}
 
-	let quickEl: HTMLButtonElement | null = $state(null);
-	let quickOpen = $state(false);
-	const quickable = $derived(
-		view.fields.filter(
-			(f: ViewField) => f.type === 'tags' || f.type === 'select' || f.type === 'boolean'
-		)
-	);
-	const quickId = $derived((target.config.quick_filter ?? null) as string | null);
-	const quickLabel = $derived.by(() => {
-		const f = quickId ? view.fields.find((ff) => ff.id === quickId) : null;
-		return f ? fieldLabel(f) : 'Hidden';
-	});
-	const quickItems = $derived.by((): MenuEntry[] => [
-		{ value: '', label: 'Hidden', icon: EyeOff },
-		...fieldMenuEntries(quickable)
-	]);
-	function setQuick(id: string) {
-		target.config.quick_filter = id || undefined;
-		view.state.quick_value = null;
-		quickOpen = false;
+	const faceMenu = (f: ViewFace) => (): CtxEntry[] => [
+		{ label: 'Rename', icon: Pencil, action: () => void startRename(f) },
+		{ label: 'Duplicate', icon: Copy, action: () => duplicateFace(f.id) },
+		{
+			label: 'Options',
+			icon: SlidersHorizontal,
+			action: () => {
+				view.state.active_face_id = f.id;
+				onOptions?.();
+			}
+		},
+		{ divider: true },
+		{
+			label: 'Add face',
+			icon: Plus,
+			children: ADD_FACE_ITEMS.map((i) => ({
+				label: i.label,
+				icon: i.icon,
+				action: () => addFaceOfType(i.value)
+			}))
+		},
+		...(view.faces.length > 1
+			? [
+					{
+						label: 'Delete',
+						icon: Trash2,
+						danger: true,
+						action: () => deleteFace(f.id)
+					}
+				]
+			: [])
+	];
+
+	function onRenameKey(e: KeyboardEvent, f: ViewFace) {
+		e.stopPropagation();
+		if (e.key === 'Enter') {
+			e.preventDefault();
+			commitRename(f);
+		} else if (e.key === 'Escape') {
+			e.preventDefault();
+			renamingId = null;
+		}
 	}
 
 	function position() {
@@ -315,15 +330,7 @@
 	}
 
 	function anyFlyoutOpen(): boolean {
-		return (
-			addFaceOpen ||
-			sectionsOpen ||
-			quickOpen ||
-			bodyOpen ||
-			dateFieldOpen ||
-			!!renamingId ||
-			!!confirmFor
-		);
+		return addFaceOpen || !!renamingId || !!confirmFor;
 	}
 
 	function navEls(): HTMLElement[] {
@@ -372,9 +379,7 @@
 			untrack(() => {
 				confirmFor = null;
 				renamingId = null;
-				quickOpen = false;
 				addFaceOpen = false;
-				sectionsOpen = false;
 				closeOnSwapLeave = false;
 			});
 			queueMicrotask(() => {
@@ -399,11 +404,72 @@
 	});
 </script>
 
-<button class="face-switch" type="button" bind:this={anchorEl} onclick={() => (open = !open)}>
-	<SwitchIcon size={15} strokeWidth={1.75} />
-	<span>{face.label}</span>
-	<ChevronDown size={13} strokeWidth={2} />
-</button>
+{#if pills}
+	<div class="face-pills" bind:this={pillsEl} bind:clientWidth={pillsW}>
+		{#each displayFaces as f (f.id)}
+			<span class="tab" animate:flip={{ duration: 160 }}>
+				{#if renamingId === f.id && !open}
+					<span class="face-pill on renaming">
+						<span class="ghost">{renameDraft || ' '}</span>
+						<input
+							aria-label="Layout name"
+							spellcheck="false"
+							bind:this={renameInput}
+							bind:value={renameDraft}
+							onblur={() => commitRename(f)}
+							onkeydown={(e) => onRenameKey(e, f)}
+						/>
+					</span>
+				{:else}
+					<button
+						class="face-pill"
+						class:on={f.id === face.id}
+						type="button"
+						aria-pressed={f.id === face.id}
+						class:dragging={dragId === f.id}
+						onpointerdown={(e) => armDrag(e, f.id, true)}
+						onclick={() => {
+							if (!justDragged) view.state.active_face_id = f.id;
+						}}
+						use:ctxMenu={faceMenu(f)}
+					>
+						{f.label}
+					</button>
+				{/if}
+			</span>
+		{/each}
+	</div>
+	<button
+		class="face-pill tune plus"
+		class:on={plusOpen}
+		type="button"
+		title="New face"
+		aria-label="New face"
+		bind:this={plusEl}
+		onclick={() => (plusOpen = !plusOpen)}
+	>
+		<Plus size={15} strokeWidth={1.75} />
+	</button>
+	<Menu
+		bind:open={plusOpen}
+		anchor={plusEl}
+		items={ADD_FACE_ITEMS}
+		onSelect={addFaceOfType}
+		minWidth={150}
+	/>
+{:else}
+	<button
+		class="face-switch"
+		type="button"
+		bind:this={switchEl}
+		onclick={() => show(switchEl)}
+		use:ctxMenu={faceMenu(face)}
+	>
+		<SwitchIcon size={15} strokeWidth={1.75} />
+		<span>{face.label}</span>
+		<ChevronDown size={13} strokeWidth={2} />
+	</button>
+{/if}
 
 {#if open}
 	<div
@@ -432,16 +498,7 @@
 								bind:this={renameInput}
 								bind:value={renameDraft}
 								onblur={() => commitRename(f)}
-								onkeydown={(e) => {
-									e.stopPropagation();
-									if (e.key === 'Enter') {
-										e.preventDefault();
-										commitRename(f);
-									} else if (e.key === 'Escape') {
-										e.preventDefault();
-										renamingId = null;
-									}
-								}}
+								onkeydown={(e) => onRenameKey(e, f)}
 							/>
 						</span>
 					{:else}
@@ -521,140 +578,40 @@
 				anchor={addFaceEl}
 				items={ADD_FACE_ITEMS}
 				onSelect={addFaceOfType}
-				minWidth={150}
+				minWidth={170}
 				placement="right"
 			/>
 		</div>
-
-		<div class="divider edge"></div>
-
-		<div class="face-scope">
-			<SwitchIcon size={13} strokeWidth={2} />
-			<span class="face-scope-name">{face.label}</span>
-			<span class="face-scope-tag">Options</span>
-		</div>
-
-		{#if target.type === 'dashboard'}
-			<button
-				class="action group-toggle"
-				type="button"
-				data-nav
-				data-flyout
-				bind:this={sectionsEl}
-				onclick={() => (sectionsOpen = !sectionsOpen)}
-			>
-				<Rows3 size={14} strokeWidth={1.75} />
-				<span>Sections</span>
-				<span class="trailing">{shownSections.length} of {sectionItems.length}</span>
-				<ChevronRight size={13} strokeWidth={2} />
-			</button>
-		{/if}
-
-		{#if target.type !== 'journal' && target.type !== 'doc'}
-			<button
-				class="action group-toggle"
-				type="button"
-				data-nav
-				data-flyout
-				bind:this={quickEl}
-				onclick={() => (quickOpen = !quickOpen)}
-			>
-				<Funnel size={14} strokeWidth={1.75} />
-				<span>Quick filter</span>
-				<span class="trailing">{quickLabel}</span>
-				<ChevronRight size={13} strokeWidth={2} />
-			</button>
-		{/if}
-
-		{#if face.type === 'journal'}
-			<button
-				class="action group-toggle"
-				type="button"
-				data-nav
-				data-flyout
-				bind:this={bodyEl}
-				onclick={() => (bodyOpen = !bodyOpen)}
-			>
-				<BodyIcon size={14} strokeWidth={1.75} />
-				<span>Day shows</span>
-				<span class="trailing">{bodyLabel}</span>
-				<ChevronRight size={13} strokeWidth={2} />
-			</button>
-
-			<button
-				class="action group-toggle"
-				type="button"
-				data-nav
-				data-flyout
-				bind:this={dateFieldEl}
-				onclick={() => (dateFieldOpen = !dateFieldOpen)}
-			>
-				<CalendarClock size={14} strokeWidth={1.75} />
-				<span>Date field</span>
-				<span class="trailing">{dateFieldLabel}</span>
-				<ChevronRight size={13} strokeWidth={2} />
-			</button>
-
-			<button class="action group-toggle" type="button" data-nav onclick={toggleActivity}>
-				{#if showActivity}
-					<ScanLine size={14} strokeWidth={1.75} />
-				{:else}
-					<ScanBarcode size={14} strokeWidth={1.75} />
-				{/if}
-				<span>Activity timeline</span>
-				<span class="trailing">{showActivity ? 'On' : 'Off'}</span>
-			</button>
-		{/if}
 	</div>
-
-	{#if target.type === 'dashboard'}
-		<Menu
-			bind:open={sectionsOpen}
-			anchor={sectionsEl}
-			items={sectionItems}
-			multiple
-			selectedValues={shownSections}
-			onSelect={toggleSection}
-			minWidth={170}
-			placement="right"
-		/>
-	{/if}
-
-	{#if target.type !== 'journal' && target.type !== 'doc'}
-		<Menu
-			bind:open={quickOpen}
-			anchor={quickEl}
-			items={quickItems}
-			selected={quickId ?? ''}
-			onSelect={setQuick}
-			minWidth={170}
-			placement="right"
-		/>
-	{/if}
-
-	{#if face.type === 'journal'}
-		<Menu
-			bind:open={bodyOpen}
-			anchor={bodyEl}
-			items={BODY_ITEMS}
-			selected={bodyValue}
-			onSelect={setBody}
-			minWidth={150}
-			placement="right"
-		/>
-		<Menu
-			bind:open={dateFieldOpen}
-			anchor={dateFieldEl}
-			items={dateFieldItems}
-			selected={dateFieldKey}
-			onSelect={setDateField}
-			minWidth={160}
-			placement="right"
-		/>
-	{/if}
 {/if}
 
 <style>
+	.face-pill.renaming {
+		display: inline-grid;
+		align-items: center;
+	}
+
+	.renaming .ghost,
+	.renaming input {
+		grid-area: 1 / 1;
+		font: inherit;
+		white-space: pre;
+	}
+
+	.renaming .ghost {
+		visibility: hidden;
+	}
+
+	.renaming input {
+		width: 0;
+		min-width: 100%;
+		padding: 0;
+		border: none;
+		outline: none;
+		background: transparent;
+		color: inherit;
+	}
+
 	.face-switch {
 		display: inline-flex;
 		align-items: center;
@@ -685,6 +642,55 @@
 		color: var(--color-ui-muted);
 	}
 
+	.face-pills {
+		display: flex;
+		gap: 2px;
+		min-width: 0;
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+
+	.face-pill {
+		display: inline-flex;
+		align-items: center;
+		flex-shrink: 0;
+		height: 28px;
+		padding: 0 12px;
+		border: none;
+		border-radius: 999px;
+		background: transparent;
+		color: var(--color-ui-muted);
+		font-family: var(--font-ui);
+		font-size: 13px;
+		cursor: pointer;
+	}
+
+	.face-pill:hover {
+		color: var(--color-text-primary);
+	}
+
+	.tab {
+		display: flex;
+		flex-shrink: 0;
+	}
+
+	.face-pill.dragging {
+		background: var(--chip-bg-hover);
+		color: var(--color-text-primary);
+		cursor: grabbing;
+	}
+
+	.face-pill.on {
+		background: var(--chip-bg-hover);
+		color: var(--color-text-primary);
+	}
+
+	.face-pill.tune {
+		justify-content: center;
+		width: 28px;
+		padding: 0;
+	}
+
 	.pop {
 		position: fixed;
 		z-index: 1000;
@@ -704,41 +710,6 @@
 		font-weight: 500;
 		color: var(--color-ui-muted);
 		padding: 4px 8px 6px;
-	}
-
-	.face-scope {
-		display: flex;
-		align-items: center;
-		gap: 7px;
-		margin: 7px 2px;
-		padding: 5px 9px;
-		background: var(--chip-bg);
-		border-radius: 6px;
-	}
-
-	.face-scope :global(svg) {
-		flex-shrink: 0;
-		color: var(--color-ui-muted);
-	}
-
-	.face-scope-name {
-		font-size: 11px;
-		font-weight: 600;
-		letter-spacing: 0.02em;
-		color: var(--color-ui-muted);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.face-scope-tag {
-		margin-left: auto;
-		flex-shrink: 0;
-		font-size: 10px;
-		font-weight: 600;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
-		color: var(--color-ui-dulled);
 	}
 
 	.list {
@@ -904,23 +875,14 @@
 		background: var(--error-a18);
 	}
 
-	.divider {
-		height: 1px;
-		margin: 4px 6px;
-		background: var(--color-border);
-	}
-
 	/* Edge-to-edge divider between major sections (bleeds past the pop's padding) */
-	.divider.edge {
-		margin: 6px -4px;
-	}
-
 	.action {
 		display: flex;
 		align-items: center;
 		gap: 8px;
 		width: 100%;
-		padding: 6px 8px;
+		height: 30px;
+		padding: 0 8px;
 		border: 0;
 		background: transparent;
 		border-radius: 5px;
@@ -953,7 +915,6 @@
 		color: var(--color-ui-muted);
 	}
 
-	.group-toggle span:first-of-type,
 	.add-face span:first-of-type {
 		flex: 1;
 	}
@@ -964,10 +925,5 @@
 
 	.add-face:hover {
 		color: var(--color-text-primary);
-	}
-
-	.trailing {
-		font-size: 12px;
-		color: var(--color-ui-muted);
 	}
 </style>

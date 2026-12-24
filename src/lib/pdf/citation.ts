@@ -114,7 +114,7 @@ function openPdf(
 	const others = (editor.session?.editors ?? []).filter((e) => e !== editor);
 	const shown = others.map((e) => e.focusedTab).find(holds);
 	if (shown) return void Object.assign(shown.state, state);
-	const beside = editor.tabs.some(holds) ? undefined : others.find((e) => e.tabs.some(holds));
+	const beside = editor.strip.some(holds) ? undefined : others.find((e) => e.strip.some(holds));
 	(beside ?? editor).openDoc(doc, state);
 }
 

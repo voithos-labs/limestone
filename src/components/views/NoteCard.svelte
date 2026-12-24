@@ -5,7 +5,7 @@
 </script>
 
 <script lang="ts">
-	import { Check, PanelRight } from '@lucide/svelte';
+	import { Bookmark, Check, Cloud, PanelRight } from '@lucide/svelte';
 	import { openHow } from '#lib/views/FaceRows.svelte.js';
 	import { startMove, endMove } from '#lib/views/move.svelte.js';
 	import type { MemberRow, ViewField } from '#lib/models/View.svelte.js';
@@ -18,9 +18,11 @@
 	import { highlightTitle, highlightSnippet } from '#lib/util/dom.js';
 	import RowChips from './RowChips.svelte';
 	import PdfIcon from '../ui/PdfIcon.svelte';
+	import Avatar from '../ui/Avatar.svelte';
+	import SharedMark from '../ui/SharedMark.svelte';
 	import type RowEditors from './editors/RowEditors.svelte';
-	import { nameGuard } from '#lib/util/paths.js';
-	import { selectionIn, restoreSelection } from '#lib/util/dom.js';
+	import { isBuiltinUnit } from '#lib/models/View.svelte.js';
+	import { formatDateCompact, isStampTitle } from '#lib/views/dateFormat.js';
 
 	// A note as a card: the list row folded onto three lines. Same lanes, same chips, same two
 	// modes, so a grid and a board read like the list they sit next to
@@ -36,11 +38,18 @@
 		body = 'fixed',
 		onOpen,
 		moveable = false,
+		quiet = false,
+		tagged = true,
+		place = null,
+		person = null,
+		chip = '',
+		project = null,
+		date,
 		onFocus
 	}: {
 		row: MemberRow;
 		rows: FaceRows;
-		editors: RowEditors;
+		editors?: RowEditors;
 		checkField?: ViewField | null;
 		inline?: ViewField[];
 		meta?: ViewField[];
@@ -49,6 +58,13 @@
 		body?: 'fixed' | 'flow' | 'brief' | 'none'; // grid: a fixed window; masonry: as tall as it is; board: a couple of lines, only when there are some
 		onOpen?: (rowId: string, newTab?: boolean | 'side') => void;
 		moveable?: boolean;
+		quiet?: boolean;
+		tagged?: boolean;
+		place?: { label: string; emoji?: string; synced?: string } | null;
+		person?: { seed: string; name: string } | null;
+		chip?: string;
+		project?: { emoji?: string } | null;
+		date?: string | number;
 		onFocus?: () => void;
 	} = $props();
 
@@ -63,56 +79,43 @@
 	const snippet = $derived(hit?.snippet?.trim() ? highlightSnippet(hit.snippet) : '');
 
 	// ── Rename in place ────────────────────────────────────────────────────────
-	let renaming = $state(false);
-	let draft = $state('');
-	let renameRange: [number, number] | null = null;
+	const quietTags = $derived(
+		quiet && tagged
+			? (rows.rowTags[row.id] ?? []).filter(
+					(t) => !(checkField?.unit === t.id || isBuiltinUnit(t.id) || rows.hiddenTags.has(t.slug))
+				)
+			: []
+	);
+	const FOOT_TYPES = ['tags', 'folder', 'created_at', 'updated_at'];
+	const extras = $derived(
+		quiet ? fields.filter((f) => !FOOT_TYPES.includes(f.type) && f.id !== checkField?.id) : []
+	);
+	const untitled = $derived(
+		quiet &&
+			!(checkField && member) &&
+			!hit?.match_indices?.length &&
+			isStampTitle(row.title) &&
+			!!(preview?.text || preview?.image)
+	);
 
-	function startRename(e: MouseEvent) {
-		if (!editMode) return;
-		e.stopPropagation();
-		renameRange = selectionIn(e.currentTarget as HTMLElement, row.title);
-		renaming = true;
-		draft = row.title;
-	}
-
-	let renameTaken = $state(false);
-	let renameToken = 0;
-	$effect(() => {
-		const draftNow = draft;
-		const target = renaming ? row : null;
-		const token = ++renameToken;
-		renameTaken = false;
-		if (!target || !draftNow.trim()) return;
-		const timer = setTimeout(async () => {
-			const taken = await rows.renameTaken(target, draftNow);
-			if (token === renameToken) renameTaken = taken;
-		}, 150);
-		return () => clearTimeout(timer);
-	});
-
-	function commitRename() {
-		renaming = false;
-		if (!renameTaken) rows.rename(row.id, draft);
-	}
-
-	function onRenameKey(e: KeyboardEvent) {
-		e.stopPropagation();
-		if (e.key === 'Enter') {
-			e.preventDefault();
-			(e.currentTarget as HTMLTextAreaElement).blur();
-		} else if (e.key === 'Escape') renaming = false;
-	}
-
-	function renameFocus(node: HTMLTextAreaElement) {
-		restoreSelection(node, renameRange);
-	}
-
+	const sharing = $derived(quiet && !person && !project ? rows.sharing(row) : null);
+	const footed = $derived(
+		!!place ||
+			!!person ||
+			quietTags.length > 0 ||
+			date !== undefined ||
+			row.document_type === 'pdf' ||
+			(!!sharing && untitled)
+	);
 	const imgOk = $derived(!!preview?.image && !failedImages.has(preview.image));
 </script>
 
 <div
 	class="card"
 	class:done
+	class:quiet
+	class:untitled
+	class:project={!!project}
 	class:editable={editMode}
 	role="listitem"
 	data-id={row.id}
@@ -126,7 +129,7 @@
 	onauxclick={(e) => {
 		if (e.button === 1) onOpen?.(row.id, true);
 	}}
-	oncontextmenu={(e) => editors.menu(e, row.id)}
+	oncontextmenu={(e) => editors?.menu(e, row.id)}
 	onfocus={onFocus}
 >
 	<div class="head">
@@ -140,7 +143,7 @@
 				title={sv}
 				onclick={(e) => {
 					e.stopPropagation();
-					editors.edit(row, checkField, e.currentTarget as HTMLElement);
+					editors?.edit(row, checkField, e.currentTarget as HTMLElement);
 				}}
 			>
 				<StatusIcon
@@ -165,7 +168,7 @@
 			>
 				<span class="box"><Check size={11} strokeWidth={3} /></span>
 			</button>
-		{:else if checkField}
+		{:else if checkField && !quiet}
 			<span
 				class="check inert"
 				title={member ? "This folder doesn't store metadata in its files" : 'Not a todo'}
@@ -173,39 +176,34 @@
 				<span class="box"></span>
 			</span>
 		{/if}
-		{#if renaming}
-			<span class="name rename-wrap" role="presentation" onclick={(e) => e.stopPropagation()}>
-				<span class="rename-ghost">{draft || ' '}</span>
-				<textarea
-					class="rename"
-					class:invalid={renameTaken}
-					title={renameTaken ? 'A note with this name is already in this folder.' : undefined}
-					rows="1"
-					bind:value={draft}
-					use:renameFocus
-					use:nameGuard
-					onblur={commitRename}
-					onkeydown={onRenameKey}
-					spellcheck="false"></textarea>
-			</span>
-		{:else}
-			<span class="name" class:editable={editMode} role="presentation" onclick={startRename}>
-				{@html highlightTitle(row.title || 'untitled', hit?.match_indices ?? [])}
+		{#if project}
+			<span class="project-icon">
+				{#if project.emoji}{project.emoji}{:else}<Bookmark size={15} strokeWidth={1.75} />{/if}
 			</span>
 		{/if}
-		<button
-			class="card-btn"
-			type="button"
-			tabindex="-1"
-			aria-label="Open to the side"
-			title="Open to the side"
-			onclick={(e) => {
-				e.stopPropagation();
-				onOpen?.(row.id, 'side');
-			}}
-		>
-			<PanelRight size={14} strokeWidth={1.75} />
-		</button>
+		<span class="name">
+			{#if !untitled}
+				<span class="name-text">
+					{@html highlightTitle(row.title || 'untitled', hit?.match_indices ?? [])}
+				</span>
+			{/if}
+		</span>
+		{#if sharing && !footed}
+			<span class="head-shared"><SharedMark {sharing} /></span>
+		{/if}
+		{#if !project}<button
+				class="card-btn"
+				type="button"
+				tabindex="-1"
+				aria-label="Open to the side"
+				title="Open to the side"
+				onclick={(e) => {
+					e.stopPropagation();
+					onOpen?.(row.id, 'side');
+				}}
+			>
+				<PanelRight size={14} strokeWidth={1.75} />
+			</button>{/if}
 	</div>
 
 	{#if body === 'fixed' || (body !== 'none' && (snippet || preview?.text || (preview?.image && imgOk)))}
@@ -218,6 +216,9 @@
 					draggable="false"
 					onerror={() => preview?.image && failedImages.add(preview.image)}
 				/>
+				{#if untitled && preview.text}
+					<p class="text">{preview.text}</p>
+				{/if}
 			{:else if snippet}
 				<p class="text">{@html snippet}</p>
 			{:else if preview?.text}
@@ -228,7 +229,7 @@
 		</div>
 	{/if}
 
-	{#if editMode && fields.length}
+	{#if editMode && !quiet && fields.length}
 		<div class="empties">
 			<RowChips
 				{row}
@@ -237,13 +238,51 @@
 				{editMode}
 				compact
 				pick="empty"
-				onEdit={(r, f, a) => editors.edit(r, f, a)}
-				onTags={(r, a) => editors.tags(r, a)}
+				onEdit={(r, f, a) => editors?.edit(r, f, a)}
+				onTags={(r, a) => editors?.tags(r, a)}
 			/>
 		</div>
 	{/if}
 
-	{#if fields.length || row.document_type === 'pdf'}
+	{#if extras.length}
+		<div class="empties">
+			<RowChips
+				{row}
+				fields={extras}
+				{rows}
+				{editMode}
+				compact
+				pick="filled"
+				onEdit={(r, f, a) => editors?.edit(r, f, a)}
+				onTags={(r, a) => editors?.tags(r, a)}
+			/>
+		</div>
+	{/if}
+
+	{#if quiet && footed}
+		<div class="quiet-foot">
+			{#if row.document_type === 'pdf'}
+				<span class="quiet-pdf" title="PDF"><PdfIcon size={14} /></span>
+			{/if}
+			{#if person}<Avatar seed={person.seed} name={person.name} size={18} />{/if}
+			<span class="quiet-where">
+				{#if person}<span>{person.name}</span>{/if}
+				{#if place}
+					<span>
+						{#if place.emoji}<span class="quiet-emoji">
+								{place.emoji}
+							</span>{/if}{place.label}{#if place.synced && !sharing}
+							<span class="cloud" title={`Synced in ${place.synced}`}><Cloud size={12} /></span>
+						{/if}
+					</span>
+				{/if}
+				{#each quietTags as t (t.id)}<span># {t.slug}</span>{/each}
+			</span>
+			{#if sharing}<SharedMark {sharing} />{/if}
+			{#if chip}<span class="quiet-chip">{chip}</span>{/if}
+			{#if date !== undefined}<span class="quiet-date">{formatDateCompact(date)}</span>{/if}
+		</div>
+	{:else if !quiet && (fields.length || row.document_type === 'pdf')}
 		<div class="foot-row">
 			<div class="foot">
 				<RowChips
@@ -253,8 +292,8 @@
 					{editMode}
 					compact
 					pick="filled"
-					onEdit={(r, f, a) => editors.edit(r, f, a)}
-					onTags={(r, a) => editors.tags(r, a)}
+					onEdit={(r, f, a) => editors?.edit(r, f, a)}
+					onTags={(r, a) => editors?.tags(r, a)}
 				/>
 			</div>
 			{#if row.document_type === 'pdf'}
@@ -288,6 +327,159 @@
 	.card:focus-visible {
 		outline: none;
 		background: var(--chip-bg-hover);
+	}
+
+	.card.quiet {
+		gap: 6px;
+		padding: 15px 16px 13px;
+		border-radius: 8px;
+		background: var(--quiet-card-bg, transparent);
+		box-shadow: var(--quiet-card-shadow, inset 0 0 0 1px var(--color-border));
+	}
+
+	.card.quiet:hover,
+	.card.quiet:focus-within,
+	.card.quiet:focus-visible {
+		background: linear-gradient(var(--chip-bg), var(--chip-bg)), var(--quiet-card-bg, transparent);
+	}
+
+	.card.quiet.project {
+		background: var(--chip-bg);
+		box-shadow: none;
+	}
+
+	.card.quiet.project:hover,
+	.card.quiet.project:focus-visible {
+		background: var(--chip-bg-hover);
+	}
+
+	.card.quiet.project .text {
+		color: var(--color-ui-muted);
+	}
+
+	.project-icon {
+		display: inline-flex;
+		align-items: center;
+		flex-shrink: 0;
+		height: 20px;
+		font-size: 14px;
+		color: var(--color-ui-muted);
+	}
+
+	.quiet-chip {
+		flex-shrink: 0;
+		padding: 1px 8px;
+		border-radius: 999px;
+		background: var(--chip-bg-hover);
+		font-size: 11.5px;
+	}
+
+	.quiet .head {
+		min-height: 0;
+	}
+
+	.quiet.untitled .head {
+		display: contents;
+	}
+
+	.quiet.untitled .name {
+		display: none;
+	}
+
+	.quiet .name {
+		font-size: 15px;
+		font-weight: 400;
+		color: var(--color-text-secondary);
+	}
+
+	.quiet .name-text {
+		display: block;
+	}
+
+	.quiet:not(.done, .project) .name-text::first-letter {
+		text-decoration: underline;
+		text-decoration-thickness: 1px;
+		text-underline-offset: 3px;
+	}
+
+	.quiet .text {
+		font-size: 13px;
+		line-height: 1.55;
+		color: var(--color-text-secondary);
+		white-space: pre-line;
+	}
+
+	.quiet .body:not(.flow, .brief) {
+		height: 81px;
+	}
+
+	.quiet .body:not(.flow, .brief) .text {
+		-webkit-line-clamp: 4;
+		line-clamp: 4;
+	}
+
+	.quiet .image + .text {
+		margin-top: 10px;
+	}
+
+	.quiet .body.flow .text {
+		-webkit-line-clamp: 8;
+		line-clamp: 8;
+	}
+
+	.quiet .card-btn {
+		position: absolute;
+		top: 10px;
+		right: 10px;
+		width: 24px;
+		height: 24px;
+		margin: 0;
+		background: var(--color-surface);
+	}
+
+	.quiet-foot {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin-top: auto;
+		padding-top: 5px;
+		font-size: 12px;
+		line-height: 16px;
+		color: var(--color-ui-muted);
+	}
+
+	.quiet-where {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+
+	.quiet-where > span + span {
+		margin-left: 8px;
+	}
+
+	.quiet-emoji {
+		margin-right: 5px;
+		font-size: 11px;
+	}
+
+	.cloud {
+		margin-left: 5px;
+	}
+
+	.cloud :global(svg) {
+		vertical-align: -2px;
+	}
+
+	.quiet-pdf {
+		display: flex;
+		flex-shrink: 0;
+	}
+
+	.quiet-date {
+		flex-shrink: 0;
 	}
 
 	.head {
@@ -352,8 +544,6 @@
 		text-decoration-color: var(--color-border);
 	}
 
-	/* the title is only as wide as its text, so a click beside it opens the note instead of
-	   starting a rename */
 	.name {
 		flex: 0 1 auto;
 		min-width: 0;
@@ -368,13 +558,6 @@
 		color: var(--color-text-primary);
 	}
 
-	/* the same slack the list gives its titles: a hit area that runs a little past the text */
-	.name.editable {
-		padding: 6px 12px 6px 0;
-		margin: -6px -12px -6px 0;
-		cursor: text;
-	}
-
 	.name :global(mark),
 	.text :global(mark) {
 		background: var(--search-mark-bg, rgba(255, 200, 0, 0.35));
@@ -382,50 +565,11 @@
 		border-radius: 2px;
 	}
 
-	/* the same box as the editable title, so the swap to an input doesn't move the text */
-	.name.rename-wrap {
-		display: inline-grid;
-		grid-template-columns: minmax(0, max-content);
-		max-width: 100%;
-		padding: 6px 12px 6px 0;
-		margin: -6px -12px -6px 0;
-		cursor: text;
-	}
-
-	.rename-ghost,
-	.rename {
-		grid-area: 1 / 1;
-		font: inherit;
-		font-size: 14px;
-		line-height: 20px;
-		letter-spacing: -0.005em;
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-	}
-
-	.rename-ghost {
-		visibility: hidden;
-		overflow: hidden;
-	}
-
-	.rename.invalid {
-		text-decoration: underline;
-		text-decoration-color: var(--error-fg);
-		text-underline-offset: 3px;
-	}
-
-	.rename {
-		width: 0;
-		min-width: 100%;
-		height: 100%;
-		box-sizing: border-box;
-		border: 0;
-		padding: 0;
-		background: transparent;
-		color: var(--color-text-primary);
-		outline: none;
-		resize: none;
-		overflow: hidden;
+	.head-shared {
+		display: inline-flex;
+		align-items: center;
+		flex-shrink: 0;
+		height: 20px;
 	}
 
 	.card-btn {

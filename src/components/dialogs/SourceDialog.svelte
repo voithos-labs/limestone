@@ -318,7 +318,7 @@
 					{#if mode === 'create'}
 						<div class="option-card">
 							<div class="oc-text">
-								<span class="oc-title">Set as default source</span>
+								<span class="oc-title">Set as home</span>
 								<span class="oc-desc">New notes are created here by default.</span>
 							</div>
 							<Toggle bind:checked={setAsDefault} />

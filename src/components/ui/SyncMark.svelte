@@ -1,19 +1,26 @@
 <script lang="ts">
-	import { CloudCheck, CloudOff, TriangleAlert } from '@lucide/svelte';
+	import { CloudAlert, CloudCheck, CloudOff, HardDrive, TriangleAlert } from '@lucide/svelte';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 
 	let {
 		sourceId,
 		docId,
 		size = 14,
-		text = false
-	}: { sourceId: string; docId?: string; size?: number; text?: boolean } = $props();
+		text = false,
+		cloud = false
+	}: {
+		sourceId: string;
+		docId?: string;
+		size?: number;
+		text?: boolean;
+		cloud?: boolean;
+	} = $props();
 
 	const sync = $derived(cloudStatus.summary(sourceId, docId));
 </script>
 
 {#if sync.kind !== 'none'}
-	<span class="sync-mark" title={text ? undefined : sync.label}>
+	<span class="sync-mark" title={text || cloud ? undefined : sync.label}>
 		{#if sync.kind === 'synced'}
 			<CloudCheck {size} strokeWidth={1.75} />
 		{:else if sync.kind === 'syncing'}
@@ -31,8 +38,12 @@
 				<path d="M5.516 16.07A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 3.501 7.327" />
 				<path class="spin" d="M13 15v6" />
 			</svg>
+		{:else if sync.kind === 'attention' && cloud}
+			<CloudAlert {size} strokeWidth={1.75} />
 		{:else if sync.kind === 'attention'}
 			<TriangleAlert {size} strokeWidth={1.75} />
+		{:else if sync.kind === 'local'}
+			<HardDrive {size} strokeWidth={1.75} />
 		{:else}
 			<CloudOff {size} strokeWidth={1.75} />
 		{/if}

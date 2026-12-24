@@ -8,9 +8,15 @@
 		"compact_tabs": true,
 		"compact_doc_header": false,
 		"collapse_pinned_tabs": true,
+		"sidebar": false,
 		"ui_scale_percent": 100,
-		"max_page_width": 1000,
+		"max_page_width": 750,
 		"max_view_width": 1000
+	},
+	"home": {
+		"header": "date",
+		"cover": "",
+		"cover_full": false
 	},
 	"editor": {
 		"mode": "live",

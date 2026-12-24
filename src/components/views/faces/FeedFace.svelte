@@ -1,13 +1,23 @@
 <script lang="ts">
+	import { nameGuard } from '#lib/util/paths.js';
+	import { stampTitle } from '#lib/views/dateFormat.js';
 	import type View from '#lib/models/View.svelte.js';
 	import type { FilterNode, MemberRow, ViewFace } from '#lib/models/View.svelte.js';
 	import type EditorState from '#lib/models/EditorState.svelte.js';
 	import type { SettingsState } from '#lib/models/Settings.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
-	import { FaceRows } from '#lib/views/FaceRows.svelte.js';
-	import FeedCard from '../FeedCard.svelte';
+	import { FaceRows, RowPlaces, cardDate } from '#lib/views/FaceRows.svelte.js';
+	import FeedCard, { scrollerOf } from '../FeedCard.svelte';
+	import { isStatusField, TODO_DONE } from '#lib/models/View.svelte.js';
+	import {
+		checkDone,
+		statefulValue,
+		statusOf,
+		statusColor,
+		tagClass
+	} from '#lib/views/fieldValue.js';
 	import Doc, { type AnyDoc } from '#lib/models/Doc.js';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 
 	let {
 		view,
@@ -15,25 +25,59 @@
 		editor,
 		settings,
 		onOpenRow,
-		scope = null
+		onActive,
+		scope = null,
+		composer = true,
+		moveable = false
 	}: {
 		view: View;
 		face: ViewFace;
 		editor: EditorState;
 		settings: SettingsState;
 		onOpenRow?: (rowId: string, newTab?: boolean | 'side') => void;
+		onActive?: (id: string | null) => void;
 		scope?: FilterNode | null;
+		composer?: boolean;
+		moveable?: boolean;
 	} = $props();
+
+	const colorField = $derived.by(() => {
+		const id = (face.config.color_by ?? null) as string | null;
+		const f = id ? (view.fields.find((f) => f.id === id) ?? null) : null;
+		return f?.type === 'select' ? f : null;
+	});
+
+	function tintOf(row: MemberRow): string {
+		const f = colorField;
+		if (!f) return '';
+		const value = isStatusField(f) ? statusOf(row, f) : statefulValue(row, f);
+		if (!value) return '';
+		const tint = isStatusField(f) ? `tag-c${statusColor(f, value)}` : tagClass(f, value);
+		return tint === 'tag-c0' ? '' : tint;
+	}
 
 	const FIRST = 20;
 	const STEP = 10;
 	let shown = $state(FIRST);
-	const rows = new FaceRows(
+	const rows: FaceRows = new FaceRows(
 		() => view,
 		() => face,
 		() => scope,
 		() => shown
 	);
+	const places = new RowPlaces(() => view, rows);
+	const doneField = $derived(view.fields.find((f) => f.id === TODO_DONE) ?? null);
+
+	function autoMore(node: HTMLElement) {
+		const io = new IntersectionObserver(
+			([entry]) => {
+				if (entry.isIntersecting) showMore();
+			},
+			{ root: scrollerOf(node), rootMargin: '1600px 0px' }
+		);
+		io.observe(node);
+		return { destroy: () => io.disconnect() };
+	}
 
 	function showMore() {
 		shown += STEP;
@@ -41,6 +85,10 @@
 	}
 
 	let activeId: string | null = $state(null);
+	function setActive(id: string | null) {
+		activeId = id;
+		onActive?.(id);
+	}
 
 	const WARM = 6;
 	const warm = new Map<string, Promise<AnyDoc>>();
@@ -55,6 +103,20 @@
 		return p;
 	}
 
+	const REVEAL_MS = 400;
+	let ready = $state(false);
+	const settled = new Set<string>();
+	function settle(id: string) {
+		if (ready) return;
+		settled.add(id);
+		if (cards.slice(0, WARM).every((r) => settled.has(r.id))) ready = true;
+	}
+	$effect(() => {
+		if (ready || !cards.length) return;
+		const timer = setTimeout(() => (ready = true), REVEAL_MS);
+		return () => clearTimeout(timer);
+	});
+
 	let order: string[] = [];
 	let cards: MemberRow[] = $state([]);
 	let pinTop: string | null = $state(null);
@@ -63,6 +125,8 @@
 		const loaded = rows.rows;
 		const pin = pinTop;
 		const byId = new Map(loaded.map((r) => [r.id, r]));
+		const editing = untrack(() => cards.find((r) => r.id === activeId));
+		if (editing && !byId.has(editing.id)) byId.set(editing.id, editing);
 		let next = order.filter((id) => byId.has(id));
 		const placed = new Set(next);
 		let after = -1;
@@ -111,14 +175,9 @@
 	const makesTodo = $derived(rows.createCtx.tagGroupIds.includes('tag:todo'));
 	let saving = $state(false);
 	let draft = $state('');
+	let draftTitle = $state('');
+	const drafting = $derived(!!draft.trim() || !!draftTitle.trim());
 	let draftEl: HTMLTextAreaElement | null = $state(null);
-	let fresh: string | null = $state(null);
-
-	function stampTitle(): string {
-		const d = new Date();
-		const two = (n: number) => String(n).padStart(2, '0');
-		return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}`;
-	}
 
 	function fitDraft() {
 		if (!draftEl) return;
@@ -128,23 +187,23 @@
 
 	function discardDraft() {
 		draft = '';
-		draftEl?.blur();
+		draftTitle = '';
+		(document.activeElement as HTMLElement | null)?.blur();
 		requestAnimationFrame(fitDraft);
 	}
 
 	async function saveDraft() {
 		const text = draft.trim();
-		if (saving || !text) return;
+		if (saving || !drafting) return;
 		saving = true;
 		try {
-			const id = await rows.create(stampTitle(), {}, [], text);
+			const id = await rows.create(draftTitle.trim() || stampTitle(), {}, [], text);
 			if (!id) return;
 			draft = '';
+			draftTitle = '';
 			requestAnimationFrame(fitDraft);
 			if (!rows.rows.some((r) => r.id === id)) return;
-			fresh = id;
 			pinTop = id;
-			activeId = id;
 		} finally {
 			saving = false;
 		}
@@ -157,8 +216,18 @@
 		} else if (e.key === 'Escape') draftEl?.blur();
 	}
 
-	function onKey(e: KeyboardEvent) {
-		if (e.key === 'Escape' && activeId) activeId = null;
+	function onTitleKey(e: KeyboardEvent) {
+		if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+			e.preventDefault();
+			void saveDraft();
+		} else if (e.key === 'Enter' || e.key === 'ArrowDown') {
+			e.preventDefault();
+			draftEl?.focus();
+		} else if (e.key === 'Escape') (e.currentTarget as HTMLElement).blur();
+	}
+
+	export function reload() {
+		void rows.load(true);
 	}
 </script>
 
@@ -166,31 +235,54 @@
 	<p class="error">{rows.error}</p>
 {/if}
 
-<div class="feed-face" onkeydown={onKey} role="presentation">
-	<div class="composer">
-		<textarea
-			bind:this={draftEl}
-			bind:value={draft}
-			placeholder={makesTodo ? 'Write a todo…' : 'Write something…'}
-			readonly={saving}
-			oninput={fitDraft}
-			onkeydown={onDraftKey}></textarea>
-		<div class="draft-foot" class:on={!!draft.trim()} inert={!draft.trim()}>
-			<span class="hint">Ctrl+Enter to save</span>
-			<button class="quiet" type="button" onclick={discardDraft}>Discard</button>
-			<button class="save" type="button" disabled={saving} onclick={saveDraft}>Save</button>
+<div class="feed-face" class:waiting={!ready && cards.length > 0}>
+	{#if composer && (!rows.query || drafting)}
+		<div class="composer">
+			<input
+				class="draft-title"
+				type="text"
+				placeholder="Title"
+				spellcheck="false"
+				bind:value={draftTitle}
+				readonly={saving}
+				use:nameGuard
+				onkeydown={onTitleKey}
+			/>
+			<textarea
+				bind:this={draftEl}
+				bind:value={draft}
+				placeholder={makesTodo ? 'Write a todo…' : 'Write something…'}
+				readonly={saving}
+				oninput={fitDraft}
+				onkeydown={onDraftKey}></textarea>
+			<div class="draft-foot" class:on={drafting} inert={!drafting}>
+				<span class="hint">Ctrl+Enter to save</span>
+				<button class="quiet" type="button" onclick={discardDraft}>Discard</button>
+				<button class="save" type="button" disabled={saving} onclick={saveDraft}>Save</button>
+			</div>
 		</div>
-	</div>
+	{/if}
 
 	{#each cards as row, i (row.id)}
 		<FeedCard
 			{row}
+			hit={rows.searchHits[row.id]}
+			tint={tintOf(row)}
+			place={places.of(row)}
+			sharing={rows.sharing(row)}
+			tags={rows.tagSlugsFor(row.id).filter((s) => !rows.hiddenTags.has(s))}
+			date={cardDate(view, face, row)}
+			done={doneField && rows.memberOf(row, doneField) ? checkDone(row, doneField) : null}
+			onToggle={() => doneField && rows.toggle(row, doneField)}
 			warm={warmFor(row.id, i)}
+			{moveable}
 			{editor}
 			{settings}
 			active={activeId === row.id}
-			autofocus={fresh === row.id && activeId === row.id ? 'title' : false}
-			onActivate={() => (activeId = row.id)}
+			onActivate={() => setActive(row.id)}
+			onClose={() => setActive(null)}
+			onChanged={() => rows.load(true)}
+			onSettled={() => settle(row.id)}
 			onOpen={onOpenRow}
 		/>
 	{/each}
@@ -200,7 +292,7 @@
 	{:else if rows.rows.length === 0}
 		<div class="foot">{rows.query ? 'No matches' : 'No documents'}</div>
 	{:else if rows.total > rows.rows.length}
-		<button class="foot more" type="button" onclick={showMore}>
+		<button class="foot more" type="button" use:autoMore onclick={showMore}>
 			{rows.total - rows.rows.length} more
 		</button>
 	{/if}
@@ -214,50 +306,76 @@
 		padding-top: 20px;
 	}
 
+	.waiting > :global(.slot) {
+		opacity: 0;
+	}
+
 	.composer {
 		position: relative;
 		flex-shrink: 0;
 		box-sizing: border-box;
 		width: 100%;
-		max-width: var(--page-max-width, 1200px);
+		max-width: var(--row-width);
 		margin: 0 auto;
-		border-radius: 12px;
-		background: var(--card-bg);
-		box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+		border-radius: 8px;
+		background: transparent;
+		box-shadow: inset 0 0 0 1px var(--color-border);
+		transition: background 110ms ease;
 	}
 
-	:global(:root[data-theme-type='light']) .composer {
-		background: rgba(0, 0, 0, 0.025);
-		box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.07);
+	.composer:hover,
+	.composer:focus-within {
+		background: var(--chip-bg);
 	}
 
 	.composer textarea {
 		display: block;
 		box-sizing: border-box;
 		width: 100%;
-		min-height: 110px;
-		padding: 21px 24px 52px;
+		min-height: 96px;
+		padding: 6px 16px 48px;
 		border: none;
-		border-radius: 12px;
+		border-radius: 8px;
 		outline: none;
 		background: transparent;
 		resize: none;
 		overflow: hidden;
 		font-family: var(--font-ui);
-		font-size: 15px;
-		line-height: 1.5;
-		color: var(--color-text-primary);
+		font-size: 13px;
+		line-height: 1.55;
+		color: var(--color-text-secondary);
 	}
 
 	.composer textarea::placeholder {
 		color: var(--color-ui-muted);
 	}
 
+	.draft-title::placeholder {
+		font-style: italic;
+		color: var(--color-ui-muted);
+	}
+
+	.draft-title {
+		display: block;
+		box-sizing: border-box;
+		width: 100%;
+		position: relative;
+		padding: 15px 16px 0;
+		border: none;
+		outline: none;
+		background: transparent;
+		font-family: var(--font-ui);
+		font-size: 15px;
+		font-weight: 400;
+		line-height: 20px;
+		color: var(--color-text-secondary);
+	}
+
 	.draft-foot {
 		position: absolute;
 		right: 12px;
 		bottom: 12px;
-		left: 24px;
+		left: 16px;
 		display: flex;
 		align-items: center;
 		gap: 8px;

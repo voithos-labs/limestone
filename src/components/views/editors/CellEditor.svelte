@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { ViewField } from '#lib/models/View.svelte.js';
 	import SelectOptionEditor from './SelectOptionEditor.svelte';
+	import PersonEditor from './PersonEditor.svelte';
 	import FolderValueEditor from './FolderValueEditor.svelte';
 	import FilterValueEditor from '../FilterValueEditor.svelte';
 
@@ -10,6 +11,8 @@
 		field,
 		value,
 		sourceId,
+		relPath,
+		docId,
 		title,
 		onChange,
 		onRenameOption
@@ -19,6 +22,8 @@
 		field: ViewField;
 		value: unknown;
 		sourceId?: string;
+		relPath?: string;
+		docId?: string;
 		title?: string;
 		onChange: (value: unknown, folderDir?: string) => void;
 		onRenameOption?: (oldValue: string, newValue: string) => void;
@@ -39,6 +44,8 @@
 		onChange={(v) => onChange(v)}
 		onRenameOption={(oldV, newV) => onRenameOption?.(oldV, newV)}
 	/>
+{:else if field.type === 'person'}
+	<PersonEditor bind:open {anchor} {field} {value} {sourceId} {relPath} {docId} {onChange} />
 {:else if field.type === 'folder'}
 	<FolderValueEditor
 		bind:open

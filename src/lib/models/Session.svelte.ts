@@ -182,6 +182,35 @@ class Session {
 		return session;
 	}
 
+	get railed(): boolean {
+		return this.settings.get<boolean>('appearance.sidebar') ?? false;
+	}
+
+	settlePlaces() {
+		const left = this.editors[0];
+		for (const tab of left.tabs) {
+			const { origin } = tab;
+			if (tab.place && origin.type === 'view' && origin.view.temporary) tab.place = null;
+		}
+		for (const editor of this.editors) {
+			for (const tab of editor.strip) {
+				const place = tab.detail ? null : TabState.placeOf(tab.content);
+				if (!place) continue;
+				const focused = editor.focusedTab === tab;
+				const held = left.tabs.find((t) => t.place === place);
+				if (held || editor !== left) editor.closeTab(tab.id, false);
+				if (!held) {
+					tab.place = place;
+					tab.pinned = false;
+					if (editor !== left) left.tabs.push(tab);
+				}
+				if (!focused) continue;
+				this.activate(left, true);
+				left.focusTab({ kind: 'tab', id: (held ?? tab).id });
+			}
+		}
+	}
+
 	get active(): EditorState {
 		return this.editors.find((e) => e === this.current) ?? this.editors[0];
 	}

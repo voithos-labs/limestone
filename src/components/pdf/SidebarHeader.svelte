@@ -433,9 +433,9 @@
 				{#if project?.emoji}
 					<span class="loc-emoji">{project.emoji}</span>
 				{:else if project}
-					<Bookmark size={12} />
+					<Bookmark size={14} strokeWidth={1.75} />
 				{:else}
-					<FolderInput size={12} />
+					<FolderInput size={14} strokeWidth={1.75} />
 				{/if}
 				<span class="loc-part src">{project?.slug ?? srcName}</span>
 				{#each locParts as part}
@@ -454,7 +454,7 @@
 				{#each chipTags as t (t.id)}
 					{@const Icon = tagIcon(t.id)}
 					<span class="tag">
-						<Icon size={11} />{t.slug}
+						<Icon size={12} strokeWidth={1.75} />{t.slug}
 						<button
 							class="tag-x"
 							type="button"
@@ -470,12 +470,11 @@
 					</span>
 				{/each}
 				{#if !chipTags.length}
-					<span class="add-tags"><Plus size={11} />tag</span>
+					<span class="add-tags"><Plus size={14} strokeWidth={1.75} />Tag</span>
 				{/if}
 			</span>
 			{#if isTodo && propsOpen}
-				<span class="sep"></span>
-				<TodoCard {handle} version={tagsSaved} onRemove={removeTodo} />
+				<TodoCard {handle} version={tagsSaved} onRemove={removeTodo} soft />
 			{/if}
 		</div>
 		{#if extra}
@@ -511,7 +510,15 @@
 			<EllipsisVertical size={15} strokeWidth={1.75} />
 		</button>
 	</div>
-	<DocProperties {handle} open={propsOpen} onCount={(n) => (propCount = n)} />
+	<div class="props" class:shown={propsOpen && propCount > 0}>
+		<DocProperties
+			{handle}
+			open={propsOpen}
+			inline
+			place={project?.unit}
+			onCount={(n) => (propCount = n)}
+		/>
+	</div>
 </div>
 
 <Menu
@@ -661,22 +668,25 @@
 	.loc-chip {
 		display: inline-flex;
 		align-items: center;
-		gap: 4px;
+		gap: 6px;
 		max-width: 100%;
 		height: 24px;
 		padding: 0 8px;
 		border: none;
 		border-radius: 6px;
-		background: var(--chip-bg);
+		background: transparent;
 		color: var(--color-ui-muted);
 		font-family: var(--font-ui);
-		font-size: 12px;
+		font-size: 13px;
 		white-space: nowrap;
 		cursor: pointer;
-		transition: color 120ms ease;
+		transition:
+			background-color 120ms ease,
+			color 120ms ease;
 	}
 
 	.loc-chip:hover {
+		background: var(--chip-bg-hover);
 		color: var(--color-text-primary);
 	}
 
@@ -685,7 +695,10 @@
 	}
 
 	.loc-emoji {
-		font-size: 11px;
+		display: inline-flex;
+		justify-content: center;
+		width: 14px;
+		font-size: 12px;
 		line-height: 1;
 	}
 
@@ -706,9 +719,24 @@
 		display: flex;
 		flex: 1 1 auto;
 		align-items: center;
-		gap: 6px;
+		gap: 2px;
 		min-width: 0;
+		margin-left: -8px;
 		overflow: hidden;
+	}
+
+	.props {
+		display: none;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 2px;
+		max-width: 100%;
+		margin-left: -8px;
+		font-size: 13px;
+	}
+
+	.props.shown {
+		display: flex;
 	}
 
 	.meta-row > :global(*) {
@@ -719,7 +747,9 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
+		order: 1;
 		min-width: 0;
+		margin-left: 8px;
 		cursor: pointer;
 	}
 
@@ -727,21 +757,31 @@
 	.add-tags {
 		display: inline-flex;
 		align-items: center;
-		gap: 3px;
-		height: 24px;
-		padding: 0 9px 0 6px;
+		gap: 4px;
+		height: 22px;
+		padding: 0 9px;
 		border-radius: 999px;
 		background: var(--chip-bg);
 		color: var(--color-ui-dulled);
 		font-family: var(--font-ui);
-		font-size: 11px;
+		font-size: 12px;
 		transition:
 			background-color 120ms ease,
 			color 120ms ease;
 	}
 
 	.add-tags {
-		color: var(--color-ui-muted);
+		gap: 6px;
+		height: 24px;
+		margin-left: -8px;
+		padding: 0 8px;
+		border-radius: 6px;
+		background: transparent;
+		font-size: 13px;
+	}
+
+	.tags-chip:hover .add-tags {
+		color: var(--color-text-primary);
 	}
 
 	.tag :global(svg) {

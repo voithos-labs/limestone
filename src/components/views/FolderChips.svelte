@@ -14,14 +14,24 @@
 		Trash2,
 		SquareArrowOutUpRight
 	} from '@lucide/svelte';
-	import Folder, { folderIdPath, folderIdSource } from '#lib/models/Folder.js';
+	import Folder, { folderId, folderIdPath, folderIdSource } from '#lib/models/Folder.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import { getSource } from '#lib/models/Source.js';
-	import View, { listSavedViewJSON, saveViewJSON, type CoverArt } from '#lib/models/View.svelte.js';
+	import View, {
+		dirOf,
+		listSavedViewJSON,
+		saveViewJSON,
+		type CoverArt
+	} from '#lib/models/View.svelte.js';
 	import { history } from '#lib/views/FaceRows.svelte.js';
 	import { contextMenu, ctxMenu, type CtxEntry } from '#lib/overlays.svelte.js';
 	import { folderNameProblem, nameGuard } from '#lib/util/paths.js';
 	import { mark } from '#lib/overlays.svelte.js';
+	import { hashColor } from '#lib/views/fieldValue.js';
+	import { portal } from '#lib/util/dom.js';
+	import MoveDialog from '../dialogs/MoveDialog.svelte';
+	import SharedMark from '../ui/SharedMark.svelte';
+	import type { Snippet } from 'svelte';
 	import { revealItemInDir } from '@tauri-apps/plugin-opener';
 	import {
 		startMove,
@@ -48,7 +58,10 @@
 		onHidden,
 		selected = $bindable(null),
 		owner,
-		cards = false
+		within,
+		cards = false,
+		list = false,
+		detail
 	}: {
 		folders: F[];
 		projects?: Map<string, { emoji: string; cover?: CoverArt }>;
@@ -62,12 +75,28 @@
 		onHidden?: (n: number) => void; // how many chips the cap is hiding
 		selected?: string | null;
 		owner?: string;
+		within?: string | null;
 		cards?: boolean;
+		list?: boolean;
+		detail?: Snippet<[F]>;
 	} = $props();
+
+	const oneClick = $derived(list || !!detail);
 
 	function isRoot(id: string): boolean {
 		const path = folderIdPath(id);
 		return path === '' || cloudStatus.shareRoot(folderIdSource(id), path);
+	}
+
+	function sharingOf(f: F) {
+		const sourceId = folderIdSource(f.id);
+		const inside = within?.startsWith('folder:') && folderIdSource(within) === sourceId;
+		return cloudStatus.sharing(
+			sourceId,
+			`${folderIdPath(f.id)}/`,
+			undefined,
+			inside ? folderIdPath(within!) : null
+		);
 	}
 
 	function onWindowPointerDown(e: PointerEvent) {
@@ -106,9 +135,23 @@
 		e.preventDefault();
 		const p = readMove(e);
 		if (p && canMoveInto(f.id, p))
-			moveInto(f.id, p).then((moved) => {
+			moveInto(f.id, p, undefined, { owner, onChanged }).then((moved) => {
 				if (moved) onChanged?.();
 			});
+	}
+
+	let rootEl: HTMLElement | null = $state(null);
+	let moving: F | null = $state(null);
+	let moveOpen = $state(false);
+
+	function parentOf(id: string): string {
+		return folderId(folderIdSource(id), dirOf(folderIdPath(id)));
+	}
+
+	async function moveTo(target: string) {
+		if (!moving) return;
+		const p = { kind: 'folder' as const, id: moving.id };
+		if (await moveInto(target, p, undefined, { owner, onChanged })) onChanged?.();
 	}
 
 	let renamingId: string | null = $state(null);
@@ -235,6 +278,18 @@
 				: []),
 			{ divider: true },
 			{ label: 'Rename', icon: Pencil, action: () => startRename(f) },
+			...(owner
+				? [
+						{
+							label: 'Move to…',
+							icon: FolderInput,
+							action: () => {
+								moving = f;
+								moveOpen = true;
+							}
+						}
+					]
+				: []),
 			{ label: 'Reveal in file manager', icon: ExternalLink, action: () => reveal(f) },
 			{ divider: true },
 			...(isProject
@@ -287,10 +342,10 @@
 
 <svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeyDown} />
 
-<div class="folders" bind:clientWidth={width}>
+<div class="folders" class:list class:tall={!!detail} bind:clientWidth={width} bind:this={rootEl}>
 	{#each shown as f (f.id)}
 		{@const emoji = projects.get(f.id)?.emoji}
-		{@const cover = cards ? projects.get(f.id)?.cover : undefined}
+		{@const cover = cards || detail ? projects.get(f.id)?.cover : undefined}
 		{@const where = whereOf?.(f) ?? ''}
 		{@const root = isRoot(f.id)}
 		<div
@@ -300,7 +355,7 @@
 			class:over={overId === f.id}
 			class:selected={selected === f.id}
 			role="button"
-			tabindex="-1"
+			tabindex={oneClick ? 0 : -1}
 			draggable={!root && renamingId !== f.id}
 			use:ctxMenu={() => entries(f)}
 			ondragstart={(e) => startMove(e, { kind: 'folder', id: f.id })}
@@ -310,12 +365,18 @@
 				if (overId === f.id) overId = null;
 			}}
 			ondrop={(e) => onDragDrop(e, f)}
-			onclick={() => (selected = f.id)}
-			ondblclick={() => renamingId !== f.id && onOpen(f)}
+			onclick={() => {
+				if (!oneClick) selected = f.id;
+				else if (renamingId !== f.id) onOpen(f);
+			}}
+			ondblclick={() => !oneClick && renamingId !== f.id && onOpen(f)}
 			onkeydown={(e) => {
-				if (e.key === 'Enter') onOpen(f);
+				if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(f);
 			}}
 		>
+			{#if detail && !cover}
+				<span class="cover plain tag-c{hashColor(f.slug)}"></span>
+			{/if}
 			{#if cover}
 				<span
 					class="cover"
@@ -357,6 +418,7 @@
 							{where}
 						</span>{/if}
 				</span>
+				<SharedMark sharing={sharingOf(f)} />
 			{/if}
 			{#if !root}
 				<button
@@ -372,9 +434,22 @@
 					<EllipsisVertical size={14} strokeWidth={1.75} />
 				</button>
 			{/if}
+			{@render detail?.(f)}
 		</div>
 	{/each}
 </div>
+
+{#if moving}
+	<div use:portal={rootEl?.closest<HTMLElement>('.content-area')}>
+		<MoveDialog
+			bind:open={moveOpen}
+			value={parentOf(moving.id)}
+			name={moving.slug}
+			folder={moving.id}
+			onMove={moveTo}
+		/>
+	</div>
+{/if}
 
 <style>
 	.folders {
@@ -404,6 +479,78 @@
 		outline: none;
 	}
 
+	.folders.list {
+		display: flex;
+		flex-direction: column;
+		gap: 0;
+	}
+
+	.list .folder {
+		position: relative;
+		height: 32px;
+		padding: 0 10px;
+		border-radius: 6px;
+		background: transparent;
+	}
+
+	.list .folder:hover,
+	.list .folder:focus-visible,
+	.list .folder.over {
+		background: var(--chip-bg);
+	}
+
+	.list .name {
+		display: flex;
+		gap: 8px;
+	}
+
+	.list .count {
+		margin-left: auto;
+		font-size: 12px;
+		transition: opacity 80ms ease;
+	}
+
+	.list .folder:is(:hover, :focus-within) .count {
+		opacity: 0;
+	}
+
+	.list .more {
+		position: absolute;
+		right: 3px;
+	}
+
+	:global(:where([data-narrow~='860'])) .folders.list {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+		gap: 8px;
+	}
+
+	:global(:where([data-narrow~='860'])) .list .folder {
+		height: 36px;
+		padding: 0 5px 0 11px;
+		border-radius: 8px;
+		background: var(--chip-bg);
+	}
+
+	:global(:where([data-narrow~='860'])) .list .folder:is(:hover, :focus-visible, .over) {
+		background: var(--chip-bg-hover);
+	}
+
+	:global(:where([data-narrow~='860'])) .list .name {
+		display: block;
+	}
+
+	:global(:where([data-narrow~='860'])) .list .count,
+	:global(:where([data-narrow~='860'])) .list .folder:is(:hover, :focus-within) .count {
+		margin-left: 6px;
+		font-size: 11px;
+		opacity: 1;
+	}
+
+	:global(:where([data-narrow~='860'])) .list .more {
+		position: static;
+	}
+
 	.folder.card {
 		position: relative;
 		isolation: isolate;
@@ -430,6 +577,85 @@
 			rgba(0, 0, 0, 0.65) 70%,
 			#000 100%
 		);
+	}
+
+	.folders.tall {
+		grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+		gap: 12px;
+	}
+
+	.tall .folder {
+		position: relative;
+		isolation: isolate;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 0;
+		box-sizing: border-box;
+		height: auto;
+		min-height: 172px;
+		padding: 80px 14px 12px;
+		overflow: hidden;
+		border-radius: 10px;
+		background: transparent;
+		box-shadow: inset 0 0 0 1px var(--color-border);
+	}
+
+	.tall .folder:is(:hover, :focus-visible) {
+		background: var(--chip-bg);
+	}
+
+	.tall .folder.over {
+		box-shadow: inset 0 0 0 2px var(--color-accent);
+	}
+
+	.tall .cover {
+		inset: 0 0 auto;
+		height: 62px;
+		-webkit-mask-image: none;
+		mask-image: none;
+	}
+
+	.tall .cover.plain {
+		background: hsl(var(--tag-h) var(--tag-s) var(--tag-bg-l));
+		opacity: 0.55;
+	}
+
+	.tall .emoji,
+	.tall .folder > :global(svg) {
+		position: absolute;
+		top: 46px;
+		left: 11px;
+		box-sizing: border-box;
+		width: 30px;
+		height: 30px;
+		border-radius: 999px;
+		background: var(--color-surface);
+		font-size: 15px;
+		line-height: 30px;
+	}
+
+	.tall .folder > :global(svg) {
+		padding: 7px;
+	}
+
+	.tall .name,
+	.tall .rename {
+		flex: none;
+		margin-bottom: 4px;
+		font-size: 14px;
+		font-weight: 600;
+		line-height: 20px;
+	}
+
+	.tall .count {
+		display: none;
+	}
+
+	.tall .more {
+		position: absolute;
+		top: 8px;
+		right: 8px;
+		background: var(--color-surface);
 	}
 
 	.folder.covered .count {

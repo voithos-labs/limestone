@@ -1,4 +1,8 @@
-import { invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+
+export function globalCoverUrl(ref: string): string {
+	return `${convertFileSrc(ref, 'appasset')}?cors`;
+}
 
 export function importGlobalAsset(srcPath: string, maxEdge?: number): Promise<string> {
 	return invoke<string>('import_global_asset', { srcPath, maxEdge: maxEdge ?? null });

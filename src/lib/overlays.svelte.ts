@@ -1,4 +1,6 @@
 import type { Component } from 'svelte';
+import type EditorState from '#lib/models/EditorState.svelte.js';
+import type { FocusTarget } from '#lib/models/EditorState.svelte.js';
 
 export interface ToastAction {
 	label: string;
@@ -265,12 +267,38 @@ export function ctxMenu(node: HTMLElement, getItems: () => CtxEntry[] | null | u
 
 // The command palette: one popup for finding things and for doing things. Anything can raise
 // it, optionally with a starting query
+export interface ShareTarget {
+	name: string;
+	sourceId: string;
+	path: string;
+	docId?: string;
+	folderId?: string;
+}
+
 class PaletteController {
 	open = $state(false);
 	initial = $state('');
+	mode: 'all' | 'projects' | 'share' = $state('all');
+	onShare: ((target: ShareTarget) => void) | null = null;
+	parent = $state('');
 
 	show(initial = '') {
 		this.initial = initial;
+		this.mode = 'all';
+		this.open = true;
+	}
+
+	showProjects(parent = '') {
+		this.parent = parent;
+		this.initial = '';
+		this.mode = 'projects';
+		this.open = true;
+	}
+
+	showShare(onShare: (target: ShareTarget) => void) {
+		this.onShare = onShare;
+		this.initial = '';
+		this.mode = 'share';
 		this.open = true;
 	}
 
@@ -280,6 +308,42 @@ class PaletteController {
 }
 
 export const palette = new PaletteController();
+
+const SWITCHER_DELAY_MS = 150;
+
+class TabSwitcher {
+	editor: EditorState | null = $state.raw(null);
+	targets: FocusTarget[] = $state.raw([]);
+	index = $state(0);
+	visible = $state(false);
+	private timer: ReturnType<typeof setTimeout> | undefined;
+
+	step(editor: EditorState, delta: number) {
+		if (!this.editor) {
+			const targets = editor.recentTargets();
+			if (targets.length < 2) return;
+			this.targets = targets;
+			this.index = 0;
+			this.editor = editor;
+			this.timer = setTimeout(() => (this.visible = true), SWITCHER_DELAY_MS);
+		}
+		this.index = (this.index + delta + this.targets.length) % this.targets.length;
+	}
+
+	commit(index = this.index) {
+		const { editor, targets } = this;
+		this.cancel();
+		editor?.focusTab(targets[index]);
+	}
+
+	cancel() {
+		clearTimeout(this.timer);
+		this.editor = null;
+		this.visible = false;
+	}
+}
+
+export const tabSwitcher = new TabSwitcher();
 
 class AddSourceRequest {
 	pending = $state(false);
@@ -351,6 +415,7 @@ export interface MenuItem {
 	keepOpen?: boolean;
 	danger?: boolean;
 	hint?: string; // its current state, trailing in muted text
+	font?: string;
 }
 
 export interface MenuDivider {

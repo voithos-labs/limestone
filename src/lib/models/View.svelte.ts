@@ -47,6 +47,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import type { Component } from 'svelte';
 import { CircleCheckBig, Highlighter } from '@lucide/svelte';
+import { personMatch } from '#lib/views/people.js';
 import type MarkdownHandle from '#lib/models/MarkdownHandle.js';
 import type Tag from '#lib/models/Tag.js';
 import Folder, {
@@ -69,7 +70,16 @@ import { resolveRelativeDate, wallClockToMs } from '#lib/views/dateFormat.js';
 import { appSettings, foldersHidden } from '#lib/models/Settings.svelte.js';
 
 export type ViewFaceType =
-	'list' | 'masonry' | 'feed' | 'dashboard' | 'doc' | 'kanban' | 'calendar' | 'pinned' | 'journal';
+	| 'list'
+	| 'masonry'
+	| 'feed'
+	| 'dashboard'
+	| 'projects'
+	| 'doc'
+	| 'kanban'
+	| 'calendar'
+	| 'pinned'
+	| 'journal';
 
 interface ViewFaceJSON {
 	id: string;
@@ -87,6 +97,7 @@ const FACE_TYPE_LABEL: Record<ViewFaceType, string> = {
 	masonry: 'Masonry',
 	feed: 'Feed',
 	dashboard: 'Dashboard',
+	projects: 'Overview',
 	doc: 'Document',
 	kanban: 'Board',
 	calendar: 'Calendar',
@@ -111,7 +122,7 @@ export class ViewFace {
 	constructor(json: ViewFaceJSON) {
 		this.id = json.id;
 		this.type = json.type;
-		this.name = json.name ?? '';
+		this.name = json.type === 'projects' && json.name === 'Projects' ? '' : (json.name ?? '');
 		this.display_field_ids = json.display_field_ids;
 		this.additive_filter = json.additive_filter;
 		this.sort = json.sort;
@@ -204,6 +215,7 @@ export type ViewFieldType =
 	| 'boolean'
 	| 'select'
 	| 'multiselect' // might prune
+	| 'person'
 	| (typeof BUILTIN_FIELD_TYPES)[number];
 
 // user-creatable stateful field types (e.g. due-date, etc.)
@@ -213,7 +225,8 @@ export const CREATABLE_FIELD_TYPES = [
 	'date',
 	'boolean',
 	'select',
-	'multiselect'
+	'multiselect',
+	'person'
 ] as const;
 
 // does this add a prop to documents? If not it is derived (mapped)
@@ -255,9 +268,10 @@ export function isAssignedUnit(unitId: string): boolean {
 
 export const ANNOTATION = 'tag:annotation';
 
-const TODO = 'tag:todo';
+export const TODO = 'tag:todo';
 export const TODO_DONE = `${TODO}/done`;
 export const TODO_STATUS = `${TODO}/status`;
+export const TODO_ASSIGNED = `${TODO}/assigned`;
 
 // a todo's progression: each option sits on one side of the done checkbox. The list is one
 // per app, kept in settings, so every view agrees on the workflow
@@ -300,9 +314,10 @@ export const BUILTIN_UNITS: Record<string, BuiltinUnit> = {
 			builtinField(TODO, 'done', 'boolean'),
 			builtinField(TODO, 'status', 'select'),
 			builtinField(TODO, 'due', 'date'),
-			builtinField(TODO, 'scheduled', 'date')
+			builtinField(TODO, 'scheduled', 'date'),
+			builtinField(TODO, 'assigned', 'person')
 		],
-		display: [`${TODO}/done`, `${TODO}/due`, `${TODO}/scheduled`]
+		display: [`${TODO}/done`, `${TODO}/due`, `${TODO}/scheduled`, TODO_ASSIGNED]
 	},
 	[ANNOTATION]: {
 		unit: ANNOTATION,
@@ -470,6 +485,7 @@ export const VIEW_FIELD_OPS: Record<ViewFieldType, string[]> = {
 	boolean: ['eq'],
 	select: ['eq', 'neq', 'any_of', 'is_empty', 'is_not_empty'],
 	multiselect: ['contains', 'not_contains', 'has_all', 'is_empty', 'is_not_empty'], // might prune multiselect
+	person: ['eq', 'neq', 'is_empty', 'is_not_empty'],
 	// BUILT-INS
 	title: ['eq', 'neq', 'contains', 'not_contains', 'starts_with', 'is_empty', 'is_not_empty'],
 	tags: ['has_any', 'has_all', 'has_none'],
@@ -499,6 +515,7 @@ export const VIEW_FIELD_SORTABLE: ReadonlySet<ViewFieldType> = new Set([
 	'number',
 	'boolean',
 	'select',
+	'person',
 	'title',
 	'folder',
 	'created_at',
@@ -694,6 +711,64 @@ export async function removeViewKey(
 	return result.failed === 0 && !result.source_unreachable;
 }
 
+export type KeptValue = { key: string; field: string; value: unknown; docIds: string[] };
+
+export async function readViewKeys(
+	sourceId: string,
+	folderId: string,
+	keys: string[]
+): Promise<KeptValue[]> {
+	const kept = new Map<string, KeptValue>();
+	for (const key of keys) {
+		const ids = new Set(await docIdsWithKey(sourceId, folderId, key));
+		if (ids.size === 0) continue;
+		const rows = await select<{ id: string; props: string }>(
+			`SELECT id, json_extract(properties, ?2) AS props FROM documents
+			 WHERE source_id = ?1 AND deleted_at IS NULL AND json_type(properties, ?2) = 'object'`,
+			[sourceId, `$.views."${pathSeg(key, 'unit key')}"`]
+		);
+		for (const row of rows) {
+			if (!ids.has(row.id)) continue;
+			for (const [field, value] of Object.entries(JSON.parse(row.props))) {
+				if (value === null) continue;
+				const at = JSON.stringify([key, field, value]);
+				const same = kept.get(at);
+				if (same) same.docIds.push(row.id);
+				else kept.set(at, { key, field, value, docIds: [row.id] });
+			}
+		}
+	}
+	return [...kept.values()];
+}
+
+export async function readDocKeys(docId: string, keys: string[]): Promise<KeptValue[]> {
+	const [row] = await select<{ views: string | null }>(
+		`SELECT json_extract(properties, '$.views') AS views FROM documents WHERE id = ?1`,
+		[docId]
+	);
+	const views = JSON.parse(row?.views ?? '{}') as Record<string, Record<string, unknown>>;
+	return keys.flatMap((key) =>
+		Object.entries(views[key] ?? {})
+			.filter(([, value]) => value !== null)
+			.map(([field, value]) => ({ key, field, value, docIds: [docId] }) as KeptValue)
+	);
+}
+
+export async function writeViewKeys(sourceId: string, kept: KeptValue[]): Promise<void> {
+	const results: BulkResult[] = [];
+	for (const k of kept)
+		results.push(
+			await invoke<BulkResult>('bulk_set_view_field', {
+				sourceId,
+				viewSlug: k.key,
+				fieldName: k.field,
+				value: k.value,
+				docIds: k.docIds
+			})
+		);
+	toastBulkFailures(results);
+}
+
 export async function seenOptionValues(field: ViewField): Promise<string[]> {
 	const path = propPath(field);
 	const sql =
@@ -812,11 +887,28 @@ function compileDateOnlyLeaf(
 	}
 }
 
+function compilePersonLeaf(op: string, value: unknown, expr: string): CompiledFilter {
+	const who = personMatch(value);
+	if (!who) return { sql: op === 'neq' ? '1' : '0', params: [] };
+	const parts = who.texts.map(() => `lower(${expr}) = ?`);
+	const params = [...who.texts];
+	if (who.id) {
+		parts.push(`substr(${expr}, -length(?)) = ?`);
+		params.push(`<${who.id}>`, `<${who.id}>`);
+	}
+	const match = `(${parts.join(' OR ')})`;
+	return op === 'neq'
+		? { sql: `(${expr} IS NULL OR NOT ${match})`, params }
+		: { sql: match, params };
+}
+
 function compileLeafSql(field: ViewField, op: string, value: unknown): CompiledFilter {
 	if (field.type === 'folder') return compileFolderLeaf(op, value);
 	if (field.type === 'tags') return compileTagsLeaf(op, value);
 
 	const expr = resolveColumn(field);
+	if (field.type === 'person' && (op === 'eq' || op === 'neq'))
+		return compilePersonLeaf(op, value, expr);
 
 	const dateLike =
 		field.type === 'date' || field.type === 'created_at' || field.type === 'updated_at';
@@ -962,6 +1054,17 @@ function compileFilter(filter: FilterNode | null, fields: ViewField[]): Compiled
 	return compileNode(filter, fieldsById);
 }
 
+export function dateGroupSort(face: ViewFace, fields: ViewField[]): SortKey | null {
+	const f = fields.find((x) => x.id === face.config.group_by);
+	if (!f || !['date', 'created_at', 'updated_at'].includes(f.type)) return null;
+	const set = face.sort.find((k) => k.field_id === f.id)?.direction;
+	return {
+		field_id: f.id,
+		direction: set ?? (f.type === 'date' ? 'asc' : 'desc'),
+		nulls: 'last'
+	};
+}
+
 function compileSort(sort: SortKey[], fields: ViewField[]): string {
 	const fieldsById = new Map(fields.map((f) => [f.id, f]));
 	const terms: string[] = [];
@@ -1015,6 +1118,7 @@ interface ViewJSON {
 	emoji?: string;
 	cover?: string;
 	cover_hidden?: boolean;
+	pinned?: number;
 	accessed_at?: Date;
 }
 
@@ -1202,6 +1306,14 @@ export function parseCover(cover: string) {
 	};
 }
 
+export function buildCover(ref: string, x: number, y: number, z: number): string {
+	const parts: string[] = [];
+	if (x !== 50) parts.push(`x=${x}`);
+	if (y !== 50) parts.push(`y=${y}`);
+	if (z !== 1) parts.push(`z=${z}`);
+	return parts.length ? `${ref}?${parts.join('&')}` : ref;
+}
+
 export async function coverArt(
 	unit: string | null | undefined,
 	cover: string
@@ -1294,6 +1406,7 @@ class View {
 	emoji: string = $state(''); // user-set per-view emoji
 	cover: string = $state('');
 	coverHidden: boolean = $state(false);
+	pinned: number = $state(0);
 	accessedAt: Date = $state(new Date());
 	private pristine = '';
 	private base = '';
@@ -1324,6 +1437,7 @@ class View {
 		this.emoji = this.builtin ? '' : (json.emoji ?? '');
 		this.cover = this.builtin ? '' : (json.cover ?? '');
 		this.coverHidden = json.cover_hidden ?? false;
+		this.pinned = Number(json.pinned ?? 0);
 		// the store hands dates back as strings; the model always holds Dates
 		this.accessedAt = new Date(json.accessed_at ?? json.updated_at);
 		// a stateful field with no home has nowhere to read or write; drop it and its uses
@@ -1349,7 +1463,7 @@ class View {
 		const base = JSON.parse(this.base);
 		const mine = JSON.parse(JSON.stringify(this.stored()));
 		const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-		const keys = ['fields', 'filter', 'faces', 'state', 'emoji', 'cover', 'cover_hidden'];
+		const keys = ['fields', 'filter', 'faces', 'state', 'emoji', 'cover', 'cover_hidden', 'pinned'];
 		if (!this.unit) keys.push('slug');
 		let changed = false;
 		for (const key of keys) {
@@ -1603,7 +1717,12 @@ class View {
 		const unitId = this.unit;
 		if (!unitId) return;
 		for (const f of this.ownFields.filter((f) => !isDerived(f.type))) this.removeField(f.id);
-		const isTag = unitId.startsWith('tag:');
+		this.addPlaceFilter(unitId);
+		this.unit = null;
+	}
+
+	addPlaceFilter(placeId: string): void {
+		const isTag = placeId.startsWith('tag:');
 		const type: ViewFieldType = isTag ? 'tags' : 'folder';
 		let field = this.fields.find((f) => f.type === type);
 		if (!field) {
@@ -1613,9 +1732,8 @@ class View {
 		this.addBasicFilter({
 			field_id: field.id,
 			op: isTag ? 'has_any' : 'in',
-			value: isTag ? [unitId] : unitId
+			value: isTag ? [placeId] : placeId
 		});
-		this.unit = null;
 	}
 
 	/** Persist this view to its file and mark it as a saved (non-temporary) view. */
@@ -1655,6 +1773,17 @@ class View {
 		await deleteSavedView(this.id);
 	}
 
+	static async patch(
+		id: string,
+		change: Partial<Pick<View, 'pinned' | 'cover' | 'coverHidden'>>
+	): Promise<void> {
+		const json = (await getViews()).get(id);
+		if (!json) return;
+		const view = new View(json);
+		Object.assign(view, change);
+		await view.save();
+	}
+
 	static async listSaved(): Promise<View[]> {
 		return (await listSavedViewJSON()).map((j) => new View(j));
 	}
@@ -1674,6 +1803,7 @@ class View {
 			emoji: this.emoji,
 			cover: this.cover,
 			cover_hidden: this.coverHidden || undefined,
+			pinned: this.pinned || undefined,
 			accessed_at: this.accessedAt
 		};
 	}
@@ -1720,7 +1850,9 @@ class View {
 			params.push(...idsIn);
 		}
 
-		const sort = opts?.face?.sort ?? [];
+		const lead = opts?.face && dateGroupSort(opts.face, this.fields);
+		const rest = opts?.face?.sort ?? [];
+		const sort = lead ? [lead, ...rest.filter((k) => k.field_id !== lead.field_id)] : rest;
 		const orderBy = sort.length ? compileSort(sort, this.fields) : '';
 
 		let sql = `SELECT d.id, d.title, d.rel_path, d.created_at, d.updated_at, d.deleted_at, d.properties, d.source_id,
@@ -1762,42 +1894,6 @@ class View {
 			params: [...compiled.params],
 			includeDeleted: this.unit === DELETED
 		};
-	}
-
-	// the field a face's quick filter bar offers, if it set one that still exists
-	quickFilterField(face: ViewFace | undefined): ViewField | null {
-		const id = face?.config.quick_filter as string | undefined;
-		return id ? (this.fields.find((f) => f.id === id) ?? null) : null;
-	}
-
-	// how many members carry each value of a field, within this scope
-	async countValues(
-		field: ViewField,
-		opts?: { face?: ViewFace; scope?: FilterNode | null }
-	): Promise<{ value: string; label: string; n: number }[]> {
-		const compiled = this.compileScope(opts);
-		const where = `${this.liveClause()}${compiled.sql ? ` AND ${compiled.sql}` : ''}`;
-		const params = [...compiled.params];
-		if (field.type === 'tags') {
-			const rows = await select<{ value: string; label: string; n: number }>(
-				`SELECT t.id AS value, t.slug AS label, COUNT(*) AS n
-				 FROM document_tags dt
-				 JOIN tags t ON t.id = dt.tag_id
-				 JOIN documents d ON d.id = dt.document_id
-				 WHERE ${where}
-				 GROUP BY t.id`,
-				params
-			);
-			return rows;
-		}
-		const rows = await select<{ value: unknown; n: number }>(
-			`SELECT ${resolveColumn(field)} AS value, COUNT(*) AS n
-			 FROM documents d
-			 WHERE ${where} AND ${resolveColumn(field)} IS NOT NULL
-			 GROUP BY 1`,
-			params
-		);
-		return rows.map((r) => ({ value: String(r.value), label: String(r.value), n: r.n }));
 	}
 
 	// total matching members

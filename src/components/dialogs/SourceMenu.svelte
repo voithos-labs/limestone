@@ -2,10 +2,11 @@
 	import {
 		SlidersHorizontal,
 		ExternalLink,
-		Star,
+		House,
 		TriangleAlert,
 		Cloud,
-		CloudOff
+		CloudOff,
+		RefreshCw
 	} from '@lucide/svelte';
 	import Menu from '../ui/Menu.svelte';
 	import type { MenuEntry } from '#lib/overlays.svelte.js';
@@ -23,6 +24,7 @@
 		placement,
 		syncBlocked,
 		onToggleSync,
+		onRetry,
 		onConfigure,
 		onReveal,
 		onToggleDefault,
@@ -38,6 +40,7 @@
 		placement?: 'bottom' | 'right';
 		syncBlocked?: string | null;
 		onToggleSync?: (s: Source) => void;
+		onRetry?: (s: Source) => void;
 		onConfigure: (s: Source) => void;
 		onReveal: (s: Source) => void;
 		onToggleDefault: (s: Source) => void;
@@ -47,13 +50,27 @@
 
 	const syncing = $derived(!!source && cloudStatus.synced.has(source.id));
 
+	const failed = $derived.by(() => {
+		const entry = source && syncing ? cloudStatus.sources.get(source.id) : undefined;
+		if (!entry) return false;
+		return (
+			entry.stuck.length > 0 ||
+			entry.phase === 'error' ||
+			entry.phase === 'offline' ||
+			entry.files === 'failed'
+		);
+	});
+
 	const items: MenuEntry[] = $derived([
+		...(onRetry && failed && !missing
+			? [{ value: 'retry', label: 'Retry sync', icon: RefreshCw }, { kind: 'divider' } as const]
+			: []),
 		{ value: 'edit', label: 'Configure', icon: SlidersHorizontal },
 		{ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink },
 		{
 			value: 'default',
-			label: source?.id === defaultSourceId ? 'Remove default' : 'Set as default',
-			icon: Star
+			label: source?.id === defaultSourceId ? 'Remove as home' : 'Set as home',
+			icon: House
 		},
 		...(onToggleSync && !missing
 			? [
@@ -72,7 +89,8 @@
 		open = false;
 		const s = source;
 		if (!s) return;
-		if (value === 'edit') onConfigure(s);
+		if (value === 'retry') onRetry?.(s);
+		else if (value === 'edit') onConfigure(s);
 		else if (value === 'reveal') onReveal(s);
 		else if (value === 'default') onToggleDefault(s);
 		else if (value === 'sync') onToggleSync?.(s);

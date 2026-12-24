@@ -15,6 +15,7 @@
 </script>
 
 <script lang="ts">
+	import { highlightTitle } from '#lib/util/dom.js';
 	import { invoke } from '@tauri-apps/api/core';
 	import { reportError, type ReportError } from '#lib/overlays.svelte.js';
 	import { moveNote } from '#lib/views/move.svelte.js';
@@ -28,7 +29,7 @@
 	import { tagId } from '#lib/models/Tag.js';
 	import { formatDateFriendly } from '#lib/views/dateFormat.js';
 	import { folderDir, fileName } from '#lib/views/fieldValue.js';
-	import { folderPath } from '#lib/views/FaceRows.svelte.js';
+	import { folderPath, openHow } from '#lib/views/FaceRows.svelte.js';
 	import { isValidSegment, nameGuard, segmentProblem } from '#lib/util/paths.js';
 	import type { MenuEntry } from '#lib/overlays.svelte.js';
 	import Menu from '../ui/Menu.svelte';
@@ -58,7 +59,6 @@
 		ArrowLeft,
 		ArrowRight,
 		X,
-		ArrowUpRight,
 		Bookmark,
 		Users
 	} from '@lucide/svelte';
@@ -90,6 +90,8 @@
 		onError = reportError,
 		extra,
 		bar = false,
+		metaHost,
+		titleMarks = [],
 		showSync = false
 	}: {
 		handle: AnyDoc;
@@ -115,10 +117,13 @@
 		/** extra items for the end of the meta row, like a pdf's edition chip */
 		extra?: Snippet;
 		bar?: boolean;
+		metaHost?: HTMLElement | null;
+		titleMarks?: number[];
 		showSync?: boolean;
 	} = $props();
 
 	const isNote = $derived(handle instanceof MarkdownHandle);
+	const soft = $derived(!bar);
 
 	let fmMenuOpen = $state(false);
 	let fmAnchor: HTMLElement | null = $state(null);
@@ -286,6 +291,7 @@
 
 		return folderId(source.id, dir);
 	});
+	const opensPlace = $derived(soft && !!onOpenFolder && showOpenFolder);
 	const locPlace = $derived.by(() => {
 		if (!hideFolders)
 			return { id: currentFolderId, name: dirParts.at(-1) ?? srcName, kind: 'folder' };
@@ -380,38 +386,44 @@
 	let menuOpen = $state(false);
 	let menuAnchor: HTMLElement | null = $state(null);
 
-	// The back card sits above the title, and lifts off to float at the top of the scroller once
-	// the reader scrolls past it. Its slot keeps the space so the document doesn't jump
 	let innerEl: HTMLElement | null = $state(null);
-	let innerWidth = $state(0);
-	let backSlot: HTMLElement | null = $state(null);
-	let backEl: HTMLElement | null = $state(null);
-	let floating = $state(false);
-	let floatAt = $state({ x: 0, y: 0 });
-	const FLOAT_INSET = 14;
+	let navEl: HTMLElement | null = $state(null);
+	let navAt = $state({ x: 0, y: 0 });
+	let navTight = $state(false);
+	let navOver = $state(false);
+	const NAV_INSET = { x: 12, y: 14 };
 	$effect(() => {
-		void innerWidth;
-		const slot = backSlot;
+		const nav = navEl;
 		const inner = innerEl;
-		if (!slot || !inner) return;
-		let scroller: HTMLElement | null = slot.parentElement;
+		const head = headEl;
+		if (!nav || !inner || !head) return;
+		let scroller: HTMLElement | null = inner.parentElement;
 		while (scroller) {
 			const oy = getComputedStyle(scroller).overflowY;
 			if (oy === 'auto' || oy === 'scroll') break;
 			scroller = scroller.parentElement;
 		}
 		if (!scroller) return;
+		const host = scroller;
 		const update = () => {
-			const top = scroller!.getBoundingClientRect().top + FLOAT_INSET;
-			const r = slot.getBoundingClientRect();
-			floating = r.top < top;
-			floatAt = { x: r.left, y: top };
+			const pane = host.getBoundingClientRect();
+			const row = head.getBoundingClientRect();
+			const x = pane.left + NAV_INSET.x;
+			const y = pane.top + NAV_INSET.y;
+			const tight = row.left < x + nav.offsetWidth;
+			navAt = { x, y };
+			navTight = tight;
+			navOver = tight && row.top < y + nav.offsetHeight;
 		};
 		update();
-		scroller.addEventListener('scroll', update, { passive: true });
+		const sizes = new ResizeObserver(update);
+		sizes.observe(host);
+		sizes.observe(inner);
+		host.addEventListener('scroll', update, { passive: true });
 		window.addEventListener('resize', update);
 		return () => {
-			scroller!.removeEventListener('scroll', update);
+			sizes.disconnect();
+			host.removeEventListener('scroll', update);
 			window.removeEventListener('resize', update);
 		};
 	});
@@ -440,8 +452,16 @@
 	let fitWidth = 0;
 	$effect(() => {
 		const meta = metaRow;
+		const host = metaHost;
+		if (!meta || !host) return;
+		host.append(meta);
+		return () => meta.remove();
+	});
+
+	$effect(() => {
+		const meta = metaRow;
 		const head = headEl;
-		if (!bar || !meta || !head) return;
+		if (!bar || metaHost || !meta || !head) return;
 		const check = () => {
 			if (stacked) {
 				if (head.clientWidth >= fitWidth) stacked = false;
@@ -464,28 +484,6 @@
 			changes.disconnect();
 		};
 	});
-	$effect(() => {
-		const row = metaRow;
-		if (!row) return;
-		const mark = () => {
-			for (const sep of row.querySelectorAll<HTMLElement>('[data-sep]')) {
-				const next = sep.nextElementSibling;
-				const wrapped =
-					!next || next.getBoundingClientRect().top >= sep.getBoundingClientRect().bottom;
-				sep.style.visibility = wrapped ? 'hidden' : '';
-			}
-		};
-		const resize = new ResizeObserver(mark);
-		resize.observe(row);
-		const mutate = new MutationObserver(mark);
-		mutate.observe(row, { childList: true, subtree: true });
-		mark();
-		return () => {
-			resize.disconnect();
-			mutate.disconnect();
-		};
-	});
-
 	let lineWidth = $state(0);
 	let titleWidth = $state(0);
 	let actionsMeasured = $state(0);
@@ -510,9 +508,9 @@
 	const syncInMenu = $derived(hasSync && (!showSync || actionsInMenu));
 
 	const menuItems: MenuEntry[] = $derived([
-		...((bar ? showProps : actionsInMenu)
+		...((isNote && (bar || actionsInMenu)) || showProps
 			? ([
-					...(isNote && !bar
+					...(isNote && (bar || actionsInMenu)
 						? [
 								{
 									value: 'history',
@@ -635,42 +633,35 @@
 	});
 </script>
 
-{#snippet place(p: Place)}
-	<span class="place">
-		{#if p.emoji}
-			<span class="place-emoji">{p.emoji}</span>
-		{:else}
-			<p.icon size={12} strokeWidth={1.75} />
-		{/if}
-		<span class="place-label">{p.label}</span>
-	</span>
-{/snippet}
-
-{#snippet backCard()}
-	{#if back || forward}
-		<div class="back-slot" bind:this={backSlot}>
-			<div
-				class="nav"
-				class:floating
-				bind:this={backEl}
-				style:left={floating ? `${floatAt.x}px` : null}
-				style:top={floating ? `${floatAt.y}px` : null}
-			>
-				{#if back}
-					<button class="chip" type="button" title={back.label} onclick={back.go}>
-						<span class="arrow"><ArrowLeft size={14} strokeWidth={2} /></span>
-						{@render place(back)}
-					</button>
-				{/if}
-				{#if forward}
-					<button class="chip" type="button" title={forward.label} onclick={forward.go}>
-						{@render place(forward)}
-						<span class="arrow"><ArrowRight size={14} strokeWidth={2} /></span>
-					</button>
-				{/if}
-			</div>
-		</div>
-	{/if}
+{#snippet navArrows()}
+	<div
+		class="nav"
+		class:over={navOver}
+		bind:this={navEl}
+		style:left="{navAt.x}px"
+		style:top="{navAt.y}px"
+	>
+		<button
+			class="nav-arrow"
+			type="button"
+			aria-label="Back"
+			title={back ? `Back to ${back.label}` : undefined}
+			disabled={!back}
+			onclick={() => back?.go()}
+		>
+			<ArrowLeft size={14} strokeWidth={1.75} />
+		</button>
+		<button
+			class="nav-arrow"
+			type="button"
+			aria-label="Forward"
+			title={forward ? `Forward to ${forward.label}` : undefined}
+			disabled={!forward}
+			onclick={() => forward?.go()}
+		>
+			<ArrowRight size={14} strokeWidth={1.75} />
+		</button>
+	</div>
 {/snippet}
 
 {#snippet syncHeader()}
@@ -680,13 +671,28 @@
 {/snippet}
 
 <div class="doc-hero">
-	<div class="hero-inner" bind:this={innerEl} bind:clientWidth={innerWidth}>
-		{#if back || forward}{@render backCard()}{/if}
-		<div class="head-row" class:bar class:stacked bind:this={headEl} bind:clientWidth={rowWidth}>
+	<div class="hero-inner" class:tight={navEl && navTight} bind:this={innerEl}>
+		{#if back || forward}{@render navArrows()}{/if}
+		<div
+			class="head-row"
+			class:bar
+			class:soft
+			class:stacked
+			class:hosted={!!metaHost}
+			bind:this={headEl}
+			bind:clientWidth={rowWidth}
+		>
 			<div class="title-line" bind:clientWidth={lineWidth}>
 				<span class="title-left">
 					<span class="title-field">
-						<span class="title-ghost" bind:offsetWidth={titleWidth}>{title || ' '}</span>
+						<span
+							class="title-ghost"
+							class:marked={titleMarks.length}
+							bind:offsetWidth={titleWidth}
+						>
+							{#if titleMarks.length}{@html highlightTitle(title, titleMarks)}{:else}{title ||
+									' '}{/if}
+						</span>
 						<input
 							class="title-input"
 							class:invalid={titleTaken || titleIllegal}
@@ -713,7 +719,6 @@
 									sourceId={source.id}
 									{relPath}
 									docId={handle.id}
-									text={!bar}
 									onOpen={() => (shareOpen = true)}
 								/>
 							{/if}
@@ -726,28 +731,16 @@
 								<button
 									class="props-chip history-chip"
 									class:open={historyOpen}
-									title={historyOpen ? 'Hide history' : 'Show history'}
+									title="Last updated. {historyOpen ? 'Hide' : 'Show'} history"
 									onclick={() => (historyOpen = !historyOpen)}
 								>
-									<History size={12} strokeWidth={1.75} />
-									<span>Updated {formatDateFriendly(handle.updatedAt)}</span>
+									{formatDateFriendly(handle.updatedAt)}
 								</button>
 							{:else}
 								<span class="props-chip history-chip meta-off">
-									<History size={12} strokeWidth={1.75} />
-									<span>{bar ? '' : 'Updated '}{formatDateFriendly(handle.updatedAt)}</span>
+									{#if bar}<History size={12} strokeWidth={1.75} />{/if}
+									<span>{formatDateFriendly(handle.updatedAt)}</span>
 								</span>
-							{/if}
-							{#if showProps && !bar}
-								<button
-									class="props-chip"
-									class:open={propsOpen}
-									title={propsOpen ? 'Hide properties' : 'Show properties'}
-									onclick={() => (propsOpen = !propsOpen)}
-								>
-									<SlidersHorizontal size={12} strokeWidth={1.75} />
-									<span class="props-count">{propCount}</span>
-								</button>
 							{/if}
 						</span>
 					{/if}
@@ -785,41 +778,33 @@
 			</div>
 
 			<div class="meta-row" bind:this={metaRow}>
-				<span class="loc-stack" class:stacked={!!onOpenFolder && showOpenFolder}>
-					<button
-						class="loc-chip"
-						class:icon-only={bar}
-						bind:this={pickAnchor}
-						title={guest ? fullPath : `Move document from ${fullPath}`}
-						disabled={guest}
-						onclick={() => (folderOpen = !folderOpen)}
-					>
-						{#if project?.emoji}
-							<span class="loc-emoji">{project.emoji}</span>
-						{:else if project}
-							<Bookmark size={12} />
-						{:else}
-							<FolderInput size={12} />
-						{/if}
-						{#if !bar}
-							<span class="loc-part src">{project?.slug ?? srcName}</span>
-							{#each locParts as part}
-								<span class="crumb-sep">/</span>
-								<span class="loc-part">{part}</span>
-							{/each}
-						{/if}
-					</button>
-					{#if onOpenFolder && showOpenFolder}
-						<button
-							class="loc-open"
-							type="button"
-							title="Open {locPlace.kind} in a new tab"
-							onclick={() => onOpenFolder(locPlace.id, locPlace.name, true)}
-						>
-							<ArrowUpRight size={12} />
-						</button>
+				<button
+					class="loc-chip"
+					bind:this={pickAnchor}
+					title={opensPlace
+						? `Open ${fullPath}`
+						: guest
+							? fullPath
+							: `Move document from ${fullPath}`}
+					disabled={guest && !opensPlace}
+					onclick={(e) => {
+						if (opensPlace) onOpenFolder?.(locPlace.id, locPlace.name, !!openHow(e));
+						else folderOpen = !folderOpen;
+					}}
+				>
+					{#if project?.emoji}
+						<span class="loc-emoji">{project.emoji}</span>
+					{:else if project}
+						<Bookmark size={14} strokeWidth={1.75} />
+					{:else}
+						<FolderInput size={14} strokeWidth={1.75} />
 					{/if}
-				</span>
+					<span class="loc-part src">{project?.slug ?? srcName}</span>
+					{#each locParts as part}
+						<span class="crumb-sep">/</span>
+						<span class="loc-part">{part}</span>
+					{/each}
+				</button>
 				<span
 					class="tags-chip"
 					class:has-tags={chipTags.length > 0}
@@ -840,7 +825,7 @@
 								onclick={(e) => e.stopPropagation()}
 								onpointerleave={() => (confirmingId = null)}
 							>
-								<TagIcon size={11} />{t.slug}
+								<TagIcon size={12} strokeWidth={1.75} />{t.slug}
 								<button class="tag-yes" type="button" onclick={() => toggleTag(t)}>Confirm</button>
 								<button
 									class="tag-x"
@@ -854,24 +839,28 @@
 							</span>
 						{:else}
 							<span class="tag">
-								<TagIcon size={11} />{t.slug}
-								<button
-									class="tag-x"
-									type="button"
-									tabindex="-1"
-									aria-label="Remove {t.slug}"
-									onclick={(e) => {
-										e.stopPropagation();
-										askToggle(t);
-									}}
-								>
-									<X size={9} strokeWidth={2.5} />
-								</button>
+								<TagIcon size={12} strokeWidth={1.75} />{t.slug}
+								{#if tagMenuOpen}
+									<button
+										class="tag-x"
+										type="button"
+										tabindex="-1"
+										aria-label="Remove {t.slug}"
+										onclick={(e) => {
+											e.stopPropagation();
+											askToggle(t);
+										}}
+									>
+										<X size={11} strokeWidth={2} />
+									</button>
+								{/if}
 							</span>
 						{/if}
 					{/each}
 					{#if !chipTags.length}
-						<span class="add-tags"><Plus size={11} />tag</span>
+						<span class="add-tags">
+							<Plus size={14} strokeWidth={1.75} />Tag
+						</span>
 					{/if}
 				</span>
 				{#each textOnlyTags as t (t.slug)}
@@ -882,17 +871,17 @@
 						title="Tagged in the text. Click to find it"
 						onclick={() => onTextTag?.(t.slug)}
 					>
-						<TagIcon size={11} />{t.slug}
+						<TagIcon size={12} strokeWidth={1.75} />{t.slug}
 					</button>
 				{/each}
 				{#if isTodo}
-					<span class="meta-sep" data-sep></span>
-					<TodoCard {handle} version={tagsSaved} onRemove={removeTodo} />
+					<TodoCard {handle} version={tagsSaved} onRemove={removeTodo} soft />
 				{/if}
 				<DocProperties
 					{handle}
 					open={propsOpen}
 					inline
+					place={project?.unit}
 					onCount={(n) => (propCount = n)}
 					{onError}
 				/>
@@ -979,12 +968,8 @@
 		padding: 34px 24px 32px;
 	}
 
-	.meta-sep {
-		flex-shrink: 0;
-		width: 1px;
-		height: 16px;
-		margin: 0 4px;
-		background: var(--color-border);
+	.hero-inner.tight {
+		padding-top: 46px;
 	}
 
 	.top-actions,
@@ -1010,12 +995,6 @@
 
 	.head-row.bar .title-line {
 		display: contents;
-	}
-
-	.loc-chip.icon-only {
-		justify-content: center;
-		width: 24px;
-		padding: 0;
 	}
 
 	.head-row.bar .title-left {
@@ -1047,8 +1026,18 @@
 	}
 
 	.head-row.bar.stacked .title-left {
-		flex: 1 1 auto;
+		flex: 1 1 0;
 		max-width: none;
+	}
+
+	.head-row.bar.hosted .title-left {
+		flex: 1 1 0;
+		max-width: none;
+	}
+
+	.head-row.bar.stacked .top-actions,
+	.head-row.bar.stacked .kebab {
+		flex-shrink: 0;
 	}
 
 	.head-row.bar.stacked .meta-row {
@@ -1113,6 +1102,17 @@
 		visibility: hidden;
 	}
 
+	.title-ghost.marked {
+		visibility: visible;
+		color: transparent;
+	}
+
+	.title-ghost :global(mark) {
+		background: var(--search-mark-bg, rgba(255, 200, 0, 0.35));
+		color: transparent;
+		border-radius: 2px;
+	}
+
 	.title-input {
 		position: absolute;
 		inset: 0;
@@ -1149,92 +1149,50 @@
 			color 120ms ease;
 	}
 
-	/* A small card naming the place the reader came from: arrow, then the place's own icon
-	   and name. It floats at the top of the scroller once scrolled past; the slot holds its
-	   space so the document doesn't jump when it lifts off. */
-	/* The slot is its own row above the title */
-	.back-slot {
-		position: absolute;
-		top: 2px;
-		left: 24px;
-		right: 24px;
-		height: 24px;
-	}
-
 	.nav {
-		display: inline-flex;
-		gap: 4px;
-		height: 24px;
-		max-width: 100%;
-	}
-
-	.nav.floating {
 		position: fixed;
 		z-index: 4;
+		display: inline-flex;
+		gap: 4px;
+		padding: 2px;
+		border-radius: 999px;
 	}
 
-	.chip {
-		display: inline-flex;
-		align-items: stretch;
-		min-width: 0;
-		max-width: 200px;
+	.nav.over {
+		background: var(--color-surface);
+		box-shadow: var(--menu-shadow);
+	}
+
+	.nav-arrow {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 22px;
+		height: 22px;
+		flex-shrink: 0;
 		padding: 0;
 		border: none;
-		border-radius: 6px;
-		background: var(--chip-bg);
-		overflow: hidden;
-		font-family: var(--font-ui);
-		font-size: 12px;
-		font-weight: 500;
-		color: var(--color-text-secondary);
+		border-radius: 5px;
+		background: transparent;
+		color: var(--color-ui-dulled);
 		cursor: pointer;
-		transition: background-color 120ms ease;
+		transition:
+			background-color 120ms ease,
+			color 120ms ease;
 	}
 
-	.chip:hover {
+	.nav.over .nav-arrow {
+		border-radius: 999px;
+	}
+
+	.nav-arrow:hover {
 		background: var(--chip-bg-hover);
 		color: var(--color-text-primary);
 	}
 
-	.nav.floating .chip {
-		background: linear-gradient(var(--chip-bg), var(--chip-bg)), var(--color-surface);
-		box-shadow: var(--menu-shadow);
-	}
-
-	.nav.floating .chip:hover {
-		background: linear-gradient(var(--chip-bg-hover), var(--chip-bg-hover)), var(--color-surface);
-	}
-
-	.arrow {
-		display: inline-flex;
-		align-items: center;
-		flex-shrink: 0;
-		padding: 0 7px;
-		background: var(--accent-a14);
-		color: var(--color-accent);
-	}
-
-	.place {
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-		min-width: 0;
-		padding: 0 8px 0 7px;
-	}
-
-	.place > :global(svg) {
-		flex-shrink: 0;
-	}
-
-	.place-emoji {
-		font-size: 10px;
-		line-height: 1;
-	}
-
-	.place-label {
-		overflow: hidden;
-		white-space: nowrap;
-		text-overflow: ellipsis;
+	.nav-arrow:disabled {
+		opacity: 0.35;
+		pointer-events: none;
 	}
 
 	.kebab:hover {
@@ -1247,17 +1205,13 @@
 		display: flex;
 		align-items: center;
 		flex-wrap: wrap;
-		gap: 6px;
+		gap: 2px;
 		min-width: 0;
-		margin-top: 10px;
+		margin: 6px 0 0 -8px;
 		font-family: var(--font-ui);
-		font-size: 12px;
+		font-size: 13px;
+		line-height: 24px;
 		color: var(--color-ui-muted);
-	}
-
-	.loc-stack {
-		display: inline-flex;
-		min-width: 0;
 	}
 
 	.loc-chip {
@@ -1279,32 +1233,6 @@
 	}
 
 	.loc-chip:hover {
-		color: var(--color-text-primary);
-	}
-
-	.loc-stack.stacked .loc-chip {
-		border-radius: 6px 0 0 6px;
-	}
-
-	.loc-open {
-		display: inline-flex;
-		align-items: center;
-		flex-shrink: 0;
-		height: 24px;
-		margin-left: 1px;
-		padding: 0 6px;
-		border: none;
-		border-radius: 0 6px 6px 0;
-		background: var(--chip-bg);
-		color: var(--color-ui-muted);
-		cursor: pointer;
-		transition:
-			background-color 120ms ease,
-			color 120ms ease;
-	}
-
-	.loc-open:hover {
-		background: var(--chip-bg-hover);
 		color: var(--color-text-primary);
 	}
 
@@ -1422,13 +1350,71 @@
 		overflow-wrap: anywhere;
 	}
 
-	.props-count {
-		color: var(--color-ui-dulled);
+	.head-row.soft .title-ghost,
+	.head-row.soft .title-input {
+		font-size: 22px;
+		line-height: 30px;
+		letter-spacing: -0.016em;
 	}
 
-	.props-chip:hover .props-count,
-	.props-chip.open .props-count {
-		color: var(--color-text-secondary);
+	.head-row.soft .props-chip.history-chip:not(:hover):not(.open) {
+		background: transparent;
+	}
+
+	.meta-row .loc-chip {
+		gap: 6px;
+		background: transparent;
+		font-size: 13px;
+	}
+
+	.meta-row .loc-chip:enabled:hover {
+		background: var(--chip-bg-hover);
+	}
+
+	.meta-row .loc-emoji {
+		display: inline-flex;
+		justify-content: center;
+		width: 14px;
+		font-size: 12px;
+	}
+
+	.meta-row .tag {
+		gap: 4px;
+		height: 22px;
+		padding: 0 9px;
+		font-size: 12px;
+		line-height: 22px;
+	}
+
+	.meta-row .tag-x {
+		width: 16px;
+		height: 16px;
+		margin: 0 -5px 0 0;
+	}
+
+	.meta-row .tags-chip {
+		order: 1;
+		margin-left: 8px;
+	}
+
+	.meta-row .tag.from-text {
+		order: 1;
+		margin-left: 8px;
+	}
+
+	.meta-row .add-tags {
+		gap: 6px;
+		margin-left: -8px;
+		padding: 0 8px;
+		border-radius: 6px;
+		background: transparent;
+		color: var(--color-ui-dulled);
+		font-size: 13px;
+	}
+
+	.meta-row .tags-chip:hover .add-tags {
+		background: var(--chip-bg-hover);
+		color: var(--color-text-primary);
 	}
 
 	/* ── Tags ── */

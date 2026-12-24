@@ -29,7 +29,7 @@
 	import '@voithos-labs/aragonite/styles/editor-theme.css';
 	// yes you must load editor-tokens.css after aragonite's editor-theme.css
 	import './editor-tokens.css';
-	import { EDITOR_PLUGINS, logPluginError } from './editor-plugins';
+	import { EDITOR_PLUGINS, EDITOR_SYNTAX, logPluginError } from './editor-plugins';
 	import { noteEditor } from './note-editor-plugin';
 
 	// app-wide models and services
@@ -100,7 +100,11 @@
 		showOpenFolder = true,
 		autofocus = false,
 		barHeader = false,
+		metaHost,
+		titleMarks,
 		findBar = true,
+		formatBar = true,
+		onHistory,
 		onDeleted,
 		onRestored
 	}: {
@@ -118,7 +122,11 @@
 		showOpenFolder?: boolean;
 		autofocus?: boolean | 'title';
 		barHeader?: boolean;
+		metaHost?: HTMLElement | null;
+		titleMarks?: number[];
 		findBar?: boolean;
+		formatBar?: boolean;
+		onHistory?: () => void;
 		onDeleted?: () => void;
 		onRestored?: (doc: MarkdownHandle) => void;
 	} = $props();
@@ -624,7 +632,10 @@
 	);
 	let restoredHistoryAt = false;
 	$effect(() => {
-		tab.state.history_open = historyOpen;
+		if (historyOpen && onHistory) {
+			historyOpen = false;
+			onHistory();
+		} else tab.state.history_open = historyOpen;
 	});
 	$effect(() => {
 		const h = history;
@@ -1043,9 +1054,21 @@
 		restored = true;
 	}
 
+	export const selected = () => savedSelection();
+
+	export async function select(at: SavedSelection): Promise<void> {
+		await instance?.select(at);
+	}
+
 	/** puts the caret at the end of the note. DocFace uses it for clicks below the last line */
 	export function focusEnd(): void {
 		if (instance) void instance.select(instance.doc.text.length);
+	}
+
+	function onClickBelow(e: MouseEvent) {
+		if (mode === 'reading' || !scrollEl || e.target !== scrollEl || instance?.selection) return;
+		const tail = scrollEl.querySelector(':scope > .editor-tail');
+		if (tail && e.clientY > tail.getBoundingClientRect().bottom) focusEnd();
 	}
 
 	/* -------------------------------------------------------------------------- */
@@ -1083,6 +1106,7 @@
 		newTab = false
 	): Promise<void> {
 		if (!handle || !editor) return;
+		newTab ||= !editor.tabs.includes(tab);
 		const from = { editor, tab, id: handle.id, title: handle.title, source: handle.source };
 		const where = await followWikiLink(from, target, { heading, side, newTab });
 		// this note is already open here and won't reopen, so its heading is jumped to in place
@@ -1091,6 +1115,7 @@
 
 	async function openTagView(slug: string, side = false, newTab = false): Promise<void> {
 		if (!editor) return;
+		newTab ||= !editor.tabs.includes(tab);
 		await followTag({ editor, tab, title: handle?.title ?? slug }, slug, { side, newTab });
 	}
 
@@ -1106,7 +1131,7 @@
 	}
 
 	function opensNewTab(modified: boolean): boolean {
-		return mode === 'live' && modified;
+		return mode !== 'source' && modified;
 	}
 
 	// opens what a link or tag clicked in the note points to (followLinks handles citations)
@@ -1273,6 +1298,8 @@
 			bind:propsOpen
 			bind:historyOpen
 			bar={barHeader}
+			{metaHost}
+			{titleMarks}
 			{back}
 			{forward}
 			{onOpenFolder}
@@ -1310,6 +1337,7 @@
 	{@attach followLinks(() => editor, onActivate)}
 	style="--editor-font-size: {zoom}px; --font-editor: {font}; --font-code: var(--font-mono)"
 	onkeydowncapture={onKeydown}
+	onclick={onClickBelow}
 	role="presentation"
 >
 	{#if flow && handle}
@@ -1323,6 +1351,8 @@
 			bind:propsOpen
 			bind:historyOpen
 			bar={barHeader}
+			{metaHost}
+			{titleMarks}
 			{back}
 			{forward}
 			{onOpenFolder}
@@ -1359,11 +1389,12 @@
 			theme={currentThemeType()}
 			presentationMode={mode}
 			linkClick="plain"
-			selectionToolbar={mode === 'live'}
+			selectionToolbar={formatBar && mode === 'live'}
 			searchBar={findBar}
 			blockDragHandles={true}
 			searchBarAnchor={flow ? findBarAnchor : undefined}
 			plugins={notePlugins}
+			syntax={EDITOR_SYNTAX}
 			{resolveImageUrl}
 			{imageCrossOrigin}
 			{onLinkActivate}
@@ -1432,11 +1463,11 @@
 		from,
 		to {
 			border-color: transparent;
-			background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
+			background: rgb(var(--color-text-primary-rgb) / 0.05);
 		}
 		50% {
 			border-color: transparent;
-			background: color-mix(in srgb, var(--color-text-primary) 11%, transparent);
+			background: rgb(var(--color-text-primary-rgb) / 0.11);
 		}
 	}
 
@@ -1516,15 +1547,11 @@
 
 	/* In flow the host spaces entries itself, so the hero drops its top room and sits a step
 	   tighter below. Dropped, not pulled up: the hero is positioned, so an overhang would sit
-	   on the host's header and take its clicks. A back card keeps the room for its row. */
+	   on the host's header and take its clicks. */
 	.doc-editor.flow :global(.hero-inner) {
 		margin-top: -6px;
 		padding-top: 0;
 		padding-bottom: 16px;
-	}
-
-	.doc-editor.flow :global(.hero-inner:has(> .back-slot)) {
-		padding-top: 34px;
 	}
 
 	/* -------------------------- aragonite's scroller -------------------------- */

@@ -15,17 +15,21 @@
 	} from '#lib/views/fieldValue.js';
 	import FolderCrumb from './FolderCrumb.svelte';
 	import Pill from './Pill.svelte';
+	import Avatar from '../ui/Avatar.svelte';
+	import { readPerson } from '#lib/views/people.js';
 
 	let {
 		field,
 		row,
 		sources = [],
-		tags = []
+		tags = [],
+		brief = false
 	}: {
 		field: ViewField;
 		row: MemberRow;
 		sources?: Source[];
 		tags?: string[];
+		brief?: boolean;
 	} = $props();
 </script>
 
@@ -58,6 +62,14 @@
 				</span>{/each}
 		</span>
 	{:else}<span class="muted">—</span>{/if}
+{:else if field.type === 'person'}
+	{@const who = readPerson(rawStatefulValue(row, field))}
+	{#if who}
+		<span class="person">
+			<Avatar seed={who.seed} name={who.name} size={18} />
+			{#if !brief}<span class="person-name">{who.name}</span>{/if}
+		</span>
+	{:else}<span class="muted">—</span>{/if}
 {:else if field.type === 'folder'}
 	<FolderCrumb dir={folderDir(row.rel_path)} rootLabel={sourceName(sources, row.source_id)} />
 {:else}
@@ -67,6 +79,19 @@
 <style>
 	.muted {
 		color: var(--color-ui-dulled);
+	}
+
+	.person {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+	}
+
+	.person-name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	.bool {
@@ -103,14 +128,9 @@
 		white-space: nowrap;
 	}
 
-	/* a built-in tag is the app's, not the user's: inverted, in the accent */
-	.tag.builtin {
-		background: var(--color-accent);
-		color: #fff;
-	}
-
 	.tag.builtin :global(svg) {
-		opacity: 0.85;
+		color: var(--color-accent);
+		opacity: 1;
 	}
 
 	.tag :global(svg) {

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { DocPicker } from '#lib/views/project.svelte.js';
+	import { openHow } from '#lib/views/FaceRows.svelte.js';
 	import SearchResultRow from '../overlays/SearchResultRow.svelte';
 	import { Plus } from '@lucide/svelte';
 
@@ -62,7 +63,7 @@
 			<SearchResultRow
 				{result}
 				active={result.id === picker.activeId}
-				onSelect={() => picker.pick(result.id)}
+				onSelect={(e) => picker.pick(result.id, openHow(e))}
 			/>
 		{:else}
 			<p class="empty">{newTitle ? 'No matches' : 'Nothing here yet'}</p>

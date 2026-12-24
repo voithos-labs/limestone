@@ -1,6 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Component } from 'svelte';
-import { Trash2 } from '@lucide/svelte';
 import { hostWindowStyle } from '#lib/services/platform.js';
 
 export type SettingValue =
@@ -32,6 +31,7 @@ export interface SettingDef {
 	unit?: string;
 	options?: SettingOption[];
 	allowCustom?: boolean;
+	installedFonts?: boolean;
 }
 
 export interface SettingCategory {
@@ -39,6 +39,13 @@ export interface SettingCategory {
 	label: string;
 	settings: SettingDef[];
 }
+
+const DOC_WIDTH_OPTIONS: SettingOption[] = [
+	{ value: 1200, label: 'Very wide' },
+	{ value: 1000, label: 'Wide' },
+	{ value: 750, label: 'Standard' },
+	{ value: 650, label: 'Thin' }
+];
 
 const WIDTH_OPTIONS: SettingOption[] = [
 	{ value: 1600, label: 'Very wide' },
@@ -116,6 +123,14 @@ export const SETTINGS_REGISTRY: SettingCategory[] = [
 				description: 'Shrink pinned tabs down to just their icon.'
 			},
 			{
+				key: 'appearance.sidebar',
+				type: 'boolean',
+				control: 'toggle',
+				group: 'Interface',
+				label: 'Sidebar',
+				description: 'Show projects, account and settings in a rail on the left.'
+			},
+			{
 				key: 'appearance.ui_scale_percent',
 				type: 'number',
 				control: 'select',
@@ -142,7 +157,7 @@ export const SETTINGS_REGISTRY: SettingCategory[] = [
 				max: 3000,
 				step: 50,
 				unit: 'px',
-				options: WIDTH_OPTIONS,
+				options: DOC_WIDTH_OPTIONS,
 				allowCustom: true
 			},
 			{
@@ -189,13 +204,15 @@ export const SETTINGS_REGISTRY: SettingCategory[] = [
 					{ value: 'Verdana, Geneva, sans-serif', label: 'Verdana' },
 					{ value: 'Georgia, serif', label: 'Georgia' },
 					{ value: "'Times New Roman', Times, serif", label: 'Times New Roman' },
+					{ value: "'Courier New', Courier, monospace", label: 'Courier New' },
 					{ value: "Consolas, 'Cascadia Mono', Menlo, ui-monospace, monospace", label: 'Consolas' },
 					{
 						value:
 							"'Cascadia Code', 'Cascadia Mono', Consolas, 'JetBrains Mono', ui-monospace, monospace",
 						label: 'Monospace'
 					}
-				]
+				],
+				installedFonts: true
 			},
 			{
 				key: 'editor.font_size',
@@ -212,14 +229,13 @@ export const SETTINGS_REGISTRY: SettingCategory[] = [
 	},
 	{
 		id: 'sources',
-		label: 'Sources',
+		label: 'General',
 		settings: [
 			{
 				key: 'sources.deleted_retention_days',
 				type: 'number',
 				control: 'stepper',
-				label: 'Keep Deleted Notes',
-				icon: Trash2,
+				label: 'Keep deleted notes',
 				description:
 					'Days a deleted note stays restorable before its history is cleared. 0 keeps them forever.',
 				min: 0,

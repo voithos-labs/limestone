@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { Check, Search, Plus } from '@lucide/svelte';
 	import type { MenuItem, MenuEntry } from '#lib/overlays.svelte.js';
 	import { isMenuItem as isItem } from '#lib/overlays.svelte.js';
@@ -99,7 +99,7 @@
 				left = Math.max(8, a.right - m.width);
 			}
 		}
-		pos = { top, left };
+		pos = { top: Math.round(top), left: Math.round(left) };
 	}
 
 	function onDocPointerDown(e: PointerEvent) {
@@ -107,6 +107,10 @@
 		if (menuEl?.contains(e.target as Node)) return;
 		if (anchor?.contains(e.target as Node)) return;
 		open = false;
+	}
+
+	function revealActive(block: ScrollLogicalPosition) {
+		void tick().then(() => menuEl?.querySelector('.menu-item.active')?.scrollIntoView({ block }));
 	}
 
 	function onKey(e: KeyboardEvent) {
@@ -118,6 +122,7 @@
 		}
 		if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) {
 			activeIndex = navCount === 0 ? -1 : activeIndex < 0 ? 0 : (activeIndex + 1) % navCount;
+			revealActive('nearest');
 			e.preventDefault();
 		} else if (e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey)) {
 			activeIndex =
@@ -126,6 +131,7 @@
 					: activeIndex < 0
 						? navCount - 1
 						: (activeIndex - 1 + navCount) % navCount;
+			revealActive('nearest');
 			e.preventDefault();
 		} else if (e.key === 'Enter') {
 			if (activeIndex >= 0 && actionable[activeIndex]) {
@@ -144,13 +150,14 @@
 		if (isOpen && !wasOpen) {
 			wasOpen = true;
 			untrack(() => {
+				if (query !== '') query = '';
 				activeIndex = actionable.findIndex((i) => i.value === selected);
 				if (activeIndex < 0 && actionable.length > 0) activeIndex = 0;
-				if (query !== '') query = '';
 			});
 			queueMicrotask(() => {
 				position();
 				if (searchable) searchEl?.focus();
+				revealActive('center');
 			});
 			window.addEventListener('resize', position);
 			window.addEventListener('scroll', position, true);
@@ -232,7 +239,7 @@
 						{#if Icon}
 							<span class="item-icon"><Icon size={13} strokeWidth={1.75} /></span>
 						{/if}
-						<span class="item-label">{entry.label}</span>
+						<span class="item-label" style:font-family={entry.font}>{entry.label}</span>
 						{#if entry.hint}<span class="item-hint">{entry.hint}</span>{/if}
 						{#if isChecked(entry.value)}
 							<Check size={13} strokeWidth={2} />
@@ -295,8 +302,11 @@
 		display: flex;
 		align-items: center;
 		gap: 8px;
+		flex-shrink: 0;
+		box-sizing: border-box;
+		height: 34px;
 		margin: -4px -4px 4px;
-		padding: 8px 12px;
+		padding: 0 12px;
 		border-bottom: 1px solid var(--menu-search-divider);
 		color: var(--color-ui-muted);
 	}
@@ -348,6 +358,7 @@
 	/* a size smaller than the label, so it sits on the label's baseline rather than centred */
 	.item-hint {
 		align-self: baseline;
+		line-height: 30px;
 		margin-left: auto;
 		padding-left: 16px;
 		font-size: 12px;
@@ -359,7 +370,8 @@
 		align-items: center;
 		gap: 8px;
 		width: 100%;
-		padding: 6px 8px 6px 10px;
+		height: 30px;
+		padding: 0 8px 0 10px;
 		border: 0;
 		background: transparent;
 		border-radius: 5px;
@@ -393,6 +405,7 @@
 	.item-label {
 		align-self: baseline;
 		flex: 1;
+		line-height: 30px;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}

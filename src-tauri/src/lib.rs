@@ -117,6 +117,7 @@ pub fn run() {
                 .status(200)
                 .header("Content-Type", mime)
                 .header("Cache-Control", "public, max-age=31536000, immutable")
+                .header("Access-Control-Allow-Origin", "*")
                 .body(bytes)
                 .unwrap()
         })
@@ -328,6 +329,7 @@ pub fn run() {
             commands::source_commands::update_source_path,
             commands::watch_commands::set_watched_paths,
             commands::settings_commands::get_app_info,
+            commands::settings_commands::list_fonts,
             commands::settings_commands::get_setting,
             commands::settings_commands::get_all_settings,
             commands::settings_commands::get_default_settings,

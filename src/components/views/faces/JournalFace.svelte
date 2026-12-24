@@ -9,6 +9,8 @@
 	import { rawStatefulValue } from '#lib/views/fieldValue.js';
 	import { wallClockToMs } from '#lib/views/dateFormat.js';
 	import type { DocPicker } from '#lib/views/project.svelte.js';
+	import { portal } from '#lib/util/dom.js';
+	import JournalDays from '../JournalDays.svelte';
 	import DocFace from './DocFace.svelte';
 	import ListFace from './ListFace.svelte';
 	import MasonryFace from './MasonryFace.svelte';
@@ -31,6 +33,9 @@
 		view,
 		face,
 		flow = false,
+		covered = false,
+		lifted = false,
+		dayBox = null,
 		onOpenRow,
 		createSignal = 0,
 		docPicker,
@@ -43,6 +48,9 @@
 		view: View;
 		face: ViewFace;
 		flow?: boolean;
+		covered?: boolean;
+		lifted?: boolean;
+		dayBox?: HTMLElement | null;
 		onOpenRow?: (rowId: string, newTab?: boolean | 'side') => void;
 		createSignal?: number;
 		docPicker?: DocPicker;
@@ -103,16 +111,21 @@
 		return isNaN(d.getTime()) ? null : startOfDay(d);
 	}
 
-	// The rows are only the activity timeline's input: which days have entries. The
-	// body face runs its own scoped query for the selected day.
+	// The rows only say which days have entries. The body face runs its own scoped query
+	// for the selected day.
 	async function loadRows() {
-		if (!showActivity) {
-			rows = [];
-			return;
-		}
 		const perfT0 = performance.now();
 		try {
-			rows = await view.getMembers({ face, limit: 5000 });
+			const scope: FilterNode | null = dateField
+				? {
+						op: 'and',
+						children: [
+							face.additive_filter,
+							{ field_id: dateField.id, op: 'on_or_after', value: isoDay(stripStart) }
+						]
+					}
+				: null;
+			rows = await view.getMembers(scope ? { scope, limit: 5000 } : { face, limit: 5000 });
 			const perfQuery = performance.now();
 			requestAnimationFrame(() =>
 				requestAnimationFrame(() => {
@@ -329,6 +342,11 @@
 		create: 'Create entry',
 		art: catAsleep
 	});
+
+	let bodyView: { reload(): unknown } | null = $state(null);
+	export function reload() {
+		void bodyView?.reload();
+	}
 </script>
 
 <div class="journal" class:flow>
@@ -337,6 +355,9 @@
 			<ListFace {view} face={searchFace} onOpenRow={jumpToHit} editable={false} />
 		</div>
 	{:else}
+		<div use:portal={dayBox}>
+			<JournalDays {face} hasEntry={(d) => entries.has(dayKey(d))} solid={covered || lifted} />
+		</div>
 		{#if showActivity}
 			<div class="day-nav">
 				<div
@@ -415,9 +436,23 @@
 								onPicked={onDocPicked}
 							/>
 						{:else if bodyFace.type === 'list'}
-							<ListFace {view} face={bodyFace} {onOpenRow} {createSignal} scope={bodyScope} />
+							<ListFace
+								bind:this={bodyView}
+								{view}
+								face={bodyFace}
+								{onOpenRow}
+								{createSignal}
+								scope={bodyScope}
+							/>
 						{:else}
-							<MasonryFace {view} face={bodyFace} {onOpenRow} {createSignal} scope={bodyScope} />
+							<MasonryFace
+								bind:this={bodyView}
+								{view}
+								face={bodyFace}
+								{onOpenRow}
+								{createSignal}
+								scope={bodyScope}
+							/>
 						{/if}
 					{/key}
 				</div>
@@ -599,6 +634,6 @@
 	}
 
 	.body-face.doc {
-		margin: 40px -24px 0;
+		margin-top: 0;
 	}
 </style>

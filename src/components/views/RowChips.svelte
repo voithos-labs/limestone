@@ -1,7 +1,12 @@
 <script lang="ts">
 	import { Check } from '@lucide/svelte';
 	import type { MemberRow, ViewField } from '#lib/models/View.svelte.js';
-	import { isDerived, isReadOnlyField, isStatusField } from '#lib/models/View.svelte.js';
+	import {
+		isDerived,
+		isReadOnlyField,
+		isStatusField,
+		TODO_ASSIGNED
+	} from '#lib/models/View.svelte.js';
 	import {
 		fieldLabel,
 		folderDir,
@@ -18,6 +23,7 @@
 	import { getFieldIcon } from '#lib/views/filterDisplay.js';
 	import { listPrefixed } from '#lib/views/fieldValue.js';
 	import type { FaceRows } from '#lib/views/FaceRows.svelte.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import CellValue from './CellValue.svelte';
 
 	// One lane of a row's fields. A value is drawn only when the row has it, unless the face
@@ -73,6 +79,10 @@
 	const editable = (f: ViewField) =>
 		editMode && !isReadOnlyField(f) && (f.type === 'tags' || !isDerived(f.type));
 
+	const offered = (f: ViewField) =>
+		editable(f) &&
+		(f.id !== TODO_ASSIGNED || !!cloudStatus.sharing(row.source_id, row.rel_path, row.id));
+
 	function onClick(e: MouseEvent, f: ViewField) {
 		if (!editable(f)) return;
 		e.stopPropagation();
@@ -85,7 +95,7 @@
 
 {#each fields as f (f.id)}
 	{@const has = hasValue(f)}
-	{#if rows.memberOf(row, f) && (has || editable(f)) && (pick === 'all' || (pick === 'filled') === has)}
+	{#if rows.memberOf(row, f) && (has || offered(f)) && (pick === 'all' || (pick === 'filled') === has)}
 		{@const Icon = getFieldIcon(f.type)}
 		{@const due = has ? dueState(row, f) : null}
 		<span
@@ -110,9 +120,7 @@
 			{/if}
 			{#if f.type === 'boolean'}
 				<span class="box" class:on={has}><Check size={10} strokeWidth={3} /></span>
-			{:else if !has && !isStatusField(f)}
-				{#if f.type !== 'tags'}<span class="none">—</span>{/if}
-			{:else if compact && isDate(f)}
+			{:else if compact && has && isDate(f)}
 				{formatDateCompact(
 					f.type === 'created_at'
 						? row.created_at
@@ -120,8 +128,8 @@
 							? row.updated_at
 							: (rawStatefulValue(row, f) as string)
 				)}
-			{:else}
-				<CellValue field={f} {row} sources={rows.sources} {tags} />
+			{:else if has || isStatusField(f)}
+				<CellValue field={f} {row} sources={rows.sources} {tags} brief />
 			{/if}
 		</span>
 	{/if}
@@ -237,12 +245,8 @@
 		font-size: 12px;
 	}
 
-	.prefix.label::after {
+	.value:not(.empty) .prefix.label::after {
 		content: ':';
-	}
-
-	.none {
-		color: var(--color-ui-muted);
 	}
 
 	.box {

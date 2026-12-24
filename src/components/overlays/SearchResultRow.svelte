@@ -16,7 +16,7 @@
 		result: SearchResult;
 		source?: Source | null;
 		active?: boolean;
-		onSelect: () => void;
+		onSelect: (e: MouseEvent) => void;
 	} = $props();
 
 	function parentPath(relPath: string | null): string | null {

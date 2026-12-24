@@ -1,8 +1,9 @@
 <script lang="ts">
 	import type View from '#lib/models/View.svelte.js';
-	import type { FilterNode, ViewFace } from '#lib/models/View.svelte.js';
+	import type { FilterNode, MemberRow, ViewFace } from '#lib/models/View.svelte.js';
+	import { TODO_DONE } from '#lib/models/View.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
-	import { FaceRows } from '#lib/views/FaceRows.svelte.js';
+	import { FaceRows, RowPlaces, cardDate } from '#lib/views/FaceRows.svelte.js';
 	import { PreviewCache, type Preview } from '#lib/views/FaceRows.svelte.js';
 	import NoteCard from '../NoteCard.svelte';
 	import RowEditors from '../editors/RowEditors.svelte';
@@ -16,6 +17,8 @@
 		scope = null,
 		editable = true,
 		moveable = false,
+		quiet = false,
+		limit,
 		onTotal
 	}: {
 		view: View;
@@ -25,13 +28,16 @@
 		scope?: FilterNode | null;
 		editable?: boolean;
 		moveable?: boolean;
+		quiet?: boolean;
+		limit?: number;
 		onTotal?: (n: number) => void;
 	} = $props();
 
 	const rows = new FaceRows(
 		() => view,
 		() => face,
-		() => scope
+		() => scope,
+		() => limit
 	);
 	let editors: RowEditors = $state()!;
 
@@ -39,7 +45,15 @@
 		if (!rows.loading) onTotal?.(rows.total);
 	});
 
-	const checkField = $derived(rows.checkField);
+	export function reload(): Promise<void> {
+		return rows.load(true);
+	}
+
+	const checkField = $derived(
+		(quiet ? null : rows.checkField) ?? view.fields.find((f) => f.id === TODO_DONE) ?? null
+	);
+	const places = new RowPlaces(() => view, rows);
+	const shows = (type: string) => quiet || rows.shown.some((f) => f.type === type);
 	const lanes = $derived(rows.lanes);
 
 	const previewCache = new PreviewCache();
@@ -96,7 +110,7 @@
 
 	// ── Layout ─────────────────────────────────────────────────────────────────
 	const GAP = 12;
-	const COL_MIN = 220;
+	const COL_MIN = 260;
 	let gridW = $state(0);
 	let heights: Record<string, number> = $state({});
 	let settledW = $state(0);
@@ -196,10 +210,16 @@
 						{rows}
 						{editors}
 						{checkField}
-						inline={lanes.inline}
-						meta={lanes.meta}
+						inline={quiet ? [] : lanes.inline}
+						meta={quiet ? [] : lanes.meta}
 						editMode={editable}
 						{moveable}
+						quiet
+						tagged={shows('tags')}
+						place={shows('folder') ? places.of(row) : null}
+						date={shows('updated_at') || shows('created_at')
+							? cardDate(view, face, row)
+							: undefined}
 						preview={face.config.no_preview ? undefined : previews[row.id]}
 						body="flow"
 						onOpen={onOpenRow}

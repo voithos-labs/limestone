@@ -7,8 +7,12 @@
 	import { flushAll } from '#lib/services/platform.js';
 	import { applyMica, currentThemeBackdrop, currentThemeType } from '#lib/services/theme.svelte.js';
 	import Session from '#lib/models/Session.svelte.js';
+	import { TabState } from '#lib/models/EditorState.svelte.js';
 	import Pane from '../components/shell/Pane.svelte';
+	import Rail from '../components/shell/Rail.svelte';
+	import { resolveWindowStyle } from '#lib/services/platform.js';
 	import Palette from '../components/overlays/Palette.svelte';
+	import TabSwitcher from '../components/overlays/TabSwitcher.svelte';
 	import MoveConflictDialog from '../components/dialogs/MoveConflictDialog.svelte';
 	import WelcomeDialog from '../components/dialogs/WelcomeDialog.svelte';
 	import { addSourceRequest, settingsRequest } from '#lib/overlays.svelte.js';
@@ -32,12 +36,22 @@
 	}
 
 	$effect(() => {
-		if (addSourceRequest.pending) untrack(() => session?.editors[0].focusTab({ kind: 'settings' }));
+		if (addSourceRequest.pending) {
+			untrack(() => session?.editors[0].focusTab({ kind: rail ? 'sources' : 'settings' }));
+		}
 	});
 
 	$effect(() => {
-		if (settingsRequest.section) untrack(() => session?.editors[0].focusTab({ kind: 'settings' }));
+		const section = settingsRequest.section;
+		if (!section) return;
+		const kind = rail && (section === 'account' || section === 'sources') ? section : 'settings';
+		untrack(() => session?.editors[0].focusTab({ kind }));
 	});
+
+	const rail = $derived(session?.railed ?? false);
+	const isMac = $derived(
+		resolveWindowStyle(session?.settings.get<string>('appearance.window_style') ?? null) === 'macos'
+	);
 
 	const signedOut = $derived(cloudStatus.expired && !cloudStatus.signedIn);
 	const storageFull = $derived([...cloudStatus.sources.values()].some((s) => s.files === 'full'));
@@ -265,8 +279,10 @@
 	// the last tab closes.
 	$effect(() => {
 		if (!session) return;
+		if (rail) session.settlePlaces();
 		for (const ed of session.editors) {
-			if (ed.tabs.length === 0) {
+			const railHome = rail && ed === session.editors[0];
+			if (ed.strip.length === 0 && !railHome) {
 				if (session.editors.length > 1) session.closeEditor(ed);
 				else ed.openHome();
 				return;
@@ -274,9 +290,14 @@
 			const f = ed.focused;
 			const valid =
 				f?.kind === 'settings' ||
-				(f?.kind === 'preview' && !!ed.preview) ||
+				f?.kind === 'account' ||
+				f?.kind === 'sources' ||
 				(f?.kind === 'tab' && ed.tabs.some((t) => t.id === f.id));
-			if (!valid) ed.openHome();
+			if (!valid) {
+				if (railHome) ed.showPlace(TabState.forHome());
+				else if (rail) ed.focusTab({ kind: 'tab', id: ed.strip[0].id });
+				else ed.openHome();
+			}
 		}
 	});
 
@@ -305,10 +326,15 @@
 	{@const [first, second] = session.editors}
 	<div
 		class="app-layout"
+		class:railed={rail}
+		class:mac={isMac}
 		style:--pane-cols={second
 			? session.editors.map((e) => `minmax(0, ${e.flex}fr)`).join(' ')
 			: '1fr'}
 	>
+		{#if rail}
+			<Rail {session} grip={!isMac} />
+		{/if}
 		<TopBar {session} onAddSource={addSource}></TopBar>
 		<div class="panes">
 			{#each session.editors as editor (editor)}
@@ -332,6 +358,7 @@
 	</div>
 	<ContextMenu />
 	<Palette {session} onAddSource={addSource} />
+	<TabSwitcher />
 	<MoveConflictDialog {session} />
 	<WelcomeDialog {session} />
 {/if}
@@ -342,6 +369,36 @@
 		flex-direction: column;
 		height: 100vh;
 		background: transparent;
+	}
+
+	.app-layout.railed {
+		display: grid;
+		grid-template-columns: 48px minmax(0, 1fr);
+		grid-template-rows: auto minmax(0, 1fr);
+		--pane-inset-left: 0px;
+	}
+
+	.app-layout.railed > :global(.rail) {
+		grid-column: 1;
+		grid-row: 1 / 3;
+	}
+
+	.app-layout.railed > :global(.nav-bar) {
+		grid-column: 2;
+		grid-row: 1;
+	}
+
+	.app-layout.railed > .panes {
+		grid-column: 2;
+		grid-row: 2;
+	}
+
+	.app-layout.railed.mac > :global(.rail) {
+		grid-row: 2;
+	}
+
+	.app-layout.railed.mac > :global(.nav-bar) {
+		grid-column: 1 / 3;
 	}
 
 	.panes {

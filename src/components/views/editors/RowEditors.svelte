@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { TODO_ASSIGNED } from '#lib/models/View.svelte.js';
 	import {
 		ArrowUpRight,
 		CircleDashed,
@@ -9,17 +10,26 @@
 		SquareArrowOutUpRight,
 		SquareCheck,
 		SquareMinus,
+		UserRound,
+		TextCursorInput,
 		Trash2
 	} from '@lucide/svelte';
 	import type View from '#lib/models/View.svelte.js';
 	import type { MemberRow, ViewField } from '#lib/models/View.svelte.js';
 	import type Tag from '#lib/models/Tag.js';
 	import type { FaceRows, RowTag } from '#lib/views/FaceRows.svelte.js';
-	import { isStatusField } from '#lib/models/View.svelte.js';
+	import { isDerived, isReadOnlyField, isStatusField } from '#lib/models/View.svelte.js';
 	import { contextMenu, mark, reportError, toasts, type CtxEntry } from '#lib/overlays.svelte.js';
 	import { copyToNotes, describeShareError } from '#lib/services/cloud.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
-	import { folderDir, rawStatefulValue, statusOf, statusOptions } from '#lib/views/fieldValue.js';
+	import {
+		fieldLabel,
+		folderDir,
+		rawStatefulValue,
+		statusOf,
+		statusOptions
+	} from '#lib/views/fieldValue.js';
+	import { getFieldIcon } from '#lib/views/filterDisplay.js';
 	import { folderId } from '#lib/models/Folder.js';
 	import { moveInto } from '#lib/views/move.svelte.js';
 	import CellEditor from './CellEditor.svelte';
@@ -108,6 +118,7 @@
 
 	// ── Row menu ───────────────────────────────────────────────────────────────
 	let menuRowId: string | null = $state(null);
+	let menuEl: HTMLElement | null = null;
 	let confirmDelete = $state(false);
 	$effect(() => {
 		if (!contextMenu.open) {
@@ -116,6 +127,7 @@
 		}
 	});
 	const statusField = $derived(view.fields.find((f) => isStatusField(f)));
+	const assigned = $derived(view.fields.find((f) => f.id === TODO_ASSIGNED));
 
 	function rowMenu(rowId: string): CtxEntry[] {
 		const row = rows.rows.find((r) => r.id === rowId);
@@ -143,6 +155,15 @@
 		const isTodo = rows.tagSlugsFor(rowId).includes('todo');
 		const status = statusField;
 		const current = status ? statusOf(row, status) : '';
+		const anchor = menuEl;
+		const settable = rows.shown.filter(
+			(f) =>
+				rows.memberOf(row, f) &&
+				!isStatusField(f) &&
+				f.id !== TODO_ASSIGNED &&
+				!isReadOnlyField(f) &&
+				(f.type === 'tags' || !isDerived(f.type))
+		);
 		return [
 			{ label: 'Open', icon: ArrowUpRight, action: () => onOpen?.(rowId) },
 			{
@@ -175,6 +196,32 @@
 								copying = true;
 								moveOpen = true;
 							}
+						}
+					]
+				: []),
+			...(canEdit && anchor && settable.length
+				? [
+						{
+							label: 'Set property',
+							icon: TextCursorInput,
+							children: settable.map((f) => ({
+								label: fieldLabel(f),
+								icon: getFieldIcon(f.type),
+								action: () => {
+									if (f.type === 'boolean') rows.toggle(row, f);
+									else if (f.type === 'tags') tags(row, anchor);
+									else edit(row, f, anchor);
+								}
+							}))
+						}
+					]
+				: []),
+			...(isTodo && canEdit && assigned && anchor
+				? [
+						{
+							label: 'Assign to…',
+							icon: UserRound,
+							action: () => edit(row, assigned, anchor)
 						}
 					]
 				: []),
@@ -219,6 +266,7 @@
 		e.preventDefault();
 		e.stopPropagation();
 		menuRowId = rowId;
+		menuEl = e.currentTarget as HTMLElement;
 		contextMenu.show(e.clientX, e.clientY, () => rowMenu(rowId));
 	}
 
@@ -265,6 +313,8 @@
 			field={editingField}
 			value={editingValue}
 			sourceId={editingRow.source_id}
+			relPath={editingRow.rel_path}
+			docId={editingRow.id}
 			onChange={(v) => editingRow && editingField && rows.writeCell(editingRow, editingField, v)}
 			onRenameOption={(oldV, newV) =>
 				editingField && view.renameOption(editingField, oldV, newV).then(() => rows.load(true))}

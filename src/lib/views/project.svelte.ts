@@ -1,44 +1,62 @@
+import type { RowOpen } from '#lib/views/FaceRows.svelte.js';
+import { SvelteMap } from 'svelte/reactivity';
+import { mark, palette } from '#lib/overlays.svelte.js';
 import View, { ViewFace, type ViewFieldType } from '#lib/models/View.svelte.js';
 import EditorState, { TabState } from '#lib/models/EditorState.svelte.js';
 import { exists } from '@tauri-apps/plugin-fs';
 import { listSources, sourceName } from '#lib/models/Source.js';
-import { folderIdPath, folderIdSource, isSourceRoot } from '#lib/models/Folder.js';
+import Folder, { folderIdPath, folderIdSource, isSourceRoot } from '#lib/models/Folder.js';
 import type { MenuEntry } from '#lib/overlays.svelte.js';
 import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 import {
 	Bookmark,
 	CircleMinus,
 	Copy,
-	Crop,
 	ExternalLink,
 	Eye,
 	EyeOff,
 	ImageUp,
+	LayoutGrid,
+	LayoutPanelTop,
+	List,
 	MonitorX,
+	NotebookText,
 	Pencil,
 	Settings,
+	SquareCheck,
 	Trash2,
-	Users,
-	X
+	Users
 } from '@lucide/svelte';
 import type { SearchResult } from '#lib/services/search.js';
 
-// The project face's sections: which are shown, in what order, folded or not. Kept on the
+// The project face's sections: which are shown and in what order. Kept on the
 // face so a project remembers how it was left
-export type DashSectionId = 'folders' | 'todo' | 'docs';
+export type DashSectionId = 'projects' | 'folders' | 'todo' | 'about';
 export interface DashSection {
 	id: DashSectionId;
 	hidden?: boolean;
-	collapsed?: boolean;
 }
 
 export const DASH_SECTION_LABEL: Record<DashSectionId, string> = {
+	projects: 'Projects',
 	folders: 'Folders',
 	todo: 'Upcoming',
-	docs: 'Recent'
+	about: 'About'
 };
 
-const DEFAULT: DashSection[] = [{ id: 'folders' }, { id: 'todo' }, { id: 'docs' }];
+export type DashNotes = 'feed' | 'masonry' | 'list';
+
+export function dashboardNotes(face: ViewFace): DashNotes {
+	const v = face.config.notes;
+	return v === 'masonry' || v === 'list' ? v : 'feed';
+}
+
+const DEFAULT: DashSection[] = [
+	{ id: 'about' },
+	{ id: 'projects' },
+	{ id: 'folders' },
+	{ id: 'todo' }
+];
 
 export function dashboardSections(face: ViewFace): DashSection[] {
 	const saved = face.config.sections as DashSection[] | undefined;
@@ -53,12 +71,24 @@ export function dashboardSections(face: ViewFace): DashSection[] {
 	}
 	// a section added since the face was saved slots in at its default position
 	DEFAULT.forEach((d, i) => {
-		if (!seen.has(d.id)) out.splice(Math.min(i, out.length), 0, d);
+		if (seen.has(d.id)) return;
+		const next = DEFAULT.slice(i + 1).find((n) => out.some((s) => s.id === n.id));
+		out.splice(next ? out.findIndex((s) => s.id === next.id) : out.length, 0, d);
 	});
 	return out;
 }
 
 const TODO = 'tag:todo';
+
+export const PROJECT_TEMPLATES = [
+	{ id: 'project', label: 'Project', hint: 'Notes, todos and folders', icon: LayoutPanelTop },
+	{ id: 'todo', label: 'Todo list', hint: 'Tasks with due dates', icon: SquareCheck },
+	{ id: 'journal', label: 'Journal', hint: 'A day at a time', icon: NotebookText },
+	{ id: 'notes', label: 'Notes', hint: 'Everything as a list', icon: List },
+	{ id: 'grid', label: 'Grid', hint: 'Everything as cards', icon: LayoutGrid }
+];
+
+export const settingUp = new SvelteMap<string, string>();
 
 export function applyProjectTemplate(view: View, id: string) {
 	const of = (t: ViewFieldType) => view.fields.find((f) => f.type === t)?.id ?? '';
@@ -102,6 +132,9 @@ export function applyProjectTemplate(view: View, id: string) {
 			view.faces = [dash, tasks, board, docs];
 			break;
 		}
+		case 'overview':
+			view.faces = [ViewFace.create('projects', keep([title, of('folder'), tags, updated]))];
+			break;
 		case 'todo':
 			view.faces = [todoList()];
 			break;
@@ -119,21 +152,58 @@ export function applyProjectTemplate(view: View, id: string) {
 	view.state.active_face_id = view.faces[0].id;
 }
 
+const RECENT_PROJECTS = 5;
+
+export function groupProjects(projects: View[], shown?: string | null) {
+	const byName = (a: View, b: View) => a.slug.localeCompare(b.slug);
+	const used = (v: View) => (v.id === shown ? Infinity : v.accessedAt.getTime());
+	const rest = projects
+		.filter((v) => !v.pinned)
+		.sort((a, b) => (used(a) === used(b) ? byName(a, b) : used(b) - used(a)));
+	return {
+		pinned: projects.filter((v) => v.pinned).sort((a, b) => a.pinned - b.pinned || byName(a, b)),
+		recent: rest.slice(0, RECENT_PROJECTS).sort(byName),
+		earlier: rest.slice(RECENT_PROJECTS)
+	};
+}
+
+export function nextPin(projects: View[]): number {
+	return Math.max(0, ...projects.map((v) => v.pinned)) + 1;
+}
+
 export type SetupUnit = { id: string; name: string };
 
-// The preamble is a tab: "new project" opens a fresh one, "turn into project" navigates the
-// unit's own tab there, so setting a place up happens where that place was and cancelling
-// is a step back
-export function openProjectSetup(editor: EditorState, unit?: SetupUnit, inTab?: TabState) {
-	const state = unit ? { unit: unit.id, unit_name: unit.name } : {};
-	if (inTab) {
-		editor.showSetupInTab(inTab, state);
-		return;
+let starting = false;
+
+export function projectStarting(): boolean {
+	return starting;
+}
+
+export async function openProjectSetup(editor: EditorState, unit?: SetupUnit, inTab?: TabState) {
+	if (!unit) return palette.showProjects();
+	if (starting) return;
+	starting = true;
+	try {
+		const view = await View.forUnit(unit.id, unit.name);
+		if (view.temporary) {
+			applyProjectTemplate(view, 'overview');
+			await view.save();
+			// settingUp.set(view.id, PROJECT_TEMPLATES[0].id);
+		}
+		const shown = inTab?.content.type === 'view' ? inTab.content.view.unit : null;
+		if (!inTab) editor.openView(view);
+		else if (shown !== unit.id) editor.showViewInTab(inTab, view);
+		else if (inTab.place === null) editor.replaceViewInTab(inTab, view);
+		else editor.replaceTab(inTab.id, TabState.forView(view));
+	} catch (e) {
+		Folder.reportOpError(
+			e,
+			`${mark('project', unit.name)} couldn't be created.`,
+			() => void openProjectSetup(editor, unit, inTab)
+		);
+	} finally {
+		starting = false;
 	}
-	const tab = TabState.forNew();
-	tab.state = state;
-	editor.openTab(tab);
-	editor.focusTab({ kind: 'tab', id: tab.id });
 }
 
 export type FolderPresence =
@@ -161,10 +231,12 @@ export class DocPicker {
 	activeId: string | null = $state(null);
 	create: ((title?: string) => void) | null = $state(null);
 	onPick: ((id: string) => void) | null = $state(null);
+	onOpen: ((id: string, how: RowOpen) => void) | null = null;
 
-	pick(id: string): void {
-		this.activeId = id;
+	pick(id: string, how: RowOpen = false): void {
 		this.open = false;
+		if (how) return this.onOpen?.(id, how);
+		this.activeId = id;
 		this.onPick?.(id);
 	}
 }
@@ -200,12 +272,7 @@ export function projectMenuItems(view: View, confirmingDelete: boolean): MenuEnt
 		? [{ value: 'add-cover', label: 'Add cover', icon: ImageUp }]
 		: view.coverHidden
 			? [{ value: 'show-cover', label: 'Show cover', icon: Eye }]
-			: [
-					{ value: 'crop-cover', label: 'Adjust cover', icon: Crop },
-					{ value: 'add-cover', label: 'Replace cover', icon: ImageUp },
-					{ value: 'hide-cover', label: 'Hide cover', icon: EyeOff },
-					{ value: 'remove-cover', label: 'Remove cover', icon: X }
-				];
+			: [{ value: 'hide-cover', label: 'Hide cover', icon: EyeOff }];
 	if (unitKind) {
 		// making things is the fab's job; in a project this menu holds the place underneath
 		// and the project on top of it, so the place gets named

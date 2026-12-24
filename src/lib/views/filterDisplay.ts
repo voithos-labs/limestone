@@ -19,12 +19,14 @@ import {
 	LayoutDashboard,
 	GalleryVertical,
 	LayoutGrid,
+	Layers,
 	LayoutPanelTop,
 	FileText,
 	Pin,
 	NotebookText,
 	Box,
-	FolderInput
+	FolderInput,
+	UserRound
 } from '@lucide/svelte';
 import { isSourceRoot } from '#lib/models/Folder.js';
 import View, {
@@ -44,6 +46,7 @@ const FACE_ICONS: Record<ViewFaceType, Component> = {
 	masonry: LayoutDashboard,
 	feed: GalleryVertical,
 	dashboard: LayoutPanelTop,
+	projects: Layers,
 	doc: FileText,
 	calendar: Calendar,
 	pinned: Pin,
@@ -102,6 +105,7 @@ export const FIELD_TYPE_ICONS: Record<ViewFieldType, Component> = {
 	boolean: SquareCheck,
 	select: CircleDot,
 	multiselect: Tags,
+	person: UserRound,
 	title: CaseSensitive,
 	tags: Tag,
 	folder: Folder,

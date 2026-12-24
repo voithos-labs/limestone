@@ -54,7 +54,11 @@ export function highlightTitle(title: string, indices: number[]): string {
 	if (indices.length === 0) return escapeHtml(title);
 	const set = new Set(indices);
 	return [...title]
-		.map((ch, i) => (set.has(i) ? `<mark>${escapeHtml(ch)}</mark>` : escapeHtml(ch)))
+		.map((ch, i) => {
+			const open = set.has(i) && !set.has(i - 1) ? '<mark>' : '';
+			const close = set.has(i) && !set.has(i + 1) ? '</mark>' : '';
+			return open + escapeHtml(ch) + close;
+		})
 		.join('');
 }
 

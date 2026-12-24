@@ -3,12 +3,12 @@
 	import type Session from '#lib/models/Session.svelte.js';
 	import type EditorState from '#lib/models/EditorState.svelte.js';
 	import { TabState } from '#lib/models/EditorState.svelte.js';
+	import { resolveWindowStyle } from '#lib/services/platform.js';
 	import HomePage from '../pages/HomePage.svelte';
 	import SharedPage from '../pages/SharedPage.svelte';
 	import SettingsPage from '../pages/SettingsPage.svelte';
 	import ViewPage from '../pages/ViewPage.svelte';
 	import FolderPage from '../pages/FolderPage.svelte';
-	import ProjectSetup from '../pages/ProjectSetup.svelte';
 	import LicensesPage from '../pages/LicensesPage.svelte';
 	import DocumentEditor from '../editor/DocumentEditor.svelte';
 	import PdfViewer from '../pdf/PdfViewer.svelte';
@@ -25,9 +25,18 @@
 		onAddSource: () => void;
 	} = $props();
 
+	const BREAKPOINTS = [1040, 860, 680, 560];
+
 	const tab = $derived(editor.focusedTab);
 	const active = $derived(session.active === editor);
-	const flush = $derived(editor !== session.editors[0] && !!tab && tab === editor.tabs[0]);
+	const railed = $derived(
+		(session.settings.get<boolean>('appearance.sidebar') ?? false) &&
+			resolveWindowStyle(session.settings.get<string>('appearance.window_style') ?? null) !==
+				'macos'
+	);
+	const flush = $derived(
+		(railed || editor !== session.editors[0]) && !!tab && tab === editor.strip[0]
+	);
 	let el: HTMLElement | undefined = $state();
 	let docEditor: DocumentEditor | undefined = $state();
 	let focusSeen = 0;
@@ -40,6 +49,7 @@
 			node.style.setProperty('--pane-left', `${r.left}px`);
 			node.style.setProperty('--pane-width', `${r.width}px`);
 			node.style.setProperty('--pane-height', `${r.height}px`);
+			node.dataset.narrow = BREAKPOINTS.filter((w) => r.width <= w).join(' ');
 		});
 		observer.observe(node);
 		return () => observer.disconnect();
@@ -74,17 +84,20 @@
 			{:else if tab.content.type === 'pdf'}
 				<PdfViewer {tab} {editor} />
 			{:else if tab.content.type === 'home'}
-				<HomePage {editor} {onAddSource} />
+				<HomePage {editor} settings={session.settings} {onAddSource} />
 			{:else if tab.content.type === 'shared'}
-				<SharedPage {editor} />
-			{:else if tab.content.type === 'new'}
-				<ProjectSetup {tab} {editor} />
+				<SharedPage {editor} settings={session.settings} />
 			{:else if tab.content.type === 'licenses'}
 				<LicensesPage {tab} />
 			{/if}
 		{/key}
 	{:else if editor.focused?.kind === 'settings'}
 		<SettingsPage viewTab={session.getViewTab('settings')} {session} />
+	{:else if editor.focused?.kind === 'account' || editor.focused?.kind === 'sources'}
+		{@const page = editor.focused.kind}
+		{#key page}
+			<SettingsPage viewTab={session.getViewTab(page)} {session} {page} />
+		{/key}
 	{:else}
 		<div class="panel-placeholder">No document selected</div>
 	{/if}
@@ -106,7 +119,7 @@
 	}
 
 	.content-area:first-of-type {
-		margin-left: 12px;
+		margin-left: var(--pane-inset-left, 12px);
 	}
 
 	.content-area:last-of-type {

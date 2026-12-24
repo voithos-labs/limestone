@@ -1,3 +1,4 @@
+import { readPerson } from '#lib/views/people.js';
 import {
 	reportError,
 	addSourceRequest,
@@ -12,6 +13,7 @@ import View, {
 	type MemberRow,
 	type SortKey,
 	type ViewField,
+	dateGroupSort,
 	describeBulkFailure,
 	isBuiltinUnit,
 	isLeafActive,
@@ -20,6 +22,8 @@ import View, {
 	MANUAL_SORT,
 	TODO_DONE,
 	TODO_STATUS,
+	TODO_ASSIGNED,
+	listSavedViewJSON,
 	ViewFace,
 	type FilterLeaf
 } from '#lib/models/View.svelte.js';
@@ -45,9 +49,15 @@ import {
 	getDefaultSourceId,
 	listSources,
 	pickCreationSource,
-	type Source
+	type Source,
+	sourceName
 } from '#lib/models/Source.js';
-import Folder, { folderIdPath, folderIdSource, isSourceRoot } from '#lib/models/Folder.js';
+import Folder, {
+	folderId,
+	folderIdPath,
+	folderIdSource,
+	isSourceRoot
+} from '#lib/models/Folder.js';
 import MarkdownHandle from '#lib/models/MarkdownHandle.js';
 import Doc from '#lib/models/Doc.js';
 import { sanitizeSegment } from '#lib/util/paths.js';
@@ -55,6 +65,7 @@ import { tagId } from '#lib/models/Tag.js';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { SvelteSet } from 'svelte/reactivity';
 import { resolveRelativeDate, wallClockToMs } from '#lib/views/dateFormat.js';
+import { cloudStatus, type Sharing } from '#lib/services/cloudStatus.svelte.js';
 import { readTextFile } from '@tauri-apps/plugin-fs';
 import { cubicOut } from 'svelte/easing';
 import type { TransitionConfig } from 'svelte/transition';
@@ -135,6 +146,15 @@ export class FaceRows {
 		private readonly limit: () => number | undefined = () => undefined
 	) {}
 
+	sharing(row: MemberRow): Sharing | null {
+		const unit = this.view().subfolder ?? this.view().unit;
+		const within =
+			unit?.startsWith('folder:') && folderIdSource(unit) === row.source_id
+				? folderIdPath(unit)
+				: null;
+		return cloudStatus.sharing(row.source_id, row.rel_path, row.id, within);
+	}
+
 	get query(): string {
 		return ((this.view().state.search as string | undefined) ?? '').trim();
 	}
@@ -151,6 +171,7 @@ export class FaceRows {
 			nodeSig(face.additive_filter),
 			scope ? nodeSig(scope) : '',
 			sortSig(face.sort),
+			dateGroupSort(face, view.fields)?.field_id ?? '',
 			((face.config.order as string[] | undefined) ?? []).join(','),
 			this.query
 		].join('#');
@@ -315,14 +336,16 @@ export class FaceRows {
 		const out = new Set<string>();
 		const scope = this.scopeTag;
 		if (scope) out.add(scope);
+		const display = this.face().display_field_ids;
 		for (const f of this.shown) {
-			if (f.unit && isBuiltinUnit(f.unit)) out.add(f.unit.slice('tag:'.length));
+			if (f.unit && isBuiltinUnit(f.unit) && display.includes(f.id))
+				out.add(f.unit.slice('tag:'.length));
 		}
 		return out;
 	}
 
 	get scopeDir(): string | null {
-		const u = this.view().unit;
+		const u = this.view().subfolder ?? this.view().unit;
 		return u && !u.startsWith('tag:') ? folderIdPath(u) : null;
 	}
 
@@ -331,9 +354,11 @@ export class FaceRows {
 	// (after the title) and when or how much (packed right), by face override or type default
 	get shown(): ViewField[] {
 		const view = this.view();
-		return this.face()
+		const out = this.face()
 			.display_field_ids.map((fid) => view.fields.find((f) => f.id === fid))
 			.filter((f): f is ViewField => !!f && f.type !== 'title');
+		const assigned = view.fields.find((f) => f.id === TODO_ASSIGNED);
+		return assigned && !out.includes(assigned) ? [...out, assigned] : out;
 	}
 
 	get checkField(): ViewField | null {
@@ -345,7 +370,7 @@ export class FaceRows {
 		const rest = this.checkField ? this.shown.slice(1) : this.shown;
 		const rightIds = this.face().config.right as string[] | undefined;
 		const isRight = (f: ViewField) =>
-			rightIds ? rightIds.includes(f.id) : !listInlineByDefault(f.type);
+			rightIds && f.id !== TODO_ASSIGNED ? rightIds.includes(f.id) : !listInlineByDefault(f.type);
 		return { inline: rest.filter((f) => !isRight(f)), meta: rest.filter(isRight) };
 	}
 
@@ -367,7 +392,12 @@ export class FaceRows {
 	// a field the view filters or sorts on changes membership or order, so reload after
 	fieldAffectsView(fieldId: string): boolean {
 		const ids = this.readers(fieldId);
-		return this.fieldFiltersView(fieldId) || this.face().sort.some((s) => ids.includes(s.field_id));
+		const face = this.face();
+		return (
+			this.fieldFiltersView(fieldId) ||
+			face.sort.some((s) => ids.includes(s.field_id)) ||
+			dateGroupSort(face, this.view().fields)?.field_id === fieldId
+		);
 	}
 
 	// the rows as the reader dragged them; the face's owner persists the order
@@ -725,19 +755,21 @@ function sourceFor(
 	return source ?? pickCreationSource(sources, defaultSourceId) ?? undefined;
 }
 
-async function createFromContext(
+export async function createFromContext(
 	view: View,
 	ctx: CreateContext,
 	source: Source,
 	title: string,
-	body = ''
+	body = '',
+	extra: { views?: Record<string, unknown> } = {}
 ): Promise<MarkdownHandle> {
+	const views = { ...(seedProperties(view.fields, ctx.fieldValues).views ?? {}), ...extra.views };
 	const doc = await MarkdownHandle.createFromTitle(source, {
 		title: title.trim() || 'Untitled',
 		body,
 		dir: ctx.folderGroupId ? folderPath(ctx.folderGroupId) : '',
 		groupIds: [...ctx.tagGroupIds],
-		properties: seedProperties(view.fields, ctx.fieldValues)
+		properties: Object.keys(views).length ? { views } : {}
 	});
 	const createdAt = createMetaDate(ctx, 'created_at');
 	const updatedAt = createMetaDate(ctx, 'updated_at');
@@ -750,17 +782,25 @@ async function createFromContext(
 	return doc;
 }
 
-export async function createInView(view: View, todo = false): Promise<string | null> {
-	const tags = view.fields.find((f) => f.type === 'tags');
-	const face = ViewFace.create('list');
-	if (todo && tags) face.addBasicFilter({ field_id: tags.id, op: 'has_any', value: ['tag:todo'] });
+export async function noteTarget(
+	view: View,
+	face: ViewFace,
+	scope?: FilterNode | null
+): Promise<{ ctx: CreateContext; source: Source | null }> {
 	const [sources, folders, defaultSourceId] = await Promise.all([
 		listSources(),
 		Folder.list(),
 		getDefaultSourceId()
 	]);
-	const ctx = deriveCreateContext(view, face, folders);
-	const source = sourceFor(ctx, sources, folders, defaultSourceId);
+	const ctx = deriveCreateContext(view, face, folders, scope);
+	return { ctx, source: sourceFor(ctx, sources, folders, defaultSourceId) ?? null };
+}
+
+export async function createInView(view: View, todo = false): Promise<string | null> {
+	const tags = view.fields.find((f) => f.type === 'tags');
+	const face = ViewFace.create('list');
+	if (todo && tags) face.addBasicFilter({ field_id: tags.id, op: 'has_any', value: ['tag:todo'] });
+	const { ctx, source } = await noteTarget(view, face);
 	if (!source) return null;
 	return (await createFromContext(view, ctx, source, '')).id;
 }
@@ -954,6 +994,11 @@ function collectFieldDefault(
 			out[field.name] = resolveRelativeDate(leaf.value) ?? leaf.value;
 		return;
 	}
+	if (field.type === 'person') {
+		const who = leaf.op === 'eq' ? readPerson(leaf.value) : null;
+		if (who) out[field.name] = who.stored;
+		return;
+	}
 	if (leaf.op === 'eq') out[field.name] = leaf.value;
 }
 
@@ -971,7 +1016,7 @@ const PREVIEW_MAX = 280;
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif']);
 const IMAGE_EMBED_RE = /!\[\[([^\]\n]+?)\]\]|!\[([^\]\n]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/;
 
-function stripMd(s: string): string {
+export function stripMd(s: string): string {
 	return s
 		.replace(/```[\s\S]*?```/g, ' ')
 		.replace(/`([^`]*)`/g, '$1')
@@ -1155,6 +1200,64 @@ class History {
 		this.undos.push(e);
 		return true;
 	}
+}
+
+export type Place = { label: string; emoji?: string; synced?: string; project?: boolean };
+
+export class RowPlaces {
+	private projects: Map<string, Place> = $state(new Map());
+	private readonly view: () => View;
+	private readonly rows: FaceRows;
+
+	constructor(view: () => View, rows: FaceRows) {
+		this.view = view;
+		this.rows = rows;
+		$effect(() => {
+			void rows.rows;
+			listSavedViewJSON()
+				.then((all) => {
+					this.projects = new Map(
+						all
+							.filter((v) => v.unit?.startsWith('folder:'))
+							.map((v) => [
+								v.unit as string,
+								{ label: v.slug, emoji: v.emoji || undefined, project: true }
+							])
+					);
+				})
+				.catch((e) => console.error('projects unread', e));
+		});
+	}
+
+	of(row: MemberRow): Place | null {
+		const segs = row.rel_path.split('/').slice(0, -1);
+		const own = this.view().subfolder ?? this.view().unit;
+		const unit = own?.startsWith('folder:') ? own : null;
+		const path = unit && folderIdSource(unit) === row.source_id ? folderIdPath(unit) : '';
+		const depth = path ? path.split('/').length : 0;
+		for (let i = segs.length; i > depth; i--) {
+			const project = this.projects.get(folderId(row.source_id, segs.slice(0, i).join('/')));
+			if (project) return this.distinct(project, row);
+		}
+		return segs.length > depth ? this.distinct({ label: segs[segs.length - 1] }, row) : null;
+	}
+
+	private distinct(place: Place, row: MemberRow): Place {
+		const name = () => {
+			const source = this.rows.sources.find((s) => s.id === row.source_id);
+			return source ? sourceName(source) : '';
+		};
+		const unit = this.view().unit;
+		const inside = unit?.startsWith('folder:') && folderIdSource(unit) === row.source_id;
+		if (!inside && cloudStatus.synced.has(row.source_id)) return { ...place, synced: name() };
+		const twin = [...this.projects.values()].some((p) => p !== place && p.label === place.label);
+		return twin && name() ? { ...place, label: `${name()} / ${place.label}` } : place;
+	}
+}
+
+export function cardDate(view: View, face: ViewFace, row: MemberRow): string | number {
+	const type = view.fields.find((f) => f.id === face.sort[0]?.field_id)?.type;
+	return row[type === 'created_at' ? 'created_at' : 'updated_at'];
 }
 
 export const history = new History();

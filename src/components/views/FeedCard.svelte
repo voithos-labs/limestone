@@ -1,58 +1,107 @@
+<script lang="ts" module>
+	const waiting: (() => void)[] = [];
+	let draining = false;
+
+	function drain() {
+		waiting.shift()?.();
+		if (waiting.length) requestAnimationFrame(drain);
+		else draining = false;
+	}
+
+	function queueMount(mount: () => void) {
+		waiting.push(mount);
+		if (draining) return;
+		draining = true;
+		requestAnimationFrame(drain);
+	}
+
+	export function scrollerOf(node: Element): Element | null {
+		for (let el = node.parentElement; el; el = el.parentElement) {
+			const flow = getComputedStyle(el).overflowY;
+			if (flow === 'auto' || flow === 'scroll') return el;
+		}
+		return null;
+	}
+</script>
+
 <script lang="ts">
-	import type { MemberRow } from '#lib/models/View.svelte.js';
+	import { TODO, type MemberRow } from '#lib/models/View.svelte.js';
 	import { TabState } from '#lib/models/EditorState.svelte.js';
 	import type EditorState from '#lib/models/EditorState.svelte.js';
 	import type { SettingsState } from '#lib/models/Settings.svelte.js';
 	import Doc, { type AnyDoc } from '#lib/models/Doc.js';
 	import DocumentEditor from '../editor/DocumentEditor.svelte';
-	import { ArrowUpRight, PanelRight, SquareArrowOutUpRight, TextCursor } from '@lucide/svelte';
+	import {
+		ArrowUpRight,
+		Check,
+		CircleCheckBig,
+		Cloud,
+		GripVertical,
+		Maximize2,
+		PanelRight
+	} from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
+	import ScrollThumb from '../ui/ScrollThumb.svelte';
+	import SharedMark from '../ui/SharedMark.svelte';
+	import type { Sharing } from '#lib/services/cloudStatus.svelte.js';
+	import catAwake from '#assets/art/cat-awake.txt?raw';
+	import { flushAll } from '#lib/services/platform.js';
+	import { startMove, endMove } from '#lib/views/move.svelte.js';
+	import { openHow, type Place } from '#lib/views/FaceRows.svelte.js';
+	import { formatDateCompact, isStampTitle } from '#lib/views/dateFormat.js';
+	import type { SearchResult } from '#lib/services/search.js';
+	import { SNIPPET_MARK_START, SNIPPET_MARK_END } from '#lib/util/dom.js';
 
 	let {
 		row,
+		hit,
+		tint = '',
+		place = null,
+		tags = [],
+		sharing = null,
+		date,
+		done = null,
+		onToggle,
+		moveable = false,
 		editor,
 		settings,
 		active,
-		autofocus = false,
 		warm,
 		onActivate,
-		onOpen
+		onClose,
+		onSettled,
+		onOpen,
+		onChanged,
+		ghost
 	}: {
 		row: MemberRow;
+		hit?: SearchResult;
+		tint?: string;
+		place?: Place | null;
+		tags?: string[];
+		sharing?: Sharing | null;
+		date: string | number;
+		done?: boolean | null;
+		onToggle?: () => void;
+		moveable?: boolean;
 		editor: EditorState;
 		settings: SettingsState;
 		active: boolean;
-		autofocus?: boolean | 'title';
 		warm?: Promise<AnyDoc>;
 		onActivate: () => void;
+		onClose: () => void;
+		onSettled?: () => void;
 		onOpen?: (rowId: string, newTab?: boolean | 'side') => void;
+		onChanged?: () => void;
+		ghost?: { origin: () => HTMLElement | null; instant: boolean; onDone: () => void };
 	} = $props();
 
 	let el: HTMLElement | null = $state(null);
 	let near = $state(untrack(() => !!warm));
 	let innerH = $state(0);
-	let expanded = $state(false);
-	const CLAMP = 840;
-	const tall = $derived(innerH > CLAMP + 80);
+	const CLAMP = 300;
+	const tall = $derived(innerH > CLAMP + 40);
 	let bodyEl: HTMLElement | null = $state(null);
-
-	async function setExpanded(next: boolean) {
-		const node = bodyEl;
-		if (next === expanded) return;
-		const from = node?.offsetHeight ?? 0;
-		expanded = next;
-		if (!node || !tall) return;
-		await tick();
-		const to = node.offsetHeight;
-		if (from === to) return;
-		node.animate(
-			[
-				{ maxHeight: `${from}px`, overflow: 'hidden' },
-				{ maxHeight: `${to}px`, overflow: 'hidden' }
-			],
-			{ duration: 50, easing: 'ease-out' }
-		);
-	}
 	let tab: TabState | null = $state(null);
 	let failed = $state(false);
 
@@ -62,16 +111,292 @@
 		const io = new IntersectionObserver(
 			([entry]) => {
 				if (!entry.isIntersecting) return;
-				near = true;
+				queueMount(() => (near = true));
 				io.disconnect();
 			},
-			{ rootMargin: '200px 0px' }
+			{ root: scrollerOf(node), rootMargin: '1200px 0px' }
 		);
 		io.observe(node);
 		return () => io.disconnect();
 	});
 
 	const mounted = $derived(near || active);
+
+	const ROOM = 40;
+	const WIDER = 28;
+	const TALLEST = 0.6;
+	const LIFT_MS = 190;
+	const DROP_MS = 150;
+	const EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
+	let layerEl: HTMLElement | null = $state(null);
+	let cardEl: HTMLElement | null = $state(null);
+	let docEditor: DocumentEditor | null = $state(null);
+	let lifted = $state(false);
+	let carrying = $state(false);
+	const up = $derived(lifted && (active || !!ghost));
+	let held = $state(0);
+	let frame = $state({ top: 0, left: 0, width: 0, max: 0 });
+	let landing: { anchor: number; head: number } | 'title' | null = null;
+	let moving: Animation | null = null;
+	let rest: DOMRect | null = null;
+	let dialog: DOMRect | null = null;
+	let covered: HTMLElement | null = null;
+	let gap: { left: number; top: number; width: number; height: number } | null = $state(null);
+	let formatBar = $state(true);
+
+	const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+	function slideTo(from: DOMRect, to: DOMRect, back: boolean) {
+		const away = {
+			transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)`,
+			width: `${from.width}px`,
+			height: `${from.height}px`,
+			borderRadius: '8px',
+			overflow: 'hidden'
+		};
+		const home = {
+			transform: 'none',
+			width: `${to.width}px`,
+			height: `${to.height}px`,
+			borderRadius: '20px',
+			overflow: 'hidden'
+		};
+		moving?.cancel();
+		moving = cardEl!.animate(back ? [home, away] : [away, home], {
+			duration: still() ? 0 : back ? DROP_MS : LIFT_MS,
+			easing: EASE,
+			fill: back ? 'forwards' : 'none'
+		});
+		return moving.finished.catch(() => {});
+	}
+
+	function uncover() {
+		if (covered) covered.style.visibility = '';
+		covered = null;
+		gap = null;
+	}
+
+	function cover(source: HTMLElement, from: DOMRect, area: DOMRect) {
+		if (!source.matches('.card')) return false;
+		covered = source;
+		source.style.visibility = 'hidden';
+		if (from.height >= 90 && from.width >= 190)
+			gap = {
+				left: from.left - area.left,
+				top: from.top - area.top,
+				width: from.width,
+				height: from.height
+			};
+		return true;
+	}
+
+	async function contentReady() {
+		for (let tries = 0; tries < 60 && active; tries++) {
+			if (bodyEl?.querySelector('.block-list')) return;
+			await new Promise(requestAnimationFrame);
+		}
+	}
+
+	async function fit(page: Element) {
+		if (!el || !cardEl) return;
+		const area = page.getBoundingClientRect();
+		const width = Math.min(el.getBoundingClientRect().width + WIDER, area.width - 32);
+		const max = Math.min(Math.max(area.height * TALLEST, 320), area.height - ROOM * 2);
+		frame = { ...frame, left: (area.width - width) / 2, width, max };
+		await tick();
+		if (!cardEl) return;
+		const spare = (area.height - cardEl.offsetHeight) / 2;
+		frame = { ...frame, top: Math.max(ROOM, Math.min(spare, area.height * 0.2)) };
+		await tick();
+	}
+
+	$effect(() => {
+		const page = up && active ? layerEl?.parentElement : null;
+		if (!page) return;
+		let first = true;
+		const watch = new ResizeObserver(() => {
+			if (!first) void fit(page);
+			first = false;
+		});
+		watch.observe(page);
+		return () => watch.disconnect();
+	});
+
+	async function lift() {
+		if (ghost) await contentReady();
+		const page = el?.closest('.view-page, .folder-page, .home, .shared-page');
+		if (!page || !el || !layerEl || !cardEl || lifted || !active) return;
+		const source = ghost && !ghost.instant ? ghost.origin() : null;
+		const from = rest ?? (source ?? cardEl).getBoundingClientRect();
+		rest = null;
+		const area = page.getBoundingClientRect();
+		held = from.height;
+		lifted = true;
+		if (!ghost) el.style.height = `${held}px`;
+		page.appendChild(layerEl);
+		await fit(page);
+		if (!cardEl || !active) return;
+		if (!ghost || source) {
+			const swapped = !!source && cover(source, from, area);
+			void slideTo(from, cardEl.getBoundingClientRect(), false);
+			if (source && !swapped && !still())
+				cardEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 90 });
+		}
+		void land();
+	}
+
+	async function land() {
+		const at = landing;
+		landing = null;
+		if (at === 'title') {
+			cardEl?.querySelector<HTMLInputElement>('.title-input')?.focus();
+			return;
+		}
+		for (let tries = 0; tries < 20 && active; tries++) {
+			if (bodyEl?.querySelector('.block-host [contenteditable="true"]')) break;
+			await new Promise(requestAnimationFrame);
+		}
+		if (!active) return;
+		formatBar = !at || at.anchor === at.head;
+		await tick();
+		const long = !!bodyEl && bodyEl.scrollHeight > bodyEl.clientHeight;
+		if (!at && !ghost && !long) return docEditor?.focusEnd();
+		await docEditor?.select(at ?? { anchor: 0, head: 0 });
+		showTitle();
+	}
+
+	function showTitle() {
+		const caret = getSelection();
+		if (!bodyEl?.scrollTop || !caret?.rangeCount) return;
+		const range = caret.getRangeAt(0);
+		const line =
+			range.getClientRects()[0] ?? range.startContainer.parentElement?.getBoundingClientRect();
+		if (!line || !bodyEl.contains(range.startContainer)) return;
+		const below = line.bottom - bodyEl.getBoundingClientRect().top + bodyEl.scrollTop;
+		if (below < bodyEl.clientHeight) bodyEl.scrollTop = 0;
+	}
+
+	async function drop() {
+		if (!lifted || !el || !cardEl || !layerEl) return;
+		if (layerEl.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+		getSelection()?.removeAllRanges();
+		if (bodyEl) bodyEl.scrollTop = 0;
+		const from = dialog ?? cardEl.getBoundingClientRect();
+		await tick();
+		if (active || !el || !cardEl) return;
+		if (ghost) return void settleBack(from);
+		const slot = el.getBoundingClientRect();
+		const height = cardEl.getBoundingClientRect().height;
+		if (Math.abs(height - slot.height) >= 1 && !still()) {
+			el.animate([{ height: `${slot.height}px` }, { height: `${height}px` }], {
+				duration: DROP_MS,
+				easing: EASE
+			});
+		}
+		held = height;
+		await slideTo(new DOMRect(slot.x, slot.y, slot.width, height), from, true);
+		if (active || !el || !layerEl) return;
+		el.appendChild(layerEl);
+		lifted = false;
+		held = 0;
+		moving?.cancel();
+		moving = null;
+	}
+
+	async function settleBack(from: DOMRect) {
+		uncover();
+		const to = ghost!.origin()?.getBoundingClientRect();
+		const duration = still() ? 0 : DROP_MS;
+		const fade = cardEl!.animate([{ opacity: 1 }, { opacity: 1, offset: 0.4 }, { opacity: 0 }], {
+			duration,
+			fill: 'forwards'
+		});
+		if (to) await slideTo(to, from, true);
+		else await fade.finished.catch(() => {});
+		ghost?.onDone();
+	}
+
+	function close() {
+		dialog = cardEl?.getBoundingClientRect() ?? null;
+		onClose();
+	}
+
+	$effect(() => {
+		if (active) untrack(() => void lift());
+		else untrack(() => void drop());
+	});
+
+	$effect(() => {
+		const layer = layerEl;
+		return () => {
+			uncover();
+			layer?.remove();
+		};
+	});
+
+	async function onCardClick(e: MouseEvent) {
+		const target = e.target as Element;
+		if (active || lifted || !isNote || e.defaultPrevented) return;
+		if (target.closest('button, a, [role="button"], [data-wikilink], .grip')) return;
+		const how = openHow(e);
+		if (how) return onOpen?.(row.id, how);
+		if (target.closest('.title-input, .title-left')) landing = 'title';
+		else landing = target.closest('.block-list') ? await spot(e.clientX, e.clientY) : null;
+		rest = cardEl?.getBoundingClientRect() ?? null;
+		onActivate();
+	}
+
+	async function spot(x: number, y: number): Promise<{ anchor: number; head: number } | null> {
+		const range = docEditor?.selected();
+		if (range && range.anchor !== range.head) return range;
+		const native = getSelection();
+		const under = document.caretRangeFromPoint(x, y);
+		if (!native || !under) return null;
+		native.collapse(under.startContainer, under.startOffset);
+		native.modify('extend', 'forward', 'character');
+		await new Promise(requestAnimationFrame);
+		const at = docEditor?.selected()?.anchor;
+		return at === undefined ? null : { anchor: at, head: at };
+	}
+
+	const menuOpen = () => !!document.querySelector('.menu, .pop');
+
+	function onCardKey(e: KeyboardEvent) {
+		if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && active && !e.defaultPrevented) {
+			e.preventDefault();
+			e.stopPropagation();
+			void openFull(true);
+			return;
+		}
+		if (e.key !== 'Escape' || !active || e.defaultPrevented || e.isComposing || menuOpen()) return;
+		e.preventDefault();
+		e.stopPropagation();
+		close();
+	}
+
+	function onScrim(e: PointerEvent) {
+		if (e.button !== 0 || menuOpen()) return;
+		e.preventDefault();
+		close();
+	}
+
+	async function openFull(how?: boolean | 'side') {
+		if (active) close();
+		await flushAll();
+		onOpen?.(row.id, how);
+	}
+
+	async function openHistory() {
+		const note = tab?.handle;
+		close();
+		await flushAll();
+		if (note) editor.openDoc(note, { history_open: true });
+	}
+
+	function onDeleted() {
+		close();
+		onChanged?.();
+	}
 
 	$effect(() => {
 		if (!mounted || tab || failed) return;
@@ -93,7 +418,7 @@
 		const hide = !active;
 		const list = bodyEl?.querySelector('.doc-editor > .editor > .block-list');
 		if (!list) return;
-		let trailing = hide;
+		let trailing = hide && !list.lastElementChild?.matches('.vr-spacer');
 		for (const host of [...list.querySelectorAll<HTMLElement>(':scope > .block-host')].reverse()) {
 			trailing &&=
 				host.dataset.blockKind === 'paragraph' &&
@@ -104,92 +429,444 @@
 	});
 
 	const isNote = $derived((tab as TabState | null)?.content.type === 'markdown');
+
+	const words = $derived.by(() => {
+		const found = new Set<string>();
+		const marked = new RegExp(
+			`${SNIPPET_MARK_START}([^${SNIPPET_MARK_END}]+)${SNIPPET_MARK_END}`,
+			'g'
+		);
+		for (const m of (hit?.snippet ?? '').matchAll(marked)) {
+			for (const word of m[1].toLowerCase().split(/[^\p{L}\p{N}]+/u)) if (word) found.add(word);
+		}
+		return [...found];
+	});
+
+	let footEl: HTMLElement | null = $state(null);
+	let blank = $state(false);
+	const untitled = $derived(
+		done === null && !blank && !up && !hit?.match_indices?.length && isStampTitle(row.title)
+	);
+	$effect(() => {
+		void innerH;
+		void active;
+		const list = bodyEl?.querySelector('.doc-editor > .editor > .block-list');
+		blank =
+			!!list &&
+			!(list.textContent ?? '').replace(/\u200b/g, '').trim() &&
+			!list.querySelector('img, video, audio, canvas, table, hr, input, iframe, pre');
+		if (!list && !failed && (!tab || isNote)) return;
+		const frame = requestAnimationFrame(() => onSettled?.());
+		return () => cancelAnimationFrame(frame);
+	});
+
+	$effect(() => {
+		void innerH;
+		const list = bodyEl?.querySelector('.doc-editor > .editor > .block-list');
+		if (!list || !words.length || !('highlights' in CSS)) return;
+		const marks = CSS.highlights.get('feed-search') ?? new Highlight();
+		CSS.highlights.set('feed-search', marks);
+		const escaped = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+		const finder = new RegExp(`(?<![\\p{L}\\p{N}])(?:${escaped})(?![\\p{L}\\p{N}])`, 'giu');
+		const ranges: Range[] = [];
+		const walker = document.createTreeWalker(list, NodeFilter.SHOW_TEXT);
+		for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+			for (const m of (node.nodeValue ?? '').matchAll(finder)) {
+				const range = document.createRange();
+				range.setStart(node, m.index);
+				range.setEnd(node, m.index + m[0].length);
+				ranges.push(range);
+				marks.add(range);
+			}
+		}
+		return () => {
+			for (const range of ranges) marks.delete(range);
+		};
+	});
 </script>
 
 <article
-	class="feed-card"
+	class="slot"
+	class:held={lifted}
+	class:ghost={!!ghost}
+	data-id={ghost ? undefined : row.id}
+	style:height={lifted && !ghost ? `${held}px` : null}
 	bind:this={el}
-	onpointerdowncapture={(e) => {
-		if (active || !isNote || (e.target as HTMLElement).closest('.toggle, .actions')) return;
-		void setExpanded(true);
-		onActivate();
-	}}
 >
-	{#if mounted && tab && isNote}
-		<div
-			class="body"
-			bind:this={bodyEl}
-			class:clamped={tall && !expanded}
-			style:max-height={tall && !expanded ? `${CLAMP}px` : null}
-		>
-			<div bind:clientHeight={innerH}>
-				<DocumentEditor
-					{tab}
-					{editor}
-					{settings}
-					flow
-					barHeader
-					findBar={false}
-					{autofocus}
-					readOnly={!active}
-					showOpenFolder={false}
-				/>
-			</div>
-		</div>
-		{#if tall}
-			<button class="toggle" type="button" onclick={() => setExpanded(!expanded)}>
-				{expanded ? 'Collapse' : 'Expand'}
-			</button>
+	{#if lifted && !ghost}<pre
+			class="cat"
+			class:leaving={!active}
+			aria-hidden="true">{catAwake}</pre>{/if}
+	<div class="layer" class:lifted class:carrying bind:this={layerEl}>
+		{#if gap}
+			<pre
+				class="cat"
+				aria-hidden="true"
+				style:inset="auto"
+				style:left="{gap.left}px"
+				style:top="{gap.top}px"
+				style:width="{gap.width}px"
+				style:height="{gap.height}px">{catAwake}</pre>
 		{/if}
-		<div class="actions">
-			<button
-				type="button"
-				title="Open to the side"
-				aria-label="Open to the side"
-				onclick={() => onOpen?.(row.id, 'side')}
-			>
-				<PanelRight size={14} strokeWidth={1.75} />
-			</button>
-			<button
-				type="button"
-				title="Open in new tab"
-				aria-label="Open in new tab"
-				onclick={() => onOpen?.(row.id, true)}
-			>
-				<SquareArrowOutUpRight size={14} strokeWidth={1.75} />
-			</button>
-			<button type="button" title="Open" aria-label="Open" onclick={() => onOpen?.(row.id)}>
-				<TextCursor size={14} strokeWidth={1.75} />
-			</button>
+		{#if lifted}
+			<div class="scrim" class:leaving={!active} role="presentation" onpointerdown={onScrim}></div>
+		{/if}
+		<div
+			class="feed-card {tint}"
+			class:lifted
+			class:up
+			class:tinted={!!tint}
+			class:pending={!mounted || (!tab && !failed)}
+			class:active
+			class:untitled
+			class:checked={done !== null}
+			class:done={done === true}
+			bind:this={cardEl}
+			role={lifted ? 'dialog' : 'presentation'}
+			aria-modal={lifted ? 'true' : undefined}
+			aria-label={lifted ? row.title : undefined}
+			style:top={lifted ? `${frame.top}px` : null}
+			style:left={lifted ? `${frame.left}px` : null}
+			style:width={lifted ? `${frame.width}px` : null}
+			style:max-height={up ? `${frame.max}px` : null}
+			onclick={onCardClick}
+			onkeydown={onCardKey}
+			onkeyup={() => (formatBar = true)}
+			onpointerup={() => (formatBar = true)}
+		>
+			{#if mounted && tab && isNote}
+				{#if done !== null}
+					<button
+						class="check"
+						type="button"
+						role="checkbox"
+						aria-checked={done}
+						aria-label={done ? 'Mark not done' : 'Mark done'}
+						onclick={onToggle}
+					>
+						<span class="box"><Check size={11} strokeWidth={3} /></span>
+					</button>
+				{/if}
+				<div
+					class="body"
+					bind:this={bodyEl}
+					class:clamped={tall && !up}
+					class:blank={blank && !active}
+					style:max-height={up ? null : `${tall ? CLAMP : CLAMP + 60}px`}
+				>
+					<div bind:clientHeight={innerH}>
+						<DocumentEditor
+							bind:this={docEditor}
+							{tab}
+							{editor}
+							{settings}
+							flow
+							barHeader
+							metaHost={footEl}
+							titleMarks={active ? undefined : hit?.match_indices}
+							findBar={false}
+							{formatBar}
+							readOnly={!active}
+							showOpenFolder={false}
+							onHistory={openHistory}
+							{onDeleted}
+							onRestored={() => onChanged?.()}
+						/>
+					</div>
+				</div>
+				<div class="foot">
+					<div class="rest">
+						<span class="rest-where">
+							{#if place}
+								<span>
+									{#if place.emoji}<span class="rest-emoji">
+											{place.emoji}
+										</span>{/if}{place.label}{#if place.synced && !sharing}
+										<span class="cloud" title={`Synced in ${place.synced}`}>
+											<Cloud size={12} />
+										</span>
+									{/if}
+								</span>
+							{/if}
+							{#each tags as t (t)}
+								<span>
+									{#if `tag:${t}` === TODO}<span class="rest-todo">
+											<CircleCheckBig size={13} strokeWidth={1.75} />
+										</span>{:else}#{/if}
+									{t}
+								</span>
+							{/each}
+						</span>
+						{#if sharing}<SharedMark {sharing} />{/if}
+						<span>{formatDateCompact(date)}</span>
+					</div>
+					<div class="foot-meta" bind:this={footEl}></div>
+					<div class="actions">
+						<button
+							type="button"
+							title="Open full page (Ctrl+Enter)"
+							aria-label="Open full page"
+							onclick={() => openFull(true)}
+						>
+							<Maximize2 size={13} strokeWidth={1.75} />
+						</button>
+						<button
+							type="button"
+							title="Open to the side"
+							aria-label="Open to the side"
+							onclick={() => openFull('side')}
+						>
+							<PanelRight size={14} strokeWidth={1.75} />
+						</button>
+						{#if moveable}
+							<span
+								class="grip"
+								role="presentation"
+								title="Drag into a folder"
+								draggable="true"
+								ondragstart={(e) => {
+									startMove(e, { kind: 'doc', id: row.id }, untitled ? 'Note' : row.title);
+									requestAnimationFrame(() => (carrying = true));
+								}}
+								ondragend={() => {
+									carrying = false;
+									endMove();
+								}}
+							>
+								<GripVertical size={14} strokeWidth={1.75} />
+							</span>
+						{/if}
+					</div>
+				</div>
+			{:else if mounted && (tab || failed)}
+				<button class="plain" type="button" onclick={(e) => onOpen?.(row.id, openHow(e))}>
+					<span class="plain-title">{row.title}</span>
+					<ArrowUpRight size={14} strokeWidth={1.75} />
+				</button>
+			{/if}
+			{#if up}<ScrollThumb scroller={bodyEl} top={24} />{/if}
 		</div>
-	{:else if mounted && (tab || failed)}
-		<button class="plain" type="button" onclick={() => onOpen?.(row.id)}>
-			<span class="plain-title">{row.title}</span>
-			<ArrowUpRight size={14} strokeWidth={1.75} />
-		</button>
-	{/if}
+	</div>
 </article>
 
 <style>
+	.slot {
+		position: relative;
+		flex-shrink: 0;
+		width: 100%;
+		max-width: var(--row-width);
+		margin: 0 auto;
+	}
+
+	.slot.ghost {
+		position: absolute;
+		inset: 0 0 auto;
+		height: 0;
+		overflow: hidden;
+		visibility: hidden;
+	}
+
+	.cat {
+		position: absolute;
+		inset: 0;
+		display: grid;
+		place-content: center;
+		margin: 0;
+		overflow: hidden;
+		font-family: var(--font-mono);
+		font-size: 11px;
+		line-height: 1.15;
+		color: var(--color-ui-muted);
+		user-select: none;
+		animation: dim 160ms ease;
+	}
+
+	.cat.leaving {
+		opacity: 0;
+		transition: opacity 100ms ease;
+	}
+
+	.layer.lifted {
+		position: absolute;
+		inset: 0;
+		z-index: 20;
+	}
+
+	.layer {
+		transition: opacity 110ms ease;
+	}
+
+	.layer.lifted.carrying {
+		opacity: 0.15;
+		pointer-events: none;
+	}
+
+	.scrim {
+		position: absolute;
+		inset: 0;
+		background: rgba(0, 0, 0, 0.45);
+		animation: dim 160ms ease;
+	}
+
+	.scrim.leaving {
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity 150ms ease;
+	}
+
+	@keyframes dim {
+		from {
+			opacity: 0;
+		}
+	}
+
 	.feed-card {
 		position: relative;
 		box-sizing: border-box;
 		width: 100%;
-		max-width: var(--page-max-width, 1200px);
-		margin: 0 auto;
-		min-height: 96px;
-		border-radius: 12px;
-		background: var(--card-bg);
-		box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+		border-radius: 8px;
+		background: transparent;
+		box-shadow: inset 0 0 0 1px var(--color-border);
+		transition: background 110ms ease;
 	}
 
-	:global(:root[data-theme-type='light']) .feed-card {
-		background: rgba(0, 0, 0, 0.025);
-		box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.07);
+	.feed-card:not(.tinted, .lifted):hover {
+		background: var(--chip-bg);
+	}
+
+	.feed-card.pending {
+		min-height: 180px;
+	}
+
+	.feed-card.tinted {
+		background: hsl(var(--tag-h, 0) var(--tag-s, 0%) var(--tag-bg-l, 90%) / var(--area-alpha, 0.4));
+		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+	}
+
+	.foot {
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		box-sizing: border-box;
+		height: 33px;
+		margin-top: 3px;
+		padding: 0 10px 9px 16px;
+	}
+
+	.rest {
+		position: absolute;
+		inset: 0 16px 9px;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-family: var(--font-ui);
+		font-size: 12px;
+		color: var(--color-ui-muted);
+		pointer-events: none;
+		transition: opacity 110ms ease;
+	}
+
+	.rest-where {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+
+	.rest-where > span + span {
+		margin-left: 8px;
+	}
+
+	.rest-emoji {
+		margin-right: 5px;
+		font-size: 11px;
+	}
+
+	.cloud {
+		margin-left: 5px;
+	}
+
+	.cloud :global(svg) {
+		vertical-align: -2px;
+	}
+
+	.rest-todo :global(svg) {
+		vertical-align: -2px;
+	}
+
+	.foot-meta,
+	.actions {
+		opacity: 0;
+		transition: opacity 110ms ease;
+	}
+
+	.feed-card:hover .rest,
+	.feed-card:focus-within .rest,
+	.feed-card.active .rest,
+	.feed-card:has(:global(.foot-meta .open)) .rest {
+		opacity: 0;
+	}
+
+	.body :global(.head-row .top-actions),
+	.body :global(.head-row .kebab) {
+		opacity: 0;
+		transition: opacity 110ms ease;
+	}
+
+	.feed-card:hover :is(.foot-meta, .actions),
+	.feed-card:focus-within :is(.foot-meta, .actions),
+	.feed-card.active :is(.foot-meta, .actions),
+	.feed-card:has(:global(.foot-meta .open)) :is(.foot-meta, .actions),
+	.feed-card:hover .body :global(.head-row .top-actions),
+	.feed-card:focus-within .body :global(.head-row .top-actions),
+	.feed-card.active .body :global(.head-row .top-actions),
+	.feed-card:hover .body :global(.head-row .kebab),
+	.feed-card:focus-within .body :global(.head-row .kebab),
+	.feed-card.active .body :global(.head-row .kebab) {
+		opacity: 1;
+	}
+
+	.grip {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 24px;
+		height: 24px;
+		margin-right: -5px;
+		color: var(--color-ui-muted);
+		cursor: grab;
+	}
+
+	.foot-meta {
+		display: flex;
+		flex: 1;
+		min-width: 0;
+		margin-left: -8px;
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+
+	.checked .foot-meta :global(.todo .check) {
+		display: none;
+	}
+
+	.foot-meta :global(.meta-row) {
+		flex-wrap: nowrap;
+		margin: 0;
+	}
+
+	.foot-meta :global(.meta-row *) {
+		flex-shrink: 0;
+		flex-wrap: nowrap;
 	}
 
 	.body {
-		padding: 24px 0 0;
+		--vr-spacer-bg: transparent;
+		padding: 15px 0 0;
+		overflow: auto hidden;
+		scrollbar-width: none;
 		opacity: 0;
 	}
 
@@ -203,32 +880,141 @@
 	}
 
 	.body :global(.doc-editor.flow > .editor:not(:has(> .editor-tail)) > .block-list) {
-		padding-bottom: 36px;
+		padding-bottom: 0;
+	}
+
+	.body.blank :global(.doc-editor.flow > .editor > .block-list) {
+		display: none;
 	}
 
 	.body :global(.block-host[data-feed-trail]) {
 		display: none;
 	}
 
+	.body :global(.block-list::highlight(feed-search)) {
+		background: var(--search-mark-bg, rgba(255, 200, 0, 0.35));
+	}
+
+	.body :global(.doc-editor) {
+		--editor-font-size: 13px !important;
+		--font-editor: var(--font-ui) !important;
+	}
+
+	.body :global(.doc-editor.flow > .editor) {
+		line-height: 1.55;
+		color: var(--color-text-secondary);
+	}
+
+	.body :global(.doc-editor.flow > .editor > .block-list) {
+		padding-inline: 16px;
+	}
+
+	.body :global(.doc-editor.flow .hero-inner) {
+		margin-top: 0;
+		padding: 0 16px 2px;
+	}
+
+	.body.blank :global(.doc-editor.flow .hero-inner) {
+		padding-bottom: 4px;
+	}
+
+	.body :global(.doc-editor.flow .head-row) {
+		margin-block: -1px;
+	}
+
+	.body :global(.doc-editor.flow .title-ghost),
+	.body :global(.doc-editor.flow .title-input) {
+		font-size: 15px;
+		line-height: 20px;
+		letter-spacing: -0.005em;
+	}
+
+	.body :global(.doc-editor.flow .title-input) {
+		color: var(--color-text-secondary);
+	}
+
+	.body :global(.doc-editor.flow .title-ghost:not(.marked)) {
+		visibility: visible;
+		color: transparent;
+	}
+
+	.feed-card:not(.done) .body :global(.title-ghost)::first-letter {
+		text-decoration: underline;
+		text-decoration-color: var(--color-text-secondary);
+		text-decoration-thickness: 1px;
+		text-underline-offset: 3px;
+	}
+
+	.checked .body :global(.title-left) {
+		padding-left: 26px;
+	}
+
+	.done .body :global(.doc-editor.flow .title-input) {
+		color: var(--color-ui-muted);
+		text-decoration: line-through;
+		text-decoration-color: var(--color-border);
+	}
+
+	.untitled .body {
+		padding-top: 11px;
+	}
+
+	.untitled .body :global(.doc-hero) {
+		position: absolute;
+		top: 11px;
+		right: 0;
+		z-index: 1;
+	}
+
+	.untitled .body :global(.title-left),
+	.untitled .body :global(.top-actions) {
+		display: none;
+	}
+
+	.check {
+		position: absolute;
+		top: 17px;
+		left: 16px;
+		z-index: 2;
+		display: inline-flex;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		cursor: pointer;
+	}
+
+	.box {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		box-sizing: border-box;
+		width: 16px;
+		height: 16px;
+		border: 1.5px solid var(--color-ui-muted);
+		border-radius: 4px;
+		color: transparent;
+	}
+
+	.check:hover .box {
+		border-color: var(--color-text-secondary);
+	}
+
+	.done .check .box {
+		border-color: var(--color-accent);
+		background: var(--color-accent);
+		color: #fff;
+	}
+
 	.body.clamped {
-		overflow: hidden;
 		-webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 72px), transparent);
 		mask-image: linear-gradient(to bottom, #000 calc(100% - 72px), transparent);
 	}
 
 	.actions {
-		position: absolute;
-		right: 10px;
-		bottom: 10px;
 		display: flex;
+		flex-shrink: 0;
 		gap: 2px;
-		opacity: 0;
-		transition: opacity 90ms ease;
-	}
-
-	.feed-card:hover .actions,
-	.feed-card:focus-within .actions {
-		opacity: 1;
+		margin-left: auto;
 	}
 
 	.actions button {
@@ -249,44 +1035,20 @@
 		color: var(--color-text-primary);
 	}
 
-	.toggle {
-		display: block;
-		margin: 0 auto 10px;
-		padding: 4px 10px;
-		border: none;
-		border-radius: 6px;
-		background: transparent;
-		font-family: var(--font-ui);
-		font-size: 12px;
-		color: var(--color-ui-muted);
-		cursor: pointer;
-	}
-
-	.toggle:hover {
-		background: var(--chip-bg);
-		color: var(--color-text-primary);
-	}
-
 	.plain {
 		display: flex;
 		align-items: center;
 		gap: 8px;
 		box-sizing: border-box;
 		width: 100%;
-		max-width: var(--page-max-width, 1200px);
-		margin: 0 auto;
-		padding: 24px;
+		padding: 15px 16px;
 		border: none;
 		background: transparent;
 		font-family: var(--font-ui);
-		font-size: 16px;
-		font-weight: 600;
+		font-size: 15px;
+		line-height: 20px;
 		text-align: left;
-		color: var(--color-ui-muted);
-	}
-
-	.plain {
-		color: var(--color-text-primary);
+		color: var(--color-text-secondary);
 		cursor: pointer;
 	}
 
@@ -299,5 +1061,107 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.feed-card.lifted {
+		position: absolute;
+		isolation: isolate;
+		background: var(--color-surface);
+	}
+
+	.feed-card.up {
+		display: flex;
+		flex-direction: column;
+		border-radius: 20px;
+		box-shadow: none;
+	}
+
+	.feed-card.lifted::before,
+	.feed-card.lifted::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		border-radius: inherit;
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity 150ms ease;
+	}
+
+	.feed-card.lifted:not(.tinted)::before {
+		background: var(--chip-bg-hover);
+	}
+
+	.feed-card.lifted::after {
+		box-shadow: var(--menu-shadow);
+	}
+
+	.feed-card.up::before,
+	.feed-card.up::after {
+		opacity: 1;
+		animation: dim 150ms ease;
+	}
+
+	.feed-card.up .body {
+		padding-top: 24px;
+		flex: 0 1 auto;
+		min-height: 110px;
+		overflow-y: auto;
+		cursor: text;
+	}
+
+	.feed-card.lifted.tinted {
+		background: linear-gradient(
+				hsl(var(--tag-h, 0) var(--tag-s, 0%) var(--tag-bg-l, 90%) / var(--area-alpha, 0.4)),
+				hsl(var(--tag-h, 0) var(--tag-s, 0%) var(--tag-bg-l, 90%) / var(--area-alpha, 0.4))
+			)
+			var(--color-surface);
+	}
+
+	.feed-card.up .foot {
+		flex-shrink: 0;
+		align-items: flex-end;
+		height: auto;
+		min-height: 52px;
+		padding: 0 24px 22px 30px;
+	}
+
+	.up .actions {
+		margin-bottom: -1px;
+	}
+
+	.up .foot-meta :global(:is(.meta-row, .tags-chip)) {
+		flex-wrap: wrap;
+	}
+
+	.up .body :global(.doc-editor) {
+		--editor-font-size: 15px !important;
+	}
+
+	.up .body :global(.doc-editor.flow > .editor) {
+		color: var(--color-text-primary);
+	}
+
+	.up .body :global(.doc-editor.flow > .editor > .block-list) {
+		padding-inline: 30px;
+	}
+
+	.up .body :global(.doc-editor.flow > .editor > .editor-tail) {
+		height: 12px;
+		margin-top: 0;
+	}
+
+	.up .body :global(.doc-editor.flow .hero-inner) {
+		padding-inline: 30px 24px;
+	}
+
+	.up .body :global(.doc-editor.flow .title-ghost),
+	.up .body :global(.doc-editor.flow .title-input) {
+		font-size: 18px;
+		line-height: 25px;
+	}
+
+	.feed-card.up .check {
+		top: 29px;
+		left: 30px;
 	}
 </style>
