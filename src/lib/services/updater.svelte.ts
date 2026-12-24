@@ -95,6 +95,7 @@ export async function runStartupUpdateCheck(
 	autoInstall: boolean,
 	onNudge: () => void
 ): Promise<void> {
+	if (import.meta.env.DEV) return;
 	const available = await updater.check();
 	if (!available) return;
 	if (autoInstall) {
