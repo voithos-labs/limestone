@@ -222,7 +222,7 @@
 				<CalendarClock size={soft ? 14 : 12} strokeWidth={1.75} />
 				{#if soft}<span class="date-label">Scheduled</span>{/if}
 				{#if dateOf(schedField)}<span class="date-value">{dateOf(schedField)}</span>
-				{:else if !handle}Schedule{/if}
+				{:else if !handle && !soft}Schedule{/if}
 			</button>
 		{/if}
 		{#if !soft}<span class="sep"></span>{/if}
@@ -239,7 +239,7 @@
 			<Calendar size={soft ? 14 : 12} strokeWidth={1.75} />
 			{#if soft}<span class="date-label">Due</span>{/if}
 			{#if dateOf(dueField)}<span class="date-value">{dateOf(dueField)}</span>
-			{:else if !handle}Due{/if}
+			{:else if !handle && !soft}Due{/if}
 		</button>
 		{#if whoField && (who || shared)}
 			{#if !soft}<span class="sep"></span>{/if}
@@ -282,7 +282,7 @@
 				<StatusIcon
 					kind={statusKind(statusField, statusOf(row, statusField))}
 					color={statusColor(statusField, statusOf(row, statusField))}
-					size={12}
+					size={soft ? 14 : 12}
 				/>
 				{statusOf(row, statusField)}
 			</button>

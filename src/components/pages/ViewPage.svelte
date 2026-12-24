@@ -31,7 +31,7 @@
 	import { isoDay, parseDay, startOfDay } from '#lib/views/journalDays.svelte.js';
 	import { v4 as uuidv4 } from 'uuid';
 	import View from '#lib/models/View.svelte.js';
-	import type { ViewFace, FilterLeaf, FilterNode } from '#lib/models/View.svelte.js';
+	import type { ViewFace, FilterLeaf } from '#lib/models/View.svelte.js';
 	import { listSavedViewJSON, unitDisplayName } from '#lib/models/View.svelte.js';
 	import type EditorState from '#lib/models/EditorState.svelte.js';
 	import { TabState } from '#lib/models/EditorState.svelte.js';
@@ -187,18 +187,9 @@
 		return { back: side('back'), forward: side('forward') };
 	});
 
-	const quickField = $derived(view.quickFilterField(activeFace));
 	const columned = $derived(
 		!!activeFace && !['journal', 'doc', 'feed', 'kanban'].includes(activeFace.type)
 	);
-	const quickScope = $derived.by((): FilterNode | null => {
-		const v = view.state.quick_value as string | undefined;
-		const f = quickField;
-		if (!f || !v) return null;
-		if (f.type === 'tags') return { field_id: f.id, op: 'has_any', value: [v] };
-		if (f.type === 'boolean') return { field_id: f.id, op: 'eq', value: v === '1' };
-		return { field_id: f.id, op: 'eq', value: v };
-	});
 
 	const bodyFlow = true;
 	let bodyEl: HTMLDivElement | null = $state(null);
@@ -910,7 +901,6 @@
 					docked={scrolled && !covered}
 					{lifted}
 					{canNote}
-					noteScope={quickScope}
 					bind:dayBox
 					onFiled={() => faceView?.reload()}
 					onOpenNewTab={(id, name) => onOpenUnit(id, name, true)}
@@ -959,7 +949,6 @@
 						bind:this={faceView}
 						{view}
 						face={activeFace}
-						scope={quickScope}
 						{onOpenRow}
 						onNew={canNote ? newIn : undefined}
 					/>
@@ -968,7 +957,6 @@
 						bind:this={faceView}
 						{view}
 						face={activeFace}
-						scope={quickScope}
 						{onOpenRow}
 					/>
 				{:else if activeFace?.type === 'feed'}
@@ -978,7 +966,6 @@
 						moveable
 						{view}
 						face={activeFace}
-						scope={quickScope}
 						{onOpenRow}
 						{onActive}
 						{editor}
@@ -989,7 +976,6 @@
 						bind:this={faceView}
 						{view}
 						face={activeFace}
-						scope={quickScope}
 						{onOpenRow}
 						onNew={canNote ? newIn : undefined}
 					/>
@@ -998,7 +984,6 @@
 						bind:this={faceView}
 						{view}
 						face={activeFace}
-						scope={quickScope}
 						{onOpenRow}
 						{onActive}
 						{editor}
@@ -1014,7 +999,6 @@
 						bind:this={faceView}
 						{view}
 						face={activeFace}
-						scope={quickScope}
 						canAdd={canAdd && unitKind === 'folder'}
 						{onOpenRow}
 						{onOpenUnit}
@@ -1029,7 +1013,6 @@
 						bind:this={faceView}
 						{view}
 						face={activeFace}
-						scope={quickScope}
 						{onOpenRow}
 						onNew={canNote ? newIn : undefined}
 					/>

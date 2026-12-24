@@ -1,12 +1,11 @@
 <script lang="ts">
-	import { tick, untrack, type Snippet } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { flip } from 'svelte/animate';
 	import {
 		ChevronDown,
 		SlidersHorizontal,
 		Columns3,
 		List,
-		Rows3,
 		Pencil,
 		Copy,
 		Trash2,
@@ -16,71 +15,44 @@
 		FileText,
 		LayoutDashboard,
 		GalleryVertical,
-		GalleryHorizontalEnd,
 		LayoutGrid,
 		Layers,
 		LayoutPanelTop,
-		CalendarClock,
-		ScanLine,
-		ScanBarcode,
-		ChevronRight,
-		Funnel,
-		EyeOff
+		ChevronRight
 	} from '@lucide/svelte';
 	import type View from '#lib/models/View.svelte.js';
-	import type { ViewFace, ViewFaceType, ViewField, FilterNode } from '#lib/models/View.svelte.js';
+	import type { ViewFace, ViewFaceType, ViewField } from '#lib/models/View.svelte.js';
 	import { isStatusField } from '#lib/models/View.svelte.js';
-	import { ctxMenu, isMenuItem, type CtxEntry, type MenuEntry } from '#lib/overlays.svelte.js';
-	import { getFaceIcon, getFieldIcon, fieldMenuEntries } from '#lib/views/filterDisplay.js';
-	import { fieldLabel } from '#lib/views/fieldValue.js';
+	import { ctxMenu, type CtxEntry } from '#lib/overlays.svelte.js';
+	import { getFaceIcon } from '#lib/views/filterDisplay.js';
 	import { history } from '#lib/views/FaceRows.svelte.js';
 	import Menu from '../ui/Menu.svelte';
-	import {
-		dashboardNotes,
-		dashboardSections,
-		DASH_SECTION_LABEL
-	} from '#lib/views/project.svelte.js';
 
 	let {
 		view,
 		face,
 		room = 0,
 		title = '',
-		middle,
-		options,
-		optionsEl = null
+		onOptions
 	}: {
 		view: View;
 		face: ViewFace;
 		room?: number;
 		title?: string;
-		middle?: Snippet;
-		options?: Snippet<[() => void]>;
-		optionsEl?: HTMLButtonElement | null;
+		onOptions?: () => void;
 	} = $props();
 
 	const faceIcon = getFaceIcon;
 	const SwitchIcon = $derived(faceIcon(face));
 
-	// A journal is a day navigator around a body face, so the options that belong to
-	// what's actually drawn (fields, sort, grouping) act on the body.
-	const target = $derived(face.type === 'journal' ? (face.body ?? face) : face);
-
 	let anchorEl: HTMLButtonElement | null = $state(null);
 	let popEl: HTMLDivElement | null = $state(null);
 	let open = $state(false);
-	let part: 'faces' | 'options' = $state('faces');
 	let switchEl: HTMLButtonElement | null = $state(null);
 
-	export function toggleOptions() {
-		show('options', optionsEl);
-	}
-
-	function show(next: 'faces' | 'options', anchor: HTMLButtonElement | null) {
-		const same = open && part === next;
-		part = next;
+	function show(anchor: HTMLButtonElement | null) {
 		anchorEl = anchor;
-		open = !same;
+		open = !open;
 	}
 	let pos: { top: number; left: number } = $state({ top: 0, left: 0 });
 
@@ -88,83 +60,6 @@
 	let renamingId: string | null = $state(null);
 	let renameDraft = $state('');
 	let renameInput: HTMLInputElement | null = $state(null);
-
-	// ── Journal (compound face) ──────────────────────────────────────────────
-	let bodyEl: HTMLButtonElement | null = $state(null);
-	let bodyOpen = $state(false);
-
-	const bodyValue = $derived(face.body?.type ?? 'doc');
-	const BODY_ITEMS = [
-		{ value: 'doc', label: 'Document', icon: FileText },
-		{ value: 'list', label: 'List', icon: List },
-		{ value: 'masonry', label: 'Masonry', icon: LayoutDashboard }
-	];
-	const bodyLabel = $derived(BODY_ITEMS.find((i) => i.value === bodyValue)?.label ?? 'Document');
-	const BodyIcon = $derived(BODY_ITEMS.find((i) => i.value === bodyValue)?.icon ?? FileText);
-
-	function setBody(v: string) {
-		if (v !== bodyValue) view.setFaceBody(face, v as ViewFaceType);
-		bodyOpen = false;
-	}
-
-	let dateFieldEl: HTMLButtonElement | null = $state(null);
-	let dateFieldOpen = $state(false);
-
-	const dateFieldKey = $derived((face.config.date_field as string) ?? 'created_at');
-	const dateFieldItems = $derived.by((): MenuEntry[] => [
-		{ value: 'created_at', label: 'Created', icon: getFieldIcon('created_at') },
-		{ value: 'updated_at', label: 'Updated', icon: getFieldIcon('updated_at') },
-		...fieldMenuEntries(view.fields.filter((f: ViewField) => f.type === 'date'))
-	]);
-	const dateFieldLabel = $derived(
-		dateFieldItems.filter(isMenuItem).find((i) => i.value === dateFieldKey)?.label ?? 'Created'
-	);
-
-	function setDateField(v: string) {
-		face.config.date_field = v;
-		dateFieldOpen = false;
-	}
-
-	const showActivity = $derived(face.config.show_activity === true);
-
-	// a project face's sections: which ones show
-	let sectionsEl: HTMLButtonElement | null = $state(null);
-	let sectionsOpen = $state(false);
-	const sectionItems = $derived(
-		dashboardSections(target).map((s) => ({
-			value: s.id,
-			label: DASH_SECTION_LABEL[s.id],
-			keepOpen: true
-		}))
-	);
-	const shownSections = $derived(
-		dashboardSections(target)
-			.filter((s) => !s.hidden)
-			.map((s) => s.id)
-	);
-	function toggleSection(id: string) {
-		const all = dashboardSections(target);
-		const next = all.map((s) => (s.id === id ? { ...s, hidden: !s.hidden } : s));
-		target.config.sections = next;
-	}
-
-	let notesEl: HTMLButtonElement | null = $state(null);
-	let notesOpen = $state(false);
-	const NOTES_ITEMS = [
-		{ value: 'feed', label: 'Feed', icon: GalleryVertical },
-		{ value: 'masonry', label: 'Masonry', icon: LayoutDashboard },
-		{ value: 'list', label: 'List', icon: List }
-	];
-	const notesItem = $derived(NOTES_ITEMS.find((i) => i.value === dashboardNotes(target))!);
-
-	function setNotes(v: string) {
-		target.config.notes = v;
-		notesOpen = false;
-	}
-
-	function toggleActivity() {
-		face.config.show_activity = !showActivity;
-	}
 
 	let closeOnSwapLeave = false;
 
@@ -177,8 +72,7 @@
 	function onPopLeave() {
 		if (dragId) return;
 		if (!closeOnSwapLeave) return;
-		if (quickOpen || addFaceOpen || renamingId || confirmFor) return;
-		if (bodyOpen || dateFieldOpen) return;
+		if (addFaceOpen || renamingId || confirmFor) return;
 		open = false;
 	}
 
@@ -353,7 +247,7 @@
 
 	async function startRename(f: ViewFace) {
 		if (!pills && !open) {
-			show('faces', switchEl);
+			show(switchEl);
 			await tick();
 		}
 		renamingId = f.id;
@@ -371,28 +265,6 @@
 		f.name = next;
 	}
 
-	let quickEl: HTMLButtonElement | null = $state(null);
-	let quickOpen = $state(false);
-	const quickable = $derived(
-		view.fields.filter(
-			(f: ViewField) => f.type === 'tags' || f.type === 'select' || f.type === 'boolean'
-		)
-	);
-	const quickId = $derived((target.config.quick_filter ?? null) as string | null);
-	const quickLabel = $derived.by(() => {
-		const f = quickId ? view.fields.find((ff) => ff.id === quickId) : null;
-		return f ? fieldLabel(f) : 'Hidden';
-	});
-	const quickItems = $derived.by((): MenuEntry[] => [
-		{ value: '', label: 'Hidden', icon: EyeOff },
-		...fieldMenuEntries(quickable)
-	]);
-	function setQuick(id: string) {
-		target.config.quick_filter = id || undefined;
-		view.state.quick_value = null;
-		quickOpen = false;
-	}
-
 	const faceMenu = (f: ViewFace) => (): CtxEntry[] => [
 		{ label: 'Rename', icon: Pencil, action: () => void startRename(f) },
 		{ label: 'Duplicate', icon: Copy, action: () => duplicateFace(f.id) },
@@ -401,7 +273,7 @@
 			icon: SlidersHorizontal,
 			action: () => {
 				view.state.active_face_id = f.id;
-				show('options', optionsEl);
+				onOptions?.();
 			}
 		},
 		{ divider: true },
@@ -425,21 +297,6 @@
 				]
 			: [])
 	];
-
-	const quickMenu = (): CtxEntry[] | null =>
-		target.type === 'journal' || target.type === 'doc' || face.type === 'journal'
-			? null
-			: [
-					{ divider: true, label: 'Quick filter' },
-					...quickable.map((f) => ({
-						label: fieldLabel(f),
-						icon: getFieldIcon(f.type),
-						checked: f.id === quickId,
-						action: () => setQuick(f.id)
-					})),
-					{ divider: true },
-					{ label: 'Hide', icon: EyeOff, action: () => setQuick('') }
-				];
 
 	function onRenameKey(e: KeyboardEvent, f: ViewFace) {
 		e.stopPropagation();
@@ -473,15 +330,7 @@
 	}
 
 	function anyFlyoutOpen(): boolean {
-		return (
-			addFaceOpen ||
-			sectionsOpen ||
-			quickOpen ||
-			bodyOpen ||
-			dateFieldOpen ||
-			!!renamingId ||
-			!!confirmFor
-		);
+		return addFaceOpen || !!renamingId || !!confirmFor;
 	}
 
 	function navEls(): HTMLElement[] {
@@ -530,9 +379,7 @@
 			untrack(() => {
 				confirmFor = null;
 				renamingId = null;
-				quickOpen = false;
 				addFaceOpen = false;
-				sectionsOpen = false;
 				closeOnSwapLeave = false;
 			});
 			queueMicrotask(() => {
@@ -610,21 +457,18 @@
 		onSelect={addFaceOfType}
 		minWidth={150}
 	/>
-	<span class="pill-split"></span>
-	<span class="middle" use:ctxMenu={quickMenu}>{@render middle?.()}</span>
 {:else}
 	<button
 		class="face-switch"
 		type="button"
 		bind:this={switchEl}
-		onclick={() => show('faces', switchEl)}
+		onclick={() => show(switchEl)}
 		use:ctxMenu={faceMenu(face)}
 	>
 		<SwitchIcon size={15} strokeWidth={1.75} />
 		<span>{face.label}</span>
 		<ChevronDown size={13} strokeWidth={2} />
 	</button>
-	<span class="middle" use:ctxMenu={quickMenu}>{@render middle?.()}</span>
 {/if}
 
 {#if open}
@@ -637,280 +481,111 @@
 		role="menu"
 		tabindex="-1"
 	>
-		{#if part === 'faces'}
-			<div class="pop-label">View Faces</div>
-			<div class="list" class:dragging={!!dragId}>
-				{#each displayFaces as f (f.id)}
-					<div
-						class="row"
-						class:active={f.id === view.state.active_face_id}
-						class:confirming={confirmFor === f.id}
-						class:drag-src={dragId === f.id}
-						animate:flip={{ duration: 160 }}
-					>
-						{#if renamingId === f.id}
-							<span class="name as-input">
-								<input
-									class="rename-input"
-									bind:this={renameInput}
-									bind:value={renameDraft}
-									onblur={() => commitRename(f)}
-									onkeydown={(e) => onRenameKey(e, f)}
-								/>
-							</span>
-						{:else}
-							{@const RowIcon = faceIcon(f)}
-							<button
-								class="name"
-								type="button"
-								data-nav
-								onpointerdown={(e) => armDrag(e, f.id)}
-								onclick={() => selectFace(f.id)}
-								ondblclick={() => startRename(f)}
-							>
-								<RowIcon size={14} strokeWidth={1.75} />
-								<span class="name-text">{f.label}</span>
-							</button>
-						{/if}
-
-						{#if confirmFor === f.id}
-							<button
-								class="icon-btn"
-								type="button"
-								aria-label="Cancel"
-								onclick={() => (confirmFor = null)}
-							>
-								<ArrowLeft size={14} strokeWidth={2} />
-							</button>
-							<button class="confirm-btn" type="button" onclick={() => deleteFace(f.id)}>
-								Confirm
-							</button>
-						{:else}
-							<button
-								class="icon-btn"
-								type="button"
-								aria-label="Rename"
-								onclick={() => startRename(f)}
-							>
-								<Pencil size={13} strokeWidth={1.75} />
-							</button>
-							<button
-								class="icon-btn"
-								type="button"
-								aria-label="Duplicate"
-								onclick={() => duplicateFace(f.id)}
-							>
-								<Copy size={13} strokeWidth={1.75} />
-							</button>
-							{#if view.faces.length > 1}
-								<button
-									class="icon-btn"
-									type="button"
-									aria-label="Delete"
-									onclick={() => (confirmFor = f.id)}
-								>
-									<Trash2 size={13} strokeWidth={1.75} />
-								</button>
-							{/if}
-							<span class="check" class:shown={f.id === view.state.active_face_id}>
-								<span class="dot"></span>
-							</span>
-						{/if}
-					</div>
-				{/each}
-				<button
-					class="action add-face"
-					type="button"
-					data-nav
-					data-flyout
-					bind:this={addFaceEl}
-					onclick={() => (addFaceOpen = !addFaceOpen)}
+		<div class="pop-label">View Faces</div>
+		<div class="list" class:dragging={!!dragId}>
+			{#each displayFaces as f (f.id)}
+				<div
+					class="row"
+					class:active={f.id === view.state.active_face_id}
+					class:confirming={confirmFor === f.id}
+					class:drag-src={dragId === f.id}
+					animate:flip={{ duration: 160 }}
 				>
-					<Plus size={14} strokeWidth={1.75} />
-					<span>Add face</span>
-					<ChevronRight size={13} strokeWidth={2} />
-				</button>
-				<Menu
-					bind:open={addFaceOpen}
-					anchor={addFaceEl}
-					items={ADD_FACE_ITEMS}
-					onSelect={addFaceOfType}
-					minWidth={150}
-					placement="right"
-				/>
-			</div>
-		{:else}
-			<div class="face-scope">
-				<SwitchIcon size={13} strokeWidth={2} />
-				<span class="face-scope-name">{face.label}</span>
-				<span class="face-scope-tag">Options</span>
-			</div>
-
-			{#if pills}
-				<button
-					class="action group-toggle"
-					type="button"
-					data-nav
-					onclick={() => show('faces', optionsEl)}
-				>
-					<GalleryHorizontalEnd size={14} strokeWidth={1.75} />
-					<span>View faces</span>
-					<span class="trailing">{view.faces.length}</span>
-					<ChevronRight size={13} strokeWidth={2} />
-				</button>
-			{/if}
-
-			{@render options?.(() => (open = false))}
-
-			{#if target.type === 'dashboard'}
-				{@const NotesIcon = notesItem.icon}
-				<button
-					class="action group-toggle"
-					type="button"
-					data-nav
-					data-flyout
-					bind:this={notesEl}
-					onclick={() => (notesOpen = !notesOpen)}
-				>
-					<NotesIcon size={14} strokeWidth={1.75} />
-					<span>Notes show as</span>
-					<span class="trailing">{notesItem.label}</span>
-					<ChevronRight size={13} strokeWidth={2} />
-				</button>
-				<button
-					class="action group-toggle"
-					type="button"
-					data-nav
-					data-flyout
-					bind:this={sectionsEl}
-					onclick={() => (sectionsOpen = !sectionsOpen)}
-				>
-					<Rows3 size={14} strokeWidth={1.75} />
-					<span>Side column</span>
-					<span class="trailing">{shownSections.length} of {sectionItems.length}</span>
-					<ChevronRight size={13} strokeWidth={2} />
-				</button>
-			{/if}
-
-			{#if !['journal', 'doc'].includes(target.type)}
-				<button
-					class="action group-toggle"
-					type="button"
-					data-nav
-					data-flyout
-					bind:this={quickEl}
-					onclick={() => (quickOpen = !quickOpen)}
-				>
-					<Funnel size={14} strokeWidth={1.75} />
-					<span>Quick filter</span>
-					<span class="trailing">{quickLabel}</span>
-					<ChevronRight size={13} strokeWidth={2} />
-				</button>
-			{/if}
-
-			{#if face.type === 'journal'}
-				<button
-					class="action group-toggle"
-					type="button"
-					data-nav
-					data-flyout
-					bind:this={bodyEl}
-					onclick={() => (bodyOpen = !bodyOpen)}
-				>
-					<BodyIcon size={14} strokeWidth={1.75} />
-					<span>Day shows</span>
-					<span class="trailing">{bodyLabel}</span>
-					<ChevronRight size={13} strokeWidth={2} />
-				</button>
-
-				<button
-					class="action group-toggle"
-					type="button"
-					data-nav
-					data-flyout
-					bind:this={dateFieldEl}
-					onclick={() => (dateFieldOpen = !dateFieldOpen)}
-				>
-					<CalendarClock size={14} strokeWidth={1.75} />
-					<span>Date field</span>
-					<span class="trailing">{dateFieldLabel}</span>
-					<ChevronRight size={13} strokeWidth={2} />
-				</button>
-
-				<button class="action group-toggle" type="button" data-nav onclick={toggleActivity}>
-					{#if showActivity}
-						<ScanLine size={14} strokeWidth={1.75} />
+					{#if renamingId === f.id}
+						<span class="name as-input">
+							<input
+								class="rename-input"
+								bind:this={renameInput}
+								bind:value={renameDraft}
+								onblur={() => commitRename(f)}
+								onkeydown={(e) => onRenameKey(e, f)}
+							/>
+						</span>
 					{:else}
-						<ScanBarcode size={14} strokeWidth={1.75} />
+						{@const RowIcon = faceIcon(f)}
+						<button
+							class="name"
+							type="button"
+							data-nav
+							onpointerdown={(e) => armDrag(e, f.id)}
+							onclick={() => selectFace(f.id)}
+							ondblclick={() => startRename(f)}
+						>
+							<RowIcon size={14} strokeWidth={1.75} />
+							<span class="name-text">{f.label}</span>
+						</button>
 					{/if}
-					<span>Activity timeline</span>
-					<span class="trailing">{showActivity ? 'On' : 'Off'}</span>
-				</button>
-			{/if}
-		{/if}
+
+					{#if confirmFor === f.id}
+						<button
+							class="icon-btn"
+							type="button"
+							aria-label="Cancel"
+							onclick={() => (confirmFor = null)}
+						>
+							<ArrowLeft size={14} strokeWidth={2} />
+						</button>
+						<button class="confirm-btn" type="button" onclick={() => deleteFace(f.id)}>
+							Confirm
+						</button>
+					{:else}
+						<button
+							class="icon-btn"
+							type="button"
+							aria-label="Rename"
+							onclick={() => startRename(f)}
+						>
+							<Pencil size={13} strokeWidth={1.75} />
+						</button>
+						<button
+							class="icon-btn"
+							type="button"
+							aria-label="Duplicate"
+							onclick={() => duplicateFace(f.id)}
+						>
+							<Copy size={13} strokeWidth={1.75} />
+						</button>
+						{#if view.faces.length > 1}
+							<button
+								class="icon-btn"
+								type="button"
+								aria-label="Delete"
+								onclick={() => (confirmFor = f.id)}
+							>
+								<Trash2 size={13} strokeWidth={1.75} />
+							</button>
+						{/if}
+						<span class="check" class:shown={f.id === view.state.active_face_id}>
+							<span class="dot"></span>
+						</span>
+					{/if}
+				</div>
+			{/each}
+			<button
+				class="action add-face"
+				type="button"
+				data-nav
+				data-flyout
+				bind:this={addFaceEl}
+				onclick={() => (addFaceOpen = !addFaceOpen)}
+			>
+				<Plus size={14} strokeWidth={1.75} />
+				<span>Add face</span>
+				<ChevronRight size={13} strokeWidth={2} />
+			</button>
+			<Menu
+				bind:open={addFaceOpen}
+				anchor={addFaceEl}
+				items={ADD_FACE_ITEMS}
+				onSelect={addFaceOfType}
+				minWidth={170}
+				placement="right"
+			/>
+		</div>
 	</div>
-
-	{#if target.type === 'dashboard'}
-		<Menu
-			bind:open={notesOpen}
-			anchor={notesEl}
-			items={NOTES_ITEMS}
-			selected={notesItem.value}
-			onSelect={setNotes}
-			minWidth={150}
-			placement="right"
-		/>
-		<Menu
-			bind:open={sectionsOpen}
-			anchor={sectionsEl}
-			items={sectionItems}
-			multiple
-			selectedValues={shownSections}
-			onSelect={toggleSection}
-			minWidth={170}
-			placement="right"
-		/>
-	{/if}
-
-	{#if !['journal', 'doc'].includes(target.type)}
-		<Menu
-			bind:open={quickOpen}
-			anchor={quickEl}
-			items={quickItems}
-			selected={quickId ?? ''}
-			onSelect={setQuick}
-			minWidth={170}
-			placement="right"
-		/>
-	{/if}
-
-	{#if face.type === 'journal'}
-		<Menu
-			bind:open={bodyOpen}
-			anchor={bodyEl}
-			items={BODY_ITEMS}
-			selected={bodyValue}
-			onSelect={setBody}
-			minWidth={150}
-			placement="right"
-		/>
-		<Menu
-			bind:open={dateFieldOpen}
-			anchor={dateFieldEl}
-			items={dateFieldItems}
-			selected={dateFieldKey}
-			onSelect={setDateField}
-			minWidth={160}
-			placement="right"
-		/>
-	{/if}
 {/if}
 
 <style>
-	.middle {
-		display: contents;
-	}
-
 	.face-pill.renaming {
 		display: inline-grid;
 		align-items: center;
@@ -1016,18 +691,6 @@
 		padding: 0;
 	}
 
-	.pill-split {
-		flex-shrink: 0;
-		margin-left: -4px;
-		width: 1px;
-		height: 16px;
-		background: var(--color-border);
-	}
-
-	.pill-split:has(+ .middle:empty) {
-		display: none;
-	}
-
 	.pop {
 		position: fixed;
 		z-index: 1000;
@@ -1047,41 +710,6 @@
 		font-weight: 500;
 		color: var(--color-ui-muted);
 		padding: 4px 8px 6px;
-	}
-
-	.face-scope {
-		display: flex;
-		align-items: center;
-		gap: 7px;
-		margin: 7px 2px;
-		padding: 5px 9px;
-		background: var(--chip-bg);
-		border-radius: 6px;
-	}
-
-	.face-scope :global(svg) {
-		flex-shrink: 0;
-		color: var(--color-ui-muted);
-	}
-
-	.face-scope-name {
-		font-size: 11px;
-		font-weight: 600;
-		letter-spacing: 0.02em;
-		color: var(--color-ui-muted);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.face-scope-tag {
-		margin-left: auto;
-		flex-shrink: 0;
-		font-size: 10px;
-		font-weight: 600;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
-		color: var(--color-ui-dulled);
 	}
 
 	.list {
@@ -1253,7 +881,8 @@
 		align-items: center;
 		gap: 8px;
 		width: 100%;
-		padding: 6px 8px;
+		height: 30px;
+		padding: 0 8px;
 		border: 0;
 		background: transparent;
 		border-radius: 5px;
@@ -1286,7 +915,6 @@
 		color: var(--color-ui-muted);
 	}
 
-	.group-toggle span:first-of-type,
 	.add-face span:first-of-type {
 		flex: 1;
 	}
@@ -1297,10 +925,5 @@
 
 	.add-face:hover {
 		color: var(--color-text-primary);
-	}
-
-	.trailing {
-		font-size: 12px;
-		color: var(--color-ui-muted);
 	}
 </style>

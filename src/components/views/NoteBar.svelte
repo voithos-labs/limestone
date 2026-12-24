@@ -6,7 +6,7 @@
 		mark,
 		toasts
 	} from '#lib/overlays.svelte.js';
-	import { CircleCheckBig, Folder as FolderIcon, Hash, Search, X } from '@lucide/svelte';
+	import { Check, CircleCheckBig, Folder as FolderIcon, Hash, Search, X } from '@lucide/svelte';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { slide } from 'svelte/transition';
 	import { convertFileSrc } from '@tauri-apps/api/core';
@@ -641,34 +641,41 @@
 					>
 						{#if project}
 							{#if project.emoji}<span class="chip-emoji">{project.emoji}</span>
-							{:else}<FolderIcon size={13} strokeWidth={1.75} />{/if}
+							{:else}<FolderIcon size={14} strokeWidth={1.75} />{/if}
 							{project.slug}
 						{:else}
-							{#if todo === null}<Hash size={13} strokeWidth={1.75} />{QUICK_TAG}
-							{:else}<FolderIcon size={13} strokeWidth={1.75} />No project{/if}
+							{#if todo === null}<Hash size={14} strokeWidth={1.75} />{QUICK_TAG}
+							{:else}<FolderIcon size={14} strokeWidth={1.75} />No project{/if}
 						{/if}
 					</button>
 				{/if}
 				{#each extras as f (f.id)}
+					{@const set = isSet(f)}
+					{@const pill = set && ['select', 'multiselect'].includes(f.type)}
+					{@const Icon = getFieldIcon(f.type)}
 					<button
 						class="where"
-						class:unset={!isSet(f)}
-						class:chip={isSet(f) && ['select', 'multiselect'].includes(f.type)}
+						class:unset={!set}
 						type="button"
 						title={fieldLabel(f)}
 						onmousedown={(e) => e.preventDefault()}
 						onclick={(e) => onField(e, f)}
 					>
-						{#if !isSet(f) || !['select', 'multiselect'].includes(f.type)}
-							{@const Icon = getFieldIcon(f.type)}
-							<Icon size={13} strokeWidth={1.75} />{fieldLabel(f)}
+						{#if f.type === 'boolean'}
+							<span class="box" class:on={valueOf(f) === true}>
+								<Check size={10} strokeWidth={3} />
+							</span>
+						{:else if !pill}
+							<Icon size={14} strokeWidth={1.75} />
 						{/if}
-						{#if isSet(f)}<CellValue field={f} row={sample} />{/if}
+						{#if !pill}<span class="field-label">{fieldLabel(f)}</span>{/if}
+						{#if set && f.type !== 'boolean'}<CellValue field={f} row={sample} />{/if}
 					</button>
 				{/each}
 				{#if todo !== null}
 					<TodoCard
 						draft={todo}
+						soft
 						bind:editOpen={datesOpen}
 						onDraft={setTodo}
 						onRemove={() => !allTodos && toggleTodo()}
@@ -926,50 +933,82 @@
 	.foot {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 6px;
+		gap: 2px;
 		align-items: center;
-		padding: 0 14px 12px;
+		padding: 0 12px 12px;
 	}
 
 	.where {
 		display: inline-flex;
 		align-items: center;
-		gap: 5px;
+		gap: 6px;
 		height: 24px;
-		padding: 0 10px 0 8px;
+		padding: 0 8px;
 		border: none;
-		border-radius: 999px;
-		background: var(--chip-bg);
+		border-radius: 6px;
+		background: transparent;
 		font: inherit;
-		font-size: 12px;
+		font-family: var(--font-ui);
+		font-size: 13px;
 		color: var(--color-text-secondary);
+		white-space: nowrap;
 		cursor: pointer;
 	}
 
 	.where:hover {
 		background: var(--chip-bg-hover);
+		color: var(--color-text-primary);
 	}
 
-	.where.chip,
-	.where.chip:hover {
-		padding: 0;
-		background: transparent;
+	.where > :global(svg) {
+		flex-shrink: 0;
+		color: var(--color-ui-dulled);
 	}
 
-	.where.chip :global(.pill) {
-		height: 24px;
-		padding: 0 9px;
-		border-radius: 5px;
+	.field-label {
+		color: var(--color-ui-muted);
+	}
+
+	.field-label::first-letter {
+		text-transform: uppercase;
+	}
+
+	.where.unset .field-label {
+		color: var(--color-ui-dulled);
+	}
+
+	.where :global(:is(.pill, .status-pill)) {
+		height: 22px;
 		font-size: 12px;
+		line-height: 22px;
 	}
 
-	.where.chip:hover :global(.pill) {
-		filter: brightness(1.1);
+	.where :global(.pill) {
+		padding: 0 8px;
+		border-radius: 6px;
+	}
+
+	.box {
+		box-sizing: border-box;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 14px;
+		height: 14px;
+		border: 1.5px solid var(--color-ui-muted);
+		border-radius: 4px;
+		color: transparent;
+	}
+
+	.box.on {
+		background: var(--color-accent);
+		border-color: var(--color-accent);
+		color: #fff;
 	}
 
 	.hint {
 		margin-left: auto;
-		padding-right: 4px;
+		padding-right: 8px;
 		font-size: 12px;
 		color: var(--color-ui-muted);
 	}
@@ -994,9 +1033,5 @@
 		max-height: 50vh;
 		overflow-y: auto;
 		scrollbar-width: thin;
-	}
-
-	.where.unset {
-		color: var(--color-ui-muted);
 	}
 </style>

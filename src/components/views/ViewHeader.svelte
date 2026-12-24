@@ -2,7 +2,7 @@
 	import { reportError } from '#lib/overlays.svelte.js';
 	import { mark } from '#lib/overlays.svelte.js';
 	import type View from '#lib/models/View.svelte.js';
-	import type { ViewField, ViewFieldType } from '#lib/models/View.svelte.js';
+	import type { ViewFaceType, ViewField, ViewFieldType } from '#lib/models/View.svelte.js';
 	import { sanitizeName, enclosingProject, listSavedViewJSON } from '#lib/models/View.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
 	import { foldersHidden } from '#lib/models/Settings.svelte.js';
@@ -14,10 +14,13 @@
 		isSourceRoot
 	} from '#lib/models/Folder.js';
 	import Tag, { tagSlug } from '#lib/models/Tag.js';
-	import { dashboardNotes } from '#lib/views/project.svelte.js';
+	import {
+		dashboardNotes,
+		dashboardSections,
+		DASH_SECTION_LABEL
+	} from '#lib/views/project.svelte.js';
 	import FaceSwitcher from './FaceSwitcher.svelte';
-	import ViewManageMenu from './ViewManageMenu.svelte';
-	import ArrangeFields from './ArrangeFields.svelte';
+	import ArrangeFields, { arrangesFields, type FaceSetting } from './ArrangeFields.svelte';
 	import FilterEditor from './FilterEditor.svelte';
 	import EmojiPicker from './editors/EmojiPicker.svelte';
 	import DocPickerPanel from './DocPicker.svelte';
@@ -30,7 +33,7 @@
 	} from '#lib/views/filterDisplay.js';
 	import { fieldLabel } from '#lib/views/fieldValue.js';
 	import { VIEW_FIELD_SORTABLE, MANUAL_SORT } from '#lib/models/View.svelte.js';
-	import type { MenuEntry } from '#lib/overlays.svelte.js';
+	import { isMenuItem, type MenuEntry } from '#lib/overlays.svelte.js';
 	import Menu from '../ui/Menu.svelte';
 	import {
 		Funnel,
@@ -41,7 +44,6 @@
 		Plus,
 		Search,
 		EllipsisVertical,
-		Columns3Cog,
 		X,
 		ArrowDownUp,
 		ArrowUpAZ,
@@ -51,17 +53,16 @@
 		Globe,
 		ChevronRight,
 		SquareArrowOutUpRight,
-		BetweenHorizontalStart,
-		BetweenVerticalEnd,
-		Palette,
-		PenLine
+		FileText,
+		GalleryVertical,
+		LayoutDashboard,
+		List
 	} from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
 	import { ctxMenu } from '#lib/overlays.svelte.js';
 	import { canMoveInto, isMove, moveInto, movingNow, readMove } from '#lib/views/move.svelte.js';
 	import { nameGuard, type NameKind } from '#lib/util/paths.js';
 	import NoteBar from './NoteBar.svelte';
-	import QuickFilterBar from './QuickFilterBar.svelte';
 	import type { FilterNode } from '#lib/models/View.svelte.js';
 	import { isDerived } from '#lib/models/View.svelte.js';
 
@@ -118,11 +119,8 @@
 		view.faces.find((f) => f.id === view.state.active_face_id) ?? view.faces[0]
 	);
 	let rowW = $state(0);
-	let switcher: FaceSwitcher | null = $state(null);
-	let optionsEl: HTMLButtonElement | null = $state(null);
 
 	let searching = $state(untrack(() => !!view.state.search));
-	let quickBar: QuickFilterBar | null = $state(null);
 	function onTitlePress(e: MouseEvent) {
 		if (e.button === 2 && e.target !== document.activeElement) e.preventDefault();
 	}
@@ -135,50 +133,24 @@
 		e.stopPropagation();
 		onMore(e.currentTarget as HTMLElement);
 	}
-	const quickField = $derived(view.quickFilterField(activeFace));
 	const filterCount = $derived(
 		view.filter.children.length + (activeFace?.additive_filter.children.length ?? 0)
 	);
 
-	let noteFieldsEl: HTMLButtonElement | null = $state(null);
-	let noteFieldsOpen = $state(false);
 	const noteable = $derived(view.ownFields.filter((f) => !isDerived(f.type) && f.type !== 'tags'));
-	const noteFieldIds = $derived.by(() => {
-		const chosen = view.state.note_fields as string[] | undefined;
-		if (chosen) return chosen;
-		const lead = [groupById, quickField?.id];
-		return [...noteable]
-			.sort((a, b) => Number(lead.includes(b.id)) - Number(lead.includes(a.id)))
-			.slice(0, 3)
-			.map((f) => f.id);
+	const noteFields = $derived.by(() => {
+		const first = [...noteable]
+			.sort((a, b) => Number(b.id === groupById) - Number(a.id === groupById))
+			.slice(0, 3);
+		return noteable.filter((f) => first.includes(f));
 	});
-	const noteFields = $derived(noteable.filter((f) => noteFieldIds.includes(f.id)));
 	const noteTo = $derived({ view, face: activeFace, scope: noteScope, fields: noteFields });
-
-	function toggleNoteField(id: string) {
-		view.state.note_fields = noteFieldIds.includes(id)
-			? noteFieldIds.filter((x) => x !== id)
-			: [...noteFieldIds, id];
-	}
 
 	// ── Fields (columns shown in the active face; a journal's body is the face) ───
 	const fieldTarget = $derived(
 		activeFace?.type === 'journal' ? (activeFace.body ?? activeFace) : activeFace
 	);
-	let fieldsEl: HTMLButtonElement | null = $state(null);
-	let fieldsOpen = $state(false);
-
-	// arranging fields is a list-face thing; the control sits in a quiet strip under the bar
-	// and only shows itself when the pointer is there
 	let arrangeOpen = $state(false);
-
-	function toggleColumn(id: string) {
-		const t = fieldTarget;
-		if (!t) return;
-		t.display_field_ids = t.display_field_ids.includes(id)
-			? t.display_field_ids.filter((fid) => fid !== id)
-			: [...t.display_field_ids, id];
-	}
 
 	function addField(type: ViewFieldType): ViewField {
 		const field = view.addFieldOfType(type);
@@ -202,7 +174,6 @@
 	const picking = $derived(activeFace?.type === 'doc' ? docPicker : undefined);
 
 	let searchChipEl: HTMLElement | null = $state(null);
-	const hangs = $derived(activeFace?.type === 'journal' || activeFace?.type === 'feed');
 	let noteRow: HTMLElement | null = $state(null);
 	let placed: { id: string; face?: string } | null = null;
 	let slides: Animation[] = [];
@@ -281,8 +252,6 @@
 			? fieldTarget
 			: null
 	);
-	let groupEl: HTMLButtonElement | null = $state(null);
-	let groupOpen = $state(false);
 	const groupById = $derived((groupTarget?.config.group_by ?? null) as string | null);
 	const groupLabel = $derived.by(() => {
 		const f = groupById ? view.fields.find((ff) => ff.id === groupById) : null;
@@ -310,7 +279,6 @@
 
 	function setGroup(id: string) {
 		if (groupTarget) groupTarget.config.group_by = id || null;
-		groupOpen = false;
 	}
 
 	const colorTarget = $derived(
@@ -319,8 +287,6 @@
 			? fieldTarget
 			: null
 	);
-	let colorEl: HTMLButtonElement | null = $state(null);
-	let colorOpen = $state(false);
 	const colorById = $derived.by(() => {
 		const id = (colorTarget?.config.color_by ?? null) as string | null;
 		return id && view.fields.some((f) => f.id === id && f.type === 'select') ? id : null;
@@ -337,20 +303,113 @@
 
 	function setColor(id: string) {
 		if (colorTarget) colorTarget.config.color_by = id || null;
-		colorOpen = false;
 	}
+
+	const BODY_ITEMS = [
+		{ value: 'doc', label: 'Document', icon: FileText },
+		{ value: 'list', label: 'List', icon: List },
+		{ value: 'masonry', label: 'Masonry', icon: LayoutDashboard }
+	];
+	const NOTES_ITEMS = [
+		{ value: 'feed', label: 'Feed', icon: GalleryVertical },
+		{ value: 'masonry', label: 'Masonry', icon: LayoutDashboard },
+		{ value: 'list', label: 'List', icon: List }
+	];
+
+	function pickOne(
+		label: string,
+		items: MenuEntry[],
+		current: string,
+		pick: (v: string) => void,
+		value = items.filter(isMenuItem).find((i) => i.value === current)?.label ?? 'None'
+	): FaceSetting {
+		return { label, value, items, selected: [current], pick };
+	}
+
+	const settings = $derived.by((): FaceSetting[] => {
+		const face = activeFace;
+		const target = fieldTarget;
+		if (!face || !target) return [];
+		const list: FaceSetting[] = [];
+		if (face.type === 'journal') {
+			const dates = [
+				{ value: 'created_at', label: 'Created', icon: getFieldIcon('created_at') },
+				{ value: 'updated_at', label: 'Updated', icon: getFieldIcon('updated_at') },
+				...fieldMenuEntries(view.fields.filter((f) => f.type === 'date'))
+			];
+			const body = face.body?.type ?? 'doc';
+			list.push(
+				pickOne('Day shows', BODY_ITEMS, body, (v) => {
+					if (v !== body) view.setFaceBody(face, v as ViewFaceType);
+				}),
+				pickOne(
+					'Date field',
+					dates,
+					(face.config.date_field as string) ?? 'created_at',
+					(v) => (face.config.date_field = v)
+				),
+				{
+					label: 'Activity timeline',
+					on: face.config.show_activity === true,
+					set: (on) => (face.config.show_activity = on)
+				}
+			);
+		}
+		if (groupTarget)
+			list.push(
+				pickOne(
+					groupTarget.type === 'kanban' ? 'Columns' : 'Group by',
+					groupItems,
+					groupById ?? '',
+					setGroup,
+					groupLabel
+				)
+			);
+		if (target.type === 'dashboard') {
+			const sections = dashboardSections(target);
+			const shown = sections.filter((s) => !s.hidden).map((s) => s.id);
+			list.push(
+				pickOne(
+					'Notes show as',
+					NOTES_ITEMS,
+					dashboardNotes(target),
+					(v) => (target.config.notes = v)
+				),
+				{
+					label: 'Side column',
+					value: `${shown.length} of ${sections.length}`,
+					items: sections.map((s) => ({
+						value: s.id,
+						label: DASH_SECTION_LABEL[s.id],
+						keepOpen: true
+					})),
+					selected: shown,
+					multiple: true,
+					pick: (id) =>
+						(target.config.sections = sections.map((s) =>
+							s.id === id ? { ...s, hidden: !s.hidden } : s
+						))
+				}
+			);
+		}
+		if (colorTarget)
+			list.push(pickOne('Color by', colorItems, colorById ?? '', setColor, colorLabel));
+		return list;
+	});
+
+	const canManage = $derived(!view.temporary && !!view.unit);
+	const hasOptions = $derived(
+		!!fieldTarget && (settings.length > 0 || canManage || arrangesFields(fieldTarget))
+	);
 
 	// ── Filters popover: view filters and the active face's subfilters ─────────
 	let filtersEl: HTMLButtonElement | null = $state(null);
 	let filtersPopEl: HTMLDivElement | null = $state(null);
 	let filtersOpen = $state(false);
-	let filtersPart: 'filters' | 'sort' = $state('filters');
 
-	function openPart(part: 'filters' | 'sort', e: MouseEvent) {
-		const el = e.currentTarget as HTMLButtonElement;
-		filtersOpen = !(filtersOpen && filtersEl === el);
-		filtersEl = el;
-		filtersPart = part;
+	function toggleFilters(e: MouseEvent) {
+		filtersEl = e.currentTarget as HTMLButtonElement;
+		filtersOpen = !filtersOpen;
 	}
 
 	// ── Sort: lives with the filters, it's the same question (what rows, in what order) ──
@@ -817,10 +876,8 @@
 			role="menu"
 			tabindex="-1"
 		>
-			{#if filtersPart === 'filters'}
-				<FilterEditor {view} filter={view.filter} label="Filters" showUnit />
-			{/if}
-			{#if activeFace && filtersPart === 'filters'}
+			<FilterEditor {view} filter={view.filter} label="Project Filters" showUnit />
+			{#if activeFace}
 				<div class="divider"></div>
 				<FilterEditor
 					{view}
@@ -829,7 +886,8 @@
 					icon={getFaceIcon(activeFace)}
 				/>
 			{/if}
-			{#if sortTarget && filtersPart === 'sort'}
+			{#if sortTarget}
+				<div class="divider"></div>
 				<div class="sort-head">
 					<span class="sort-label"><ArrowDownUp size={12} strokeWidth={1.75} />Sort</span>
 					{#if sortKeys.length > 0 && !manualOrder && sortKeys.length < sortable}
@@ -897,56 +955,9 @@
 			selectedValues={[sortKeys[sortAt]?.field_id ?? '']}
 			onSelect={setSortField}
 			minWidth={170}
+			placement={sortAt > 0 && sortAt === sortKeys.length ? 'right' : 'bottom'}
 		/>
 	{/if}
-{/snippet}
-
-{#snippet fieldsMenu()}
-	{#if fieldTarget}
-		<ViewManageMenu
-			bind:open={fieldsOpen}
-			anchor={fieldsEl}
-			title={view.unit ? `${view.slug} fields` : 'Fields'}
-			fields={view.fields}
-			shownIds={fieldTarget.display_field_ids}
-			canAddFields={!view.temporary && !!view.unit}
-			canToggle={fieldTarget.type !== 'doc' && fieldTarget.type !== 'dashboard'}
-			onToggleVisible={toggleColumn}
-			onDelete={(id) => view.removeField(id)}
-			onAddField={addField}
-			onRename={renameField}
-		/>
-	{/if}
-{/snippet}
-
-{#snippet groupMenu()}
-	<Menu
-		bind:open={groupOpen}
-		anchor={groupEl}
-		items={groupItems}
-		selected={groupById ?? ''}
-		onSelect={setGroup}
-		minWidth={170}
-	>
-		{#snippet header()}
-			<span class="menu-title">{groupTarget?.type === 'kanban' ? 'Columns' : 'Group by'}</span>
-		{/snippet}
-	</Menu>
-{/snippet}
-
-{#snippet colorMenu()}
-	<Menu
-		bind:open={colorOpen}
-		anchor={colorEl}
-		items={colorItems}
-		selected={colorById ?? ''}
-		onSelect={setColor}
-		minWidth={170}
-	>
-		{#snippet header()}
-			<span class="menu-title">Color by</span>
-		{/snippet}
-	</Menu>
 {/snippet}
 
 {#snippet searchChip()}
@@ -994,85 +1005,13 @@
 	<button
 		class="funnel"
 		type="button"
-		aria-label="Filters"
-		title={filterCount > 0 ? `Filters (${filterCount} on)` : 'Filters'}
+		aria-label="Filter and sort"
+		title={filterCount > 0 ? `Filter and sort (${filterCount} on)` : 'Filter and sort'}
 		onmousedown={(e) => e.preventDefault()}
-		onclick={(e) => openPart('filters', e)}
+		onclick={toggleFilters}
 	>
 		<Funnel size={15} strokeWidth={1.75} />
 	</button>
-{/snippet}
-
-{#snippet option(
-	label: string,
-	Icon: typeof Funnel,
-	value: string,
-	run: (e: MouseEvent & { currentTarget: HTMLButtonElement }) => void
-)}
-	<button class="option" type="button" data-nav onclick={run}>
-		<Icon size={14} strokeWidth={1.75} />
-		<span>{label}</span>
-		<span class="option-value">{value}</span>
-		<ChevronRight size={13} strokeWidth={2} />
-	</button>
-{/snippet}
-
-{#snippet faceOptions(close: () => void)}
-	{#if fieldTarget}
-		{@render option('Fields', Columns3Cog, '', (e) => {
-			if (['list', 'kanban', 'masonry'].includes(fieldTarget.type)) {
-				arrangeOpen = true;
-				close();
-			} else {
-				fieldsEl = e.currentTarget;
-				fieldsOpen = !fieldsOpen;
-			}
-		})}
-		{@render fieldsMenu()}
-	{/if}
-	{#if sortTarget}
-		{@render option(
-			'Sort',
-			ArrowDownUp,
-			sortKeys.length ? sortName(sortKeys[0].field_id) : 'Default',
-			(e) => openPart('sort', e)
-		)}
-	{/if}
-	{#if groupTarget}
-		{@render option(
-			groupTarget.type === 'kanban' ? 'Columns' : 'Group by',
-			groupTarget.type === 'kanban' ? BetweenVerticalEnd : BetweenHorizontalStart,
-			groupLabel,
-			(e) => {
-				groupEl = e.currentTarget;
-				groupOpen = !groupOpen;
-			}
-		)}
-		{@render groupMenu()}
-	{/if}
-	{#if colorTarget}
-		{@render option('Color by', Palette, colorLabel, (e) => {
-			colorEl = e.currentTarget;
-			colorOpen = !colorOpen;
-		})}
-		{@render colorMenu()}
-	{/if}
-	{#if canNote && noteable.length}
-		{@render option('New note shows', PenLine, String(noteFields.length), (e) => {
-			noteFieldsEl = e.currentTarget;
-			noteFieldsOpen = !noteFieldsOpen;
-		})}
-		<Menu
-			bind:open={noteFieldsOpen}
-			anchor={noteFieldsEl}
-			items={fieldMenuEntries(noteable)}
-			multiple
-			selectedValues={noteFieldIds}
-			onSelect={toggleNoteField}
-			minWidth={170}
-			placement="right"
-		/>
-	{/if}
 {/snippet}
 
 <EmojiPicker bind:open={emojiOpen} anchor={emojiAnchor} onPick={setEmoji} />
@@ -1115,20 +1054,12 @@
 				{/if}
 			{:else}
 				<FaceSwitcher
-					bind:this={switcher}
-					{optionsEl}
 					{view}
 					face={activeFace}
 					room={rowW}
 					title={view.slug}
-					options={faceOptions}
-				>
-					{#snippet middle()}
-						{#if quickField && !['journal', 'doc'].includes(activeFace?.type ?? '')}
-							<QuickFilterBar bind:this={quickBar} {view} face={activeFace} field={quickField} />
-						{/if}
-					{/snippet}
-				</FaceSwitcher>
+					onOptions={() => (arrangeOpen = hasOptions)}
+				/>
 			{/if}
 		</div>
 	</div>
@@ -1139,7 +1070,8 @@
 <div
 	class="one-note"
 	bind:this={noteRow}
-	class:hangs
+	class:hangs={activeFace?.type === 'feed'}
+	class:days={activeFace?.type === 'journal'}
 	class:sided={activeFace?.type === 'dashboard'}
 	class:covered
 	class:board={activeFace?.type === 'kanban'}
@@ -1159,10 +1091,7 @@
 				bind:query={
 					() => (view.state.search as string | undefined) ?? '', (v) => (view.state.search = v)
 				}
-				onFiled={() => {
-					void quickBar?.load();
-					return onFiled?.();
-				}}
+				{onFiled}
 			/>
 		{:else}
 			<div class="one-search" class:covered={covered || lifted}>
@@ -1184,16 +1113,17 @@
 				</button>
 			{/each}
 		{:else}
-			<button
-				class="funnel"
-				type="button"
-				title="Layout options"
-				aria-label="Layout options"
-				bind:this={optionsEl}
-				onclick={() => switcher?.toggleOptions()}
-			>
-				<SlidersHorizontal size={16} strokeWidth={1.75} />
-			</button>
+			{#if hasOptions}
+				<button
+					class="funnel"
+					type="button"
+					title="Layout options"
+					aria-label="Layout options"
+					onclick={() => (arrangeOpen = true)}
+				>
+					<SlidersHorizontal size={16} strokeWidth={1.75} />
+				</button>
+			{/if}
 			{@render funnel()}
 		{/if}
 	</div>
@@ -1205,7 +1135,9 @@
 		bind:open={arrangeOpen}
 		{view}
 		face={fieldTarget}
-		canManage={!view.temporary && !!view.unit}
+		title="{activeFace.label} options"
+		{settings}
+		{canManage}
 		onAddField={addField}
 		onRename={renameField}
 		onDelete={(id) => view.removeField(id)}
@@ -1332,6 +1264,10 @@
 
 	.one-box.finds {
 		flex-basis: calc(var(--main, var(--feed-width)) + var(--find));
+	}
+
+	.one-note.days {
+		--main: 100%;
 	}
 
 	.one-note.sided {
@@ -1524,8 +1460,7 @@
 		background: var(--solid-fill);
 	}
 
-	.one.covered:not(.docked) .one-faces > :global(:not(.pop, .menu, .middle)),
-	.one.covered:not(.docked) .one-faces > :global(.middle > :not(.pop, .menu)) {
+	.one.covered:not(.docked) .one-faces > :global(:not(.pop, .menu)) {
 		--color-text-primary: var(--bar-ink);
 		--color-text-secondary: var(--bar-ink);
 		--color-ui-muted: var(--bar-ink);
@@ -1540,41 +1475,6 @@
 		--color-ui-muted: var(--solid-muted);
 		background: var(--solid-fill);
 		color: var(--solid-text);
-	}
-
-	.option {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		width: 100%;
-		height: 30px;
-		padding: 0 8px;
-		border: none;
-		border-radius: 5px;
-		background: transparent;
-		font: inherit;
-		color: var(--color-text-secondary);
-		cursor: pointer;
-	}
-
-	.option:hover,
-	.option:focus-visible {
-		background: var(--menu-item-hover);
-		outline: none;
-	}
-
-	.option :global(svg) {
-		flex-shrink: 0;
-		color: var(--color-ui-muted);
-	}
-
-	.option-value {
-		margin-left: auto;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: 12px;
-		color: var(--color-ui-dulled);
 	}
 
 	.nav-arrow {
@@ -1784,17 +1684,6 @@
 
 	.crumbs :global(.crumb-sep) {
 		flex-shrink: 0;
-		color: var(--color-ui-dulled);
-	}
-
-	.menu-title {
-		display: block;
-		padding: 2px 6px 0;
-		font-family: var(--font-ui);
-		font-size: 10px;
-		font-weight: 600;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
 		color: var(--color-ui-dulled);
 	}
 
