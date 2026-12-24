@@ -216,6 +216,7 @@ export type ViewFieldType =
 	| 'select'
 	| 'multiselect' // might prune
 	| 'person'
+	| 'repeat'
 	| (typeof BUILTIN_FIELD_TYPES)[number];
 
 // user-creatable stateful field types (e.g. due-date, etc.)
@@ -274,6 +275,7 @@ export const TODO_STATUS = `${TODO}/status`;
 export const TODO_DUE = `${TODO}/due`;
 export const TODO_SCHEDULED = `${TODO}/scheduled`;
 export const TODO_ASSIGNED = `${TODO}/assigned`;
+export const TODO_REPEAT = `${TODO}/repeat`;
 
 // a todo's progression: each option sits on one side of the done checkbox. The list is one
 // per app, kept in settings, so every view agrees on the workflow
@@ -317,7 +319,8 @@ export const BUILTIN_UNITS: Record<string, BuiltinUnit> = {
 			builtinField(TODO, 'status', 'select'),
 			builtinField(TODO, 'due', 'date'),
 			builtinField(TODO, 'scheduled', 'date'),
-			builtinField(TODO, 'assigned', 'person')
+			builtinField(TODO, 'assigned', 'person'),
+			builtinField(TODO, 'repeat', 'repeat')
 		],
 		display: [`${TODO}/done`, `${TODO}/due`, `${TODO}/scheduled`, TODO_ASSIGNED]
 	},
@@ -488,6 +491,7 @@ export const VIEW_FIELD_OPS: Record<ViewFieldType, string[]> = {
 	select: ['eq', 'neq', 'any_of', 'is_empty', 'is_not_empty'],
 	multiselect: ['contains', 'not_contains', 'has_all', 'is_empty', 'is_not_empty'], // might prune multiselect
 	person: ['eq', 'neq', 'is_empty', 'is_not_empty'],
+	repeat: ['is_empty', 'is_not_empty'],
 	// BUILT-INS
 	title: ['eq', 'neq', 'contains', 'not_contains', 'starts_with', 'is_empty', 'is_not_empty'],
 	tags: ['has_any', 'has_all', 'has_none'],

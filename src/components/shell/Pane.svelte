@@ -15,6 +15,7 @@
 	import PdfViewer from '../pdf/PdfViewer.svelte';
 	import UndoHint from '../overlays/UndoHint.svelte';
 	import ManualSortDialog from '../dialogs/ManualSortDialog.svelte';
+	import RepeatDialog from '../dialogs/RepeatDialog.svelte';
 
 	let {
 		editor,
@@ -107,6 +108,7 @@
 	{#if active}
 		<UndoHint settings={session.settings} />
 		<ManualSortDialog />
+		<RepeatDialog />
 	{/if}
 </main>
 

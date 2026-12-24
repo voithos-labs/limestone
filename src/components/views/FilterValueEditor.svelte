@@ -23,6 +23,8 @@
 		op = '',
 		sourceId,
 		title,
+		repeat,
+		onRepeat,
 		onChange
 	}: {
 		open: boolean;
@@ -31,6 +33,8 @@
 		value: unknown;
 		op?: string;
 		title?: string;
+		repeat?: unknown;
+		onRepeat?: (value: string | null) => void;
 		sourceId?: string;
 		onChange: (newValue: unknown) => void;
 	} = $props();
@@ -95,6 +99,8 @@
 		mode="date"
 		relative
 		{title}
+		{repeat}
+		{onRepeat}
 		clearable={field.type === 'date' || opValue !== ''}
 		onChange={(v) => onChange(v)}
 	/>

@@ -11,12 +11,16 @@ import {
 	TODO_ASSIGNED,
 	TODO_DONE,
 	TODO_DUE,
+	TODO_REPEAT,
 	TODO_SCHEDULED,
+	TODO_STATUS,
 	isStatusField,
 	type StatusOption
 } from '#lib/models/View.svelte.js';
 import { sourceName as sourceFolderName, type Source } from '#lib/models/Source.js';
 import { ME, readPerson } from '#lib/views/people.js';
+import { parseRepeat, repeatLabel, type Repeat } from '#lib/views/repeat.js';
+import { isoDay } from '#lib/views/journalDays.svelte.js';
 import { formatDateFriendly, formatDateISO, formatViewDate } from '#lib/views/dateFormat.js';
 
 // reads a stateful field value (views.<unit key>.<field>) off a row's props
@@ -125,6 +129,8 @@ export function valueFor(field: ViewField, row: MemberRow): string {
 		}
 		case 'person':
 			return readPerson(rawStatefulValue(row, field))?.name ?? '';
+		case 'repeat':
+			return repeatLabel(rawStatefulValue(row, field));
 		case 'folder':
 			return folderDir(row.rel_path).split('/').filter(Boolean).join(' / ');
 		case 'tags':
@@ -148,6 +154,7 @@ export function titleFor(field: ViewField, row: MemberRow): string {
 
 const EDITABLE = new Set<string>([
 	...CREATABLE_FIELD_TYPES,
+	'repeat',
 	'created_at',
 	'updated_at',
 	'folder',
@@ -205,6 +212,7 @@ const BARE: ReadonlySet<string> = new Set([
 	'select',
 	'multiselect',
 	'person',
+	'repeat',
 	'updated_at'
 ]);
 
@@ -277,6 +285,34 @@ function todoValue(row: MemberRow, id: string): unknown {
 }
 
 export const SCHEDULED_FIELD = TODO_FIELDS.get(TODO_SCHEDULED)!;
+export const DUE_FIELD = TODO_FIELDS.get(TODO_DUE)!;
+export const STATUS_FIELD = TODO_FIELDS.get(TODO_STATUS)!;
+export const FINISHED_FIELD: ViewField = {
+	id: `${TODO}/finished`,
+	name: 'finished',
+	type: 'date',
+	config: {},
+	unit: TODO
+};
+
+export function repeatOf(row: MemberRow): Repeat | null {
+	return parseRepeat(todoValue(row, TODO_REPEAT));
+}
+
+export function repeatDay(row: MemberRow): string {
+	return todoDay(row, TODO_SCHEDULED) || todoDay(row, TODO_DUE);
+}
+
+export function finishedToday(row: MemberRow): boolean {
+	const today = isoDay(new Date());
+	return (
+		rawStatefulValue(row, FINISHED_FIELD) === today && !!repeatOf(row) && repeatDay(row) > today
+	);
+}
+
+export function isTodoDone(row: MemberRow): boolean {
+	return rawStatefulValue(row, DONE_FIELD) === true || finishedToday(row);
+}
 
 export function todoDay(row: MemberRow, id: string): string {
 	return String(todoValue(row, id) ?? '').slice(0, 10);
@@ -290,7 +326,7 @@ export function isOnToday(row: MemberRow, iso: string): boolean {
 }
 
 export function statusOf(row: MemberRow, field: ViewField): string {
-	const done = rawStatefulValue(row, DONE_FIELD) === true;
+	const done = isTodoDone(row);
 	const raw = rawStatefulValue(row, field);
 	const v = typeof raw === 'string' ? raw : '';
 	if (v && statusIsDone(field, v) === done) return v;
@@ -300,5 +336,5 @@ export function statusOf(row: MemberRow, field: ViewField): string {
 // whether the leading slot's field reads as done, for a checkbox or a status
 export function checkDone(row: MemberRow, field: ViewField): boolean {
 	if (isStatusField(field)) return statusIsDone(field, statusOf(row, field));
-	return rawStatefulValue(row, field) === true;
+	return field.id === TODO_DONE ? isTodoDone(row) : rawStatefulValue(row, field) === true;
 }

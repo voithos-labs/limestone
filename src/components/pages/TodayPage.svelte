@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
+	import { invoke } from '@tauri-apps/api/core';
 	import {
 		Check,
 		ChevronDown,
@@ -9,8 +11,10 @@
 		Group,
 		Image as ImageIcon,
 		Lightbulb,
+		ListChecks,
 		NotebookPen,
 		Plus,
+		Repeat,
 		Search
 	} from '@lucide/svelte';
 	import catAsleep from '#assets/art/cat-asleep.txt?raw';
@@ -25,6 +29,7 @@
 		TODO_ASSIGNED,
 		TODO_DONE,
 		TODO_DUE,
+		TODO_REPEAT,
 		TODO_SCHEDULED,
 		ViewFace,
 		type FilterNode,
@@ -38,9 +43,19 @@
 		createFromContext,
 		noteTarget,
 		openHow,
+		stripMd,
 		undoKey
 	} from '#lib/views/FaceRows.svelte.js';
-	import { rawStatefulValue } from '#lib/views/fieldValue.js';
+	import {
+		FINISHED_FIELD,
+		finishedToday,
+		isTodoDone,
+		rawStatefulValue,
+		repeatDay,
+		repeatOf
+	} from '#lib/views/fieldValue.js';
+	import { readBoxes, repeatLabel, setBox, type Box } from '#lib/views/repeat.js';
+	import { changeBody } from '#lib/views/repeating.js';
 	import {
 		DayClock,
 		addDays,
@@ -62,6 +77,7 @@
 	} from '#lib/views/daily.js';
 	import {
 		addSourceRequest,
+		mark,
 		reportError,
 		type MenuEntry,
 		palette,
@@ -93,6 +109,7 @@
 	const iso = $derived(isoDay(shown));
 	const showNote = $derived(settings.get<boolean>('today.note') ?? true);
 	const byProject = $derived(settings.get<boolean>('today.by_project') ?? false);
+	const showSubtasks = $derived(settings.get<boolean>('today.subtasks') ?? false);
 	const showSuggestions = $derived(settings.get<boolean>('today.suggestions') ?? true);
 	let pageEl: HTMLElement | null = $state(null);
 	let pageWidth = $state(0);
@@ -100,12 +117,14 @@
 	const narrow = $derived(pageWidth > 0 && pageWidth < NARROW);
 
 	const view = View.create('Today');
+	view.fields.push(FINISHED_FIELD);
 	const field = (id: string) => view.fields.find((f) => f.id === id)!;
 	const tagsId = view.fields.find((f) => f.type === 'tags')!.id;
 	const createdId = view.fields.find((f) => f.type === 'created_at')!.id;
 	const done = field(TODO_DONE);
 	const due = field(TODO_DUE);
 	const scheduled = field(TODO_SCHEDULED);
+	const repeat = field(TODO_REPEAT);
 	const face = ViewFace.create('list', [], undefined, [{ field_id: createdId, direction: 'asc' }]);
 
 	const and = (...children: FilterNode[]): FilterNode => ({ op: 'and', children });
@@ -120,7 +139,19 @@
 		const until = isoDay(addDays(clock.today, AHEAD_DAYS));
 		const near = (id: string) =>
 			and(leaf(id, 'on_or_after', from), leaf(id, 'on_or_before', until));
-		const planned = [leaf(TODO_SCHEDULED, 'eq', iso), leaf(TODO_DUE, 'eq', iso)];
+		const planned = [
+			leaf(TODO_SCHEDULED, 'eq', iso),
+			leaf(TODO_DUE, 'eq', iso),
+			leaf(FINISHED_FIELD.id, 'eq', iso)
+		];
+		if (isToday)
+			planned.push(
+				and(
+					leaf(TODO_REPEAT, 'is_not_empty'),
+					leaf(TODO_DONE, 'eq', false),
+					or(leaf(TODO_SCHEDULED, 'before', iso), leaf(TODO_DUE, 'before', iso))
+				)
+			);
 		if (!isToday || !showSuggestions) return and(isTodo, mine, or(...planned));
 		return and(
 			isTodo,
@@ -146,7 +177,13 @@
 
 	$effect(() => {
 		rows.signature();
-		untrack(() => void rows.load(true).then(() => (loaded = true)));
+		untrack(
+			() =>
+				void rows.load(true).then(() => {
+					loaded = true;
+					return rows.catchUp();
+				})
+		);
 	});
 	onMount(() => rows.init());
 	$effect(() =>
@@ -161,11 +198,64 @@
 	function dayOf(row: MemberRow, f: ViewField): string {
 		return String(rawStatefulValue(row, f) ?? '').slice(0, 10);
 	}
-	const isDone = (row: MemberRow) => rawStatefulValue(row, done) === true;
+	const finishedOn = (row: MemberRow) => !!repeatOf(row) && dayOf(row, FINISHED_FIELD) === iso;
+	const isDone = (row: MemberRow) =>
+		isToday ? isTodoDone(row) : finishedOn(row) || isPlainDone(row);
+	const isPlainDone = (row: MemberRow) => rawStatefulValue(row, done) === true;
+	const isWaiting = (row: MemberRow) =>
+		isToday && !!repeatOf(row) && !!repeatDay(row) && repeatDay(row) < iso && !isPlainDone(row);
 
 	const todos = $derived(
-		rows.rows.filter((r) => dayOf(r, scheduled) === iso || dayOf(r, due) === iso)
+		rows.rows.filter(
+			(r) =>
+				dayOf(r, scheduled) === iso ||
+				dayOf(r, due) === iso ||
+				isWaiting(r) ||
+				(isToday ? finishedToday(r) : finishedOn(r))
+		)
 	);
+
+	let steps: Record<string, Box[]> = $state.raw({});
+	const flipped = new SvelteSet<string>();
+	const stepsKey = $derived(
+		todos
+			.filter((r) => r.document_type === 'md')
+			.map((r) => `${r.id} ${r.updated_at}`)
+			.join()
+	);
+	$effect(() => {
+		void stepsKey;
+		void rows.rows;
+		untrack(() => {
+			for (const row of todos) if (row.document_type === 'md') void readSteps(row);
+		});
+	});
+
+	async function readSteps(row: MemberRow) {
+		try {
+			const raw = await invoke<string>('read_document', {
+				sourceId: row.source_id,
+				relPath: row.rel_path
+			});
+			steps = { ...steps, [row.id]: readBoxes(MarkdownHandle.stripFence(raw)) };
+		} catch (e) {
+			console.error('steps read failed', e);
+		}
+	}
+
+	async function toggleStep(row: MemberRow, box: Box) {
+		const on = !box.on;
+		steps = {
+			...steps,
+			[row.id]: steps[row.id].map((b) => (b === box ? { ...b, on } : b))
+		};
+		try {
+			await changeBody(row, (body) => setBox(body, box, on));
+		} catch (e) {
+			reportError(e, `${mark('note', row.title)} couldn't be saved.`, () => toggleStep(row, box));
+		}
+		await readSteps(row);
+	}
 	const groups = $derived.by(() => {
 		if (!byProject) return [todos];
 		const of = new Map<string, MemberRow[]>();
@@ -408,6 +498,7 @@
 	const optionItems = $derived<MenuEntry[]>([
 		{ value: 'note', label: 'Daily note', icon: NotebookPen },
 		{ value: 'suggestions', label: 'Suggestions', icon: Lightbulb },
+		{ value: 'subtasks', label: 'Subtasks', icon: ListChecks },
 		{ value: 'by_project', label: 'Group by project', icon: Group },
 		{ kind: 'divider' },
 		...(cover.url ? [] : [{ value: 'cover', label: 'Add cover', icon: ImageIcon }]),
@@ -421,6 +512,7 @@
 	const optionsOn = $derived([
 		...(showNote ? ['note'] : []),
 		...(showSuggestions ? ['suggestions'] : []),
+		...(showSubtasks ? ['subtasks'] : []),
 		...(byProject ? ['by_project'] : [])
 	]);
 
@@ -436,6 +528,7 @@
 			else folderOpen = true;
 			return;
 		}
+		if (value === 'subtasks') flipped.clear();
 		settings
 			.set(`today.${value}`, !optionsOn.includes(value))
 			.catch((e) => reportError(e, "That couldn't be saved."));
@@ -524,6 +617,8 @@
 						{#each group as row (row.id)}
 							{@const checked = isDone(row)}
 							{@const place = places.of(row)}
+							{@const boxes = checked ? [] : (steps[row.id] ?? [])}
+							{@const unfolded = boxes.length > 0 && showSubtasks !== flipped.has(row.id)}
 							<div
 								class="row"
 								class:done={checked}
@@ -546,11 +641,59 @@
 									{#if dayOf(row, due) && !checked}<small>
 											due {dayName(dayOf(row, due))}
 										</small>{/if}
-									{#if place && (byProject || checked || !dayOf(row, due))}
-										<small title={place.label}>{place.emoji ?? place.label}</small>
-									{/if}
 								</button>
+								{#if boxes.length}
+									<button
+										class="count"
+										type="button"
+										aria-expanded={unfolded}
+										title={unfolded ? 'Hide subtasks' : 'Show subtasks'}
+										onclick={() =>
+											flipped.has(row.id) ? flipped.delete(row.id) : flipped.add(row.id)}
+									>
+										{boxes.filter((b) => b.on).length}/{boxes.length}
+									</button>
+								{/if}
+								{#if repeatOf(row)}
+									<button
+										class="repeat"
+										type="button"
+										title={repeatLabel(rawStatefulValue(row, repeat))}
+										aria-label="Repeats: {repeatLabel(rawStatefulValue(row, repeat))}"
+										onclick={(e) => editors?.edit(row, repeat, e.currentTarget)}
+									>
+										<Repeat size={14} strokeWidth={1.75} />
+									</button>
+								{/if}
+								{#if place && (byProject || checked || !dayOf(row, due))}
+									<button
+										class="place"
+										type="button"
+										tabindex="-1"
+										title={place.label}
+										onclick={(e) => openRow(row.id, openHow(e))}
+									>
+										<small>{place.emoji ?? place.label}</small>
+									</button>
+								{/if}
 							</div>
+							{#if unfolded}
+								<div class="steps">
+									{#each boxes as box (box.line)}
+										<button
+											class="step"
+											class:done={box.on}
+											type="button"
+											role="checkbox"
+											aria-checked={box.on}
+											onclick={() => toggleStep(row, box)}
+										>
+											<span class="box"><Check size={10} strokeWidth={3} /></span>
+											<span class="text">{stripMd(box.text)}</span>
+										</button>
+									{/each}
+								</div>
+							{/if}
 						{/each}
 					</div>
 				{/each}
@@ -893,6 +1036,10 @@
 
 	.check,
 	.name,
+	.count,
+	.repeat,
+	.place,
+	.step,
 	.suggestion {
 		padding: 0;
 		border: none;
@@ -954,6 +1101,71 @@
 	.done .text {
 		color: var(--color-ui-muted);
 		text-decoration: line-through;
+	}
+
+	.count,
+	.repeat {
+		flex-shrink: 0;
+		display: grid;
+		place-items: center;
+		height: 26px;
+		min-width: 26px;
+		border-radius: 6px;
+		color: var(--color-ui-muted);
+	}
+
+	.count {
+		padding: 0 5px;
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.count:hover,
+	.repeat:hover {
+		background: var(--chip-bg-hover);
+		color: var(--color-text-primary);
+	}
+
+	.count:last-child,
+	.repeat:last-child {
+		margin-right: 4px;
+	}
+
+	.place {
+		flex-shrink: 0;
+		height: 100%;
+		padding: 0 10px 0 6px;
+	}
+
+	.place small {
+		display: block;
+		margin-left: 0;
+	}
+
+	.steps {
+		margin: 0 -10px 4px;
+	}
+
+	.step {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		box-sizing: border-box;
+		width: 100%;
+		height: 30px;
+		padding: 0 10px 0 38px;
+		border-radius: 8px;
+		font-size: 13px;
+	}
+
+	.step:hover,
+	.step:focus-visible {
+		background: var(--chip-bg);
+	}
+
+	.step .box {
+		width: 16px;
+		height: 16px;
 	}
 
 	small {

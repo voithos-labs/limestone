@@ -6,6 +6,7 @@
 		CalendarClock,
 		CalendarX,
 		CircleDashed,
+		Repeat,
 		SquareMinus,
 		UserRound,
 		Sun
@@ -15,9 +16,14 @@
 	import { describeBulkFailure } from '#lib/models/View.svelte.js';
 	import type Doc from '#lib/models/Doc.js';
 	import { rawStatefulValue, withStatefulValue } from '#lib/views/fieldValue.js';
+	import { repeatLabel } from '#lib/views/repeat.js';
+	import { planTurn, repeatStart, runTurn, skipDay } from '#lib/views/repeating.js';
 	import { formatDateCompact } from '#lib/views/dateFormat.js';
 	import {
 		dueState,
+		isTodoDone,
+		repeatDay,
+		repeatOf,
 		statusColor,
 		statusIsDone,
 		statusKind,
@@ -30,6 +36,7 @@
 	import Avatar from '../ui/Avatar.svelte';
 	import { readPerson } from '#lib/views/people.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
+	import { repeatEntries } from '#lib/views/repeatMenu.svelte.js';
 	import CellEditor from '../views/editors/CellEditor.svelte';
 	import { tagIcon } from '#lib/views/filterDisplay.js';
 
@@ -63,11 +70,15 @@
 	const dueField = $derived(view?.fields.find((f) => f.id === `${TODO}/due`) ?? null);
 	const schedField = $derived(view?.fields.find((f) => f.id === `${TODO}/scheduled`) ?? null);
 	const whoField = $derived(view?.fields.find((f) => f.id === `${TODO}/assigned`) ?? null);
+	const repeatField = $derived(view?.fields.find((f) => f.id === `${TODO}/repeat`) ?? null);
+	const repeats = $derived(
+		row && repeatField ? repeatLabel(rawStatefulValue(row, repeatField)) : ''
+	);
 	const who = $derived(row && whoField ? readPerson(rawStatefulValue(row, whoField)) : null);
 	const shared = $derived(
 		!!handle && !!cloudStatus.sharing(handle.source.id, handle.relPath, handle.id)
 	);
-	const done = $derived(!!row && !!doneField && rawStatefulValue(row, doneField) === true);
+	const done = $derived(!!row && isTodoDone(row));
 
 	const due = $derived(row && dueField ? dueState(row, dueField) : null);
 
@@ -121,12 +132,42 @@
 		}
 	}
 
+	async function setDone(want: boolean) {
+		if (!view || !row || !doneField || want === done) return;
+		const turn = handle ? planTurn(row, want) : null;
+		if (!turn || !handle) return write(doneField, want);
+		const before = row;
+		const title = handle.title;
+		row = {
+			...before,
+			properties: turn.to.reduce(
+				(props, w) => withStatefulValue(props, w.field, w.value),
+				before.properties
+			)
+		};
+		try {
+			const failed = await runTurn(view, turn);
+			if (failed) toasts.push(describeBulkFailure(failed));
+		} catch (e) {
+			row = before;
+			reportError(e, `${mark('note', title)} couldn't be saved.`, () => setDone(want));
+		}
+	}
+
+	async function setRepeat(value: unknown) {
+		if (!row || !repeatField) return;
+		const start = repeatStart(row, value);
+		await write(repeatField, value);
+		if (start) await write(start.field, start.value);
+	}
+
 	const statusField = $derived(view?.fields.find((f) => f.id === `${TODO}/status`) ?? null);
 
 	async function setStatus(value: string) {
 		if (!statusField) return;
-		await write(statusField, value);
 		const want = statusIsDone(statusField, value);
+		if (handle && row && repeatOf(row) && want !== done) return setDone(want);
+		await write(statusField, value);
 		if (doneField && want !== done) await write(doneField, want);
 	}
 
@@ -148,7 +189,7 @@
 			items.push({
 				label: done ? 'Mark not done' : 'Mark done',
 				icon: Check,
-				action: () => write(doneField, !done)
+				action: () => setDone(!done)
 			});
 		if (statusField && row)
 			items.push({ label: 'Set status', icon: CircleDashed, children: statusItems() });
@@ -161,6 +202,14 @@
 					editAnchor = chipEl;
 					editOpen = true;
 				}
+			});
+		if (repeatField)
+			items.push({
+				label: 'Repeat',
+				icon: Repeat,
+				children: row
+					? repeatEntries(rawStatefulValue(row, repeatField), repeatDay(row), setRepeat)
+					: []
 			});
 		if (dueField || schedField) items.push({ divider: true });
 		if (schedField && ![schedField, dueField].some(isToday))
@@ -208,7 +257,8 @@
 
 	async function toggleToday() {
 		if (!schedField) return;
-		await write(schedField, isToday(schedField) ? null : isoDay(new Date()));
+		if (!row) return;
+		await write(schedField, isToday(schedField) ? skipDay(row) : isoDay(new Date()));
 		todayHost?.onChange();
 	}
 
@@ -264,9 +314,8 @@
 				onclick={(e) => edit(e, schedField)}
 			>
 				<CalendarClock size={soft ? 14 : 12} strokeWidth={1.75} />
-				{#if soft}<span class="date-label">Scheduled</span>{/if}
 				{#if dateOf(schedField)}<span class="date-value">{dateOf(schedField)}</span>
-				{:else if !handle && !soft}Schedule{/if}
+				{:else if soft}Scheduled{:else if !handle}Schedule{/if}
 			</button>
 		{/if}
 		{#if !soft}<span class="sep"></span>{/if}
@@ -281,10 +330,22 @@
 			onclick={(e) => edit(e, dueField)}
 		>
 			<Calendar size={soft ? 14 : 12} strokeWidth={1.75} />
-			{#if soft}<span class="date-label">Due</span>{/if}
 			{#if dateOf(dueField)}<span class="date-value">{dateOf(dueField)}</span>
-			{:else if !handle && !soft}Due{/if}
+			{:else if soft || !handle}Due{/if}
 		</button>
+		{#if repeats}
+			{#if !soft}<span class="sep"></span>{/if}
+			<button
+				class="date set"
+				type="button"
+				title="Repeats"
+				aria-label="Repeats {repeats.toLowerCase()}"
+				onclick={(e) => edit(e, repeatField)}
+			>
+				<Repeat size={soft ? 14 : 12} strokeWidth={1.75} />
+				<span class="date-value">{repeats}</span>
+			</button>
+		{/if}
 		{#if whoField && (who || shared)}
 			{#if !soft}<span class="sep"></span>{/if}
 			<button
@@ -311,7 +372,7 @@
 				aria-checked={done}
 				aria-label={done ? 'Mark not done' : 'Mark done'}
 				title={done ? 'Todo: done' : 'Todo: not done'}
-				onclick={() => doneField && write(doneField, !done)}
+				onclick={() => setDone(!done)}
 			>
 				<span class="box"><Check size={soft ? 10 : 8} strokeWidth={soft ? 3 : 3.5} /></span>
 				{#if soft}{done ? 'Done' : 'Todo'}{/if}
@@ -342,7 +403,10 @@
 			relPath={handle?.relPath}
 			docId={handle?.id}
 			title={editing.id === schedField?.id ? 'Scheduled' : 'Due'}
-			onChange={(v) => editing && write(editing, v)}
+			day={repeatDay(row)}
+			repeat={repeatField && rawStatefulValue(row, repeatField)}
+			onRepeat={repeatField && editing !== whoField ? setRepeat : undefined}
+			onChange={(v) => editing && (editing === repeatField ? setRepeat(v) : write(editing, v))}
 		/>
 	{/if}
 {/if}
@@ -489,10 +553,6 @@
 	.todo.soft .date {
 		gap: 6px;
 		padding: 0 8px;
-	}
-
-	.todo.soft .date.set:not(.today):not(.overdue) .date-label {
-		color: var(--color-ui-muted);
 	}
 
 	.todo.soft .check {

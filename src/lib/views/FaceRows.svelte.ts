@@ -22,6 +22,7 @@ import View, {
 	MANUAL_SORT,
 	TODO_DONE,
 	TODO_DUE,
+	TODO_REPEAT,
 	TODO_SCHEDULED,
 	TODO_STATUS,
 	TODO_ASSIGNED,
@@ -31,7 +32,9 @@ import View, {
 } from '#lib/models/View.svelte.js';
 import {
 	SCHEDULED_FIELD,
+	checkDone,
 	isOnToday,
+	repeatOf,
 	todoDay,
 	rawStatefulValue,
 	seedProperties,
@@ -42,6 +45,16 @@ import {
 	listInlineByDefault,
 	fieldLabel
 } from '#lib/views/fieldValue.js';
+import {
+	flip,
+	planCatchUp,
+	planTurn,
+	repeatStart,
+	runTurn,
+	skipDay,
+	type Turn,
+	type Write
+} from '#lib/views/repeating.js';
 import { DayClock, isoDay } from '#lib/views/journalDays.svelte.js';
 import { select } from '#lib/services/db.js';
 import {
@@ -79,8 +92,6 @@ import type { TransitionConfig } from 'svelte/transition';
 export type RowTag = { id: string; slug: string };
 
 const PAGE = 100;
-type Write = { field: ViewField; value: unknown };
-
 function applyWrites(props: string, writes: Write[]): string {
 	for (const w of writes) props = withStatefulValue(props, w.field, w.value);
 	return props;
@@ -164,7 +175,10 @@ export class FaceRows {
 		if (!cloudStatus.canEdit(row.source_id, row.rel_path, row.id)) return null;
 		if (todoDay(row, TODO_DUE) === this.today) return null;
 		const on = todoDay(row, TODO_SCHEDULED) === this.today;
-		return { on, run: () => void this.writeCell(row, SCHEDULED_FIELD, on ? null : this.today) };
+		return {
+			on,
+			run: () => void this.writeCell(row, SCHEDULED_FIELD, on ? skipDay(row) : this.today)
+		};
 	}
 
 	sharing(row: MemberRow): Sharing | null {
@@ -458,6 +472,7 @@ export class FaceRows {
 	// the todo's status and checkbox say the same thing: setting one may move the other. A
 	// status is only ever written once it's been set; until then it follows the checkbox
 	private companion(row: MemberRow, field: ViewField, value: unknown): Write | null {
+		if (field.id === TODO_REPEAT) return repeatStart(row, value);
 		const fields = this.view().fields;
 		if (isStatusField(field)) {
 			const done = fields.find((f) => f.id === TODO_DONE);
@@ -477,7 +492,60 @@ export class FaceRows {
 		return null;
 	}
 
+	private turnFor(row: MemberRow, field: ViewField, value: unknown): Turn | null {
+		if (!repeatOf(row)) return null;
+		if (field.id === TODO_DONE) {
+			const want = value === true;
+			return checkDone(row, field) === want ? null : planTurn(row, want);
+		}
+		if (!isStatusField(field) || typeof value !== 'string') return null;
+		const want = statusIsDone(field, value);
+		return checkDone(row, field) === want ? null : planTurn(row, want);
+	}
+
+	private async applyTurn(turn: Turn): Promise<boolean> {
+		const { id, title } = turn.row;
+		if (turn.to.some((w) => this.fieldFiltersView(w.field.id))) this.leaving.add(id);
+		const here = this.rows.find((r) => r.id === id);
+		if (here) this.patchRow(id, { properties: applyWrites(here.properties, turn.to) });
+		try {
+			const failed = await runTurn(this.view(), turn);
+			if (failed) toasts.push(describeBulkFailure(failed));
+			await this.load(true);
+			return !failed;
+		} catch (e) {
+			this.leaving.delete(id);
+			reportError(e, `${mark('note', title)} couldn't be saved.`);
+			await this.load(true);
+			return false;
+		}
+	}
+
+	async catchUp(): Promise<void> {
+		const late = this.rows
+			.filter((r) => cloudStatus.canEdit(r.source_id, r.rel_path, r.id) && !r.deleted_at)
+			.map(planCatchUp)
+			.filter((t): t is Turn => !!t && !this.caughtUp.has(`${t.row.id} ${this.today}`));
+		for (const turn of late) {
+			this.caughtUp.add(`${turn.row.id} ${this.today}`);
+			await this.applyTurn(turn);
+		}
+	}
+
+	private readonly caughtUp = new Set<string>();
+
 	async writeCell(row: MemberRow, field: ViewField, value: unknown): Promise<void> {
+		const turn = this.turnFor(row, field, value);
+		if (turn) {
+			const done = checkDone(row, field);
+			if (await this.applyTurn(turn))
+				history.push(this.view().id, {
+					back: async () => void (await this.applyTurn(flip(turn))),
+					forward: async () => void (await this.applyTurn(turn)),
+					label: done ? 'Not done' : 'Done'
+				});
+			return;
+		}
 		const extra = this.companion(row, field, value);
 		const writes: Write[] = extra ? [{ field, value }, extra] : [{ field, value }];
 		const prev: Write[] = writes.map((w) => ({
@@ -537,7 +605,7 @@ export class FaceRows {
 			this.writeCell(row, field, firstStatus(field, !done));
 			return;
 		}
-		this.writeCell(row, field, rawStatefulValue(row, field) !== true);
+		this.writeCell(row, field, !checkDone(row, field));
 	}
 
 	private readTags(row: MemberRow): Promise<{ metadata: string[]; body: string[] }> {
@@ -745,6 +813,12 @@ export class FaceRows {
 			if (status && status.name in values && statusIsDone(status, String(values[status.name])))
 				values = { ...values, done: true };
 			ctx.fieldValues = { ...ctx.fieldValues, ...values };
+			const repeat = this.view().fields.find((f) => f.id === TODO_REPEAT);
+			if (repeat && ctx.fieldValues[repeat.name]) {
+				const properties = JSON.stringify(seedProperties(this.view().fields, ctx.fieldValues));
+				const start = repeatStart({ properties } as MemberRow, ctx.fieldValues[repeat.name]);
+				if (start) ctx.fieldValues[start.field.name] = start.value;
+			}
 			const doc = await createFromContext(this.view(), ctx, source, title, body);
 			created = true;
 			await this.load(true);

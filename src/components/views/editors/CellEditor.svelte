@@ -2,6 +2,7 @@
 	import type { ViewField } from '#lib/models/View.svelte.js';
 	import SelectOptionEditor from './SelectOptionEditor.svelte';
 	import PersonEditor from './PersonEditor.svelte';
+	import RepeatEditor from './RepeatEditor.svelte';
 	import FolderValueEditor from './FolderValueEditor.svelte';
 	import FilterValueEditor from '../FilterValueEditor.svelte';
 
@@ -14,6 +15,9 @@
 		relPath,
 		docId,
 		title,
+		day,
+		repeat,
+		onRepeat,
 		onChange,
 		onRenameOption
 	}: {
@@ -25,6 +29,9 @@
 		relPath?: string;
 		docId?: string;
 		title?: string;
+		day?: string;
+		repeat?: unknown;
+		onRepeat?: (value: string | null) => void;
 		onChange: (value: unknown, folderDir?: string) => void;
 		onRenameOption?: (oldValue: string, newValue: string) => void;
 	} = $props();
@@ -46,6 +53,8 @@
 	/>
 {:else if field.type === 'person'}
 	<PersonEditor bind:open {anchor} {field} {value} {sourceId} {relPath} {docId} {onChange} />
+{:else if field.type === 'repeat'}
+	<RepeatEditor bind:open {anchor} {value} {day} {onChange} />
 {:else if field.type === 'folder'}
 	<FolderValueEditor
 		bind:open
@@ -66,6 +75,8 @@
 		{field}
 		{value}
 		{title}
+		{repeat}
+		{onRepeat}
 		onChange={(v) => {
 			onChange(v);
 			if (!isDate) open = false;
