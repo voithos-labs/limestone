@@ -63,16 +63,7 @@ import { resolveRelativeDate, wallClockToMs } from '#lib/views/dateFormat.js';
 import { appSettings, foldersHidden } from '#lib/models/Settings.svelte.js';
 
 export type ViewFaceType =
-	| 'list'
-	| 'masonry'
-	| 'feed'
-	| 'dashboard'
-	| 'projects'
-	| 'doc'
-	| 'kanban'
-	| 'calendar'
-	| 'pinned'
-	| 'journal';
+	'list' | 'masonry' | 'feed' | 'dashboard' | 'projects' | 'doc' | 'kanban' | 'calendar' | 'pinned';
 
 interface ViewFaceJSON {
 	id: string;
@@ -82,7 +73,6 @@ interface ViewFaceJSON {
 	additive_filter: FilterCompound;
 	sort: SortKey[];
 	config: Record<string, any>;
-	body?: ViewFaceJSON | null;
 }
 
 const FACE_TYPE_LABEL: Record<ViewFaceType, string> = {
@@ -94,8 +84,7 @@ const FACE_TYPE_LABEL: Record<ViewFaceType, string> = {
 	doc: 'Document',
 	kanban: 'Board',
 	calendar: 'Calendar',
-	pinned: 'Pinned',
-	journal: 'Journal'
+	pinned: 'Pinned'
 };
 
 export class ViewFace {
@@ -106,11 +95,6 @@ export class ViewFace {
 	additive_filter: FilterCompound = $state({ op: 'and', children: [] }); // View filters AND this node
 	sort: SortKey[] = $state([]);
 	config: Record<string, any> = $state({});
-	// A compound face (journal) renders another face as its body; the parent owns
-	// the body's additive_filter to scope it (e.g. to the selected day). A journal
-	// always has one: a face saved before the doc face existed (body: null) meant
-	// "show the day's document", which is now a doc body.
-	body: ViewFace | null = $state(null);
 
 	constructor(json: ViewFaceJSON) {
 		this.id = json.id;
@@ -122,11 +106,6 @@ export class ViewFace {
 		this.config = json.config;
 		if (!this.sort.length && ((this.config.order as string[] | undefined)?.length ?? 0) > 0)
 			this.sort = [{ field_id: MANUAL_SORT, direction: 'asc' }];
-		this.body = json.body
-			? new ViewFace({ ...json.body, additive_filter: { op: 'and', children: [] } })
-			: json.type === 'journal'
-				? ViewFace.create('doc')
-				: null;
 	}
 
 	// a list face drawn as cards reads as a grid
@@ -172,10 +151,13 @@ export class ViewFace {
 			display_field_ids: this.display_field_ids,
 			additive_filter: this.additive_filter,
 			sort: this.sort,
-			config: this.config,
-			body: this.body ? this.body.toJSON() : null
+			config: this.config
 		};
 	}
+}
+
+function readFaces(faces: ViewFaceJSON[]): ViewFace[] {
+	return faces.filter((f) => f.type in FACE_TYPE_LABEL).map((f) => new ViewFace(f));
 }
 
 // ── Fields ────────────────────────────────────────────────────────────
@@ -1431,8 +1413,12 @@ class View {
 			)
 		);
 		this.filter = json.filter;
-		this.faces = json.faces.map((j) => new ViewFace(j));
+		this.faces = readFaces(json.faces);
+		if (json.faces.length && !this.faces.length) this.initDefaultFaces();
 		this.state = json.state ?? {};
+		const active = this.state.active_face_id;
+		if (active && this.faces.length && !this.faces.some((f) => f.id === active))
+			this.state.active_face_id = this.faces[0].id;
 		this.temporary = json.temporary ?? false;
 		this.emoji = this.builtin ? '' : (json.emoji ?? '');
 		this.cover = this.builtin ? '' : (json.cover ?? '');
@@ -1506,7 +1492,7 @@ class View {
 		this.slug = snap.slug;
 		this.setOwnFields(snap.fields);
 		this.filter = snap.filter;
-		this.faces = snap.faces.map((j: ViewFaceJSON) => new ViewFace(j));
+		this.faces = readFaces(snap.faces);
 	}
 
 	static create(slug: string): View {
@@ -1628,11 +1614,6 @@ class View {
 		return face;
 	}
 
-	// swap a compound face's body
-	setFaceBody(face: ViewFace, type: ViewFaceType): void {
-		face.body = ViewFace.create(type, this.defaultFaceFieldIds());
-	}
-
 	// copy an existing face (columns, filters, sort, config) under a new id
 	duplicateFace(id: string): ViewFace | undefined {
 		const src = this.faces.find((f) => f.id === id);
@@ -1645,9 +1626,7 @@ class View {
 			display_field_ids: [...json.display_field_ids],
 			sort: [...json.sort],
 			additive_filter: JSON.parse(JSON.stringify(json.additive_filter)),
-			config: JSON.parse(JSON.stringify(json.config)),
-			// regen ids for dupe
-			body: json.body ? { ...JSON.parse(JSON.stringify(json.body)), id: uuidv4() } : null
+			config: JSON.parse(JSON.stringify(json.config))
 		});
 		this.faces = [...this.faces, face];
 		return face;
@@ -1667,16 +1646,11 @@ class View {
 		this.fields = this.fields.filter((f) => f.id !== fieldId);
 		pruneFieldFromFilter(this.filter, fieldId);
 		for (const face of this.faces) {
-			for (const f of [face, face.body]) {
-				if (!f) continue;
-				f.display_field_ids = f.display_field_ids.filter((id) => id !== fieldId);
-				pruneFieldFromFilter(f.additive_filter, fieldId);
-				f.sort = f.sort.filter((k) => k.field_id !== fieldId);
-				if (f.config.group_by === fieldId) delete f.config.group_by;
-				// A journal keyed on a deleted date field would lose its day scope entirely
-				if (f.config.date_field === fieldId) delete f.config.date_field;
-				if (f.config.column_widths) delete f.config.column_widths[fieldId];
-			}
+			face.display_field_ids = face.display_field_ids.filter((id) => id !== fieldId);
+			pruneFieldFromFilter(face.additive_filter, fieldId);
+			face.sort = face.sort.filter((k) => k.field_id !== fieldId);
+			if (face.config.group_by === fieldId) delete face.config.group_by;
+			if (face.config.column_widths) delete face.config.column_widths[fieldId];
 		}
 	}
 
@@ -1802,7 +1776,7 @@ class View {
 	}
 
 	// `scope` is an extra, non-persisted predicate from whoever is rendering the face
-	// (a journal scoping its body to the selected day)
+	// (a dashboard scoping its lists)
 	// The unit scope is implicit and always applies; view and face filters are additive on top
 	get subfolder(): string | null {
 		const sub = this.state.folder as string | undefined;

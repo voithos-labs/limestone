@@ -8,7 +8,7 @@
 	 * history (a version previews in this same editor, read-only), and what a note that can't be
 	 * read shows instead.
 	 *
-	 * In flow (a view page showing the note, like the journal) the page scrolls, not the editor, and
+	 * In flow (a view page showing the note, like the document face) the page scrolls, not the editor, and
 	 * the header sits above the editor rather than inside it.
 	 *
 	 * (dont reorder the $effect s, you have been warned)
@@ -1183,7 +1183,7 @@
 				return;
 			}
 		}
-		// A flow host (the journal) owns the scroll, and placing a caret scrolls it into view: the
+		// A flow host (the document face) owns the scroll, and placing a caret scrolls it into view: the
 		// reader switching day would be yanked to wherever that document's caret last was. The
 		// remembered caret stays on the tab for when it's opened on its own.
 		const inactivePane = !!editor?.session && editor.session.active !== editor;

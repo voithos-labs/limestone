@@ -248,13 +248,8 @@ export class FaceRows {
 					out = [];
 				} else {
 					const members = await view.getMembers({ face, scope, ids_in: ids, limit: ids.length });
-					if (face.config.keep_sort) {
-						// a face that is itself a timeline keeps its order under search
-						out = members;
-					} else {
-						const byId = new Map(members.map((m) => [m.id, m]));
-						out = ids.map((id) => byId.get(id)).filter((r): r is MemberRow => !!r);
-					}
+					const byId = new Map(members.map((m) => [m.id, m]));
+					out = ids.map((id) => byId.get(id)).filter((r): r is MemberRow => !!r);
 				}
 			} else {
 				out = await view.getMembers({ face, scope, limit: page });
@@ -1018,7 +1013,7 @@ export function deriveCreateContext(
 	const leaves: FilterLeaf[] = [];
 	conjunctiveLeaves(view.filter, leaves);
 	conjunctiveLeaves(face.additive_filter, leaves);
-	// the caller's scope (a journal's selected day) seeds new docs (so they stay on screen)
+	// the caller's scope (a dashboard's folder) seeds new docs (so they stay on screen)
 	if (scope) conjunctiveLeaves(scope, leaves);
 
 	const fieldsById = new Map(view.fields.map((f) => [f.id, f]));

@@ -11,7 +11,6 @@
 		Trash2,
 		Plus,
 		ArrowLeft,
-		NotebookText,
 		FileText,
 		LayoutDashboard,
 		GalleryVertical,
@@ -90,8 +89,7 @@
 		{ value: 'masonry', label: 'Masonry', icon: LayoutDashboard },
 		{ value: 'feed', label: 'Feed', icon: GalleryVertical },
 		{ value: 'kanban', label: 'Board', icon: Columns3 },
-		{ value: 'doc', label: 'Document', icon: FileText },
-		{ value: 'journal', label: 'Journal', icon: NotebookText }
+		{ value: 'doc', label: 'Document', icon: FileText }
 	]);
 
 	// a grid is a list face that starts in cards; a board starts on the first select field,

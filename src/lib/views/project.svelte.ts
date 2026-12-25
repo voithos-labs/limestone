@@ -20,7 +20,6 @@ import {
 	LayoutPanelTop,
 	List,
 	MonitorX,
-	NotebookText,
 	Pencil,
 	Settings,
 	SquareCheck,
@@ -85,7 +84,6 @@ const TODO = 'tag:todo';
 export const PROJECT_TEMPLATES = [
 	{ id: 'project', label: 'Project', hint: 'Notes, todos and folders', icon: LayoutPanelTop },
 	{ id: 'todo', label: 'Todo list', hint: 'Tasks with due dates', icon: SquareCheck },
-	{ id: 'journal', label: 'Journal', hint: 'A day at a time', icon: NotebookText },
 	{ id: 'notes', label: 'Notes', hint: 'Everything as a list', icon: List },
 	{ id: 'grid', label: 'Grid', hint: 'Everything as cards', icon: LayoutGrid }
 ];
@@ -139,9 +137,6 @@ export function applyProjectTemplate(view: View, id: string) {
 			break;
 		case 'todo':
 			view.faces = [todoList()];
-			break;
-		case 'journal':
-			view.faces = [ViewFace.create('journal', keep([title, tags, updated]))];
 			break;
 		case 'grid':
 			view.faces = [

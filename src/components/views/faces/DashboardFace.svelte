@@ -275,11 +275,6 @@
 	let arrangeOpen = $state(false);
 	let notesView: { reload(): unknown } | null = $state(null);
 	let todoTotal = $state(-1);
-	$effect(() => {
-		void view.state.search;
-		void folderBase;
-		todoTotal = -1;
-	});
 
 	// ── Folders: the project's subfolders, projects among them first ────────────
 	let allFolders: Folder[] = $state([]);
@@ -314,6 +309,11 @@
 
 	const query = $derived(((view.state.search as string | undefined) ?? '').trim().toLowerCase());
 	const folderBase = $derived(view.subfolder ?? view.unit);
+	$effect.pre(() => {
+		void view.state.search;
+		void folderBase;
+		todoTotal = -1;
+	});
 	const underBase = (f: Folder) => {
 		if (!folderBase?.startsWith('folder:')) return false;
 		const base = folderIdPath(folderBase);

@@ -25,7 +25,6 @@
 		view,
 		face,
 		onOpenRow,
-		createSignal = 0,
 		scope = null,
 		editable = true,
 		moveable = false,
@@ -36,7 +35,6 @@
 		view: View;
 		face: ViewFace;
 		onOpenRow?: (rowId: string, newTab?: boolean | 'side') => void;
-		createSignal?: number;
 		scope?: FilterNode | null;
 		editable?: boolean;
 		moveable?: boolean;
@@ -210,32 +208,6 @@
 			tot[ci] += (heights[r.id] ?? 0) + GAP;
 		}
 		return { colW, pos, height: Math.max(0, ...tot) };
-	});
-
-	// ── Create: the bar's "+" makes a note and opens it ────────────────────────
-	let creating = false;
-	async function createNote() {
-		if (creating) return;
-		creating = true;
-		try {
-			const id = await rows.create('');
-			if (id) onOpenRow?.(id);
-		} finally {
-			creating = false;
-		}
-	}
-
-	let lastCreateSignal = -1;
-	$effect(() => {
-		const sig = createSignal;
-		if (lastCreateSignal === -1) {
-			lastCreateSignal = sig;
-			return;
-		}
-		if (sig !== lastCreateSignal) {
-			lastCreateSignal = sig;
-			createNote();
-		}
 	});
 </script>
 

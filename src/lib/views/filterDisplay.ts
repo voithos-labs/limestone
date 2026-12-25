@@ -25,7 +25,6 @@ import {
 	LayoutPanelTop,
 	FileText,
 	Pin,
-	NotebookText,
 	Box,
 	FolderInput,
 	UserRound
@@ -51,8 +50,7 @@ const FACE_ICONS: Record<ViewFaceType, Component> = {
 	projects: Layers,
 	doc: FileText,
 	calendar: Calendar,
-	pinned: Pin,
-	journal: NotebookText
+	pinned: Pin
 };
 
 export function getFaceIcon(face: Pick<ViewFace, 'type' | 'isCards'>): Component {

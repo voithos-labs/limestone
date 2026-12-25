@@ -160,7 +160,7 @@
 
 	// Nothing is picked until you pick something, but a document is on screen the whole
 	// time. Resolving the fallback back into the picker is what marks it as current. A
-	// pick that falls out of scope (the journal moving day) drops back to the first row.
+	// pick that falls out of scope drops back to the first row.
 	$effect(() => {
 		if (!picker || !rowsLoaded || query.trim()) return;
 		const id = picker.activeId;
@@ -285,7 +285,7 @@
 				groupIds,
 				properties
 			});
-			// keep the doc inside the scope it was created from (e.g. a journal's day)
+			// keep the doc inside the scope it was created from
 			const createdAt = createMetaDate(ctx, 'created_at');
 			const updatedAt = createMetaDate(ctx, 'updated_at');
 			if (createdAt || updatedAt) {
