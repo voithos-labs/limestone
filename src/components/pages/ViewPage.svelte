@@ -628,7 +628,7 @@
 	const covered = $derived(coverShown);
 	let scrolled = $state(false);
 	let lifted = $state(false);
-	const fadesIn = untrack(() => activeFace?.type !== 'masonry');
+	const fadesIn = untrack(() => !['masonry', 'kanban'].includes(activeFace?.type));
 	let faceView: { reload(): unknown } | null = $state(null);
 	let probe: HTMLImageElement | null = $state.raw(null);
 	let ink = $state('');
