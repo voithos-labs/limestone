@@ -25,6 +25,8 @@ type Doc = Automerge.Doc<DocHistoryShape>;
 interface HistoryEntry {
 	sourceId: string;
 	doc: Doc;
+	owed: { hash: string; bytes: Uint8Array }[]; // changes in the doc but not on disk yet
+	behind?: string; // what the note's file said when writing what arrived to it failed
 	chain: Promise<unknown>;
 }
 
@@ -142,7 +144,8 @@ async function openHistory(ref: DocRef): Promise<HistoryEntry> {
 	const docId = ref.id;
 	const sourceId = ref.source.id;
 	const [me, chunks] = await Promise.all([writer(), loadChunks(ref)]);
-	return { sourceId, doc: buildDoc(me, docId, chunks), chain: Promise.resolve() };
+	const doc = buildDoc(me, docId, chunks);
+	return { sourceId, doc, owed: [], chain: Promise.resolve() };
 }
 
 function historyEntry(ref: DocRef): Promise<HistoryEntry> {
@@ -213,32 +216,40 @@ async function changeHash(bytes: Uint8Array): Promise<string> {
 	return toHex(digest);
 }
 
-function appendChange(entry: HistoryEntry, docId: string, hash: string, bytes: Uint8Array) {
-	return invoke<void>('history_append', {
-		sourceId: entry.sourceId,
-		docId,
-		hash,
-		data: toBase64(bytes)
-	});
+// one that fails stays owed, and goes with whatever is written next
+async function appendOwed(entry: HistoryEntry, docId: string): Promise<void> {
+	while (entry.owed.length) {
+		const [{ hash, bytes }] = entry.owed;
+		const data = toBase64(bytes);
+		await invoke('history_append', { sourceId: entry.sourceId, docId, hash, data });
+		entry.owed.shift();
+	}
 }
 
-async function changeHistory(
-	ref: DocRef,
-	fn: Automerge.ChangeFn<DocHistoryShape>,
-	gen?: number
-): Promise<void> {
+/** whether this is an old file, one that couldn't be given what arrived */
+export async function isBehind(ref: DocRef, body: string): Promise<boolean> {
+	return (await entries.get(ref.id)?.catch(() => null))?.behind === body;
+}
+
+/**
+ * Add change to history via Automerge `updateText`
+ */
+export async function addChangeHistory(ref: DocRef, newBody: string, gen?: number): Promise<void> {
 	const entry = await historyEntry(ref);
 	const run = entry.chain.then(async () => {
 		liveIn(ref.id, entry.doc);
 		if (gen !== undefined && gen !== historyGen(ref.id)) return;
+		if (newBody === entry.behind) return;
+		entry.behind = undefined;
 		const before = Automerge.getHeads(entry.doc).join();
-		const next = Automerge.change(await ownDoc(entry), fn);
+		const next = Automerge.change(await ownDoc(entry), (d) =>
+			Automerge.updateText(d, ['text'], newBody)
+		);
 		const heads = Automerge.getHeads(next);
 		if (heads.join() === before) return;
-		const [hash] = heads;
-		const data = toBase64(Automerge.getLastLocalChange(next)!);
-		await invoke('history_append', { sourceId: entry.sourceId, docId: ref.id, hash, data });
 		entry.doc = next;
+		entry.owed.push({ hash: heads[0], bytes: Automerge.getLastLocalChange(next)! });
+		await appendOwed(entry, ref.id);
 		for (const cb of appendListeners) cb(entry.sourceId, ref.id);
 	});
 	entry.chain = run.catch(() => {});
@@ -286,13 +297,11 @@ export async function landHistory(
 			const then = shown === '\n' && l.heads ? Automerge.view(doc, l.heads) : doc;
 			return [{ l, text: bodyFor(shown, then), at: l.heads }];
 		});
-		const appends: { hash: string; bytes: Uint8Array }[] = [];
 		const stale =
 			!open.length &&
 			onDisk !== null &&
-			!!at?.length &&
-			Automerge.hasHeads(doc, at) &&
-			Automerge.view(doc, at).text === onDisk;
+			(onDisk === entry.behind ||
+				(!!at?.length && Automerge.hasHeads(doc, at) && Automerge.view(doc, at).text === onDisk));
 		const now = Automerge.getHeads(doc);
 		const bodies = open.length ? open : onDisk === null || stale ? [] : [{ text: onDisk, at: now }];
 		const known = [{ text: doc.text, at: now }];
@@ -311,7 +320,7 @@ export async function landHistory(
 			const { newDoc, newHeads } = Automerge.changeAt(doc, at, type);
 			if (!newHeads) continue;
 			for (const bytes of Automerge.getChangesSince(newDoc, Automerge.getHeads(doc)))
-				appends.push({ hash: newHeads[0], bytes });
+				entry.owed.push({ hash: newHeads[0], bytes });
 			doc = newDoc;
 			body.at = newHeads;
 			known.push({ text: doc.text, at: Automerge.getHeads(doc) });
@@ -319,26 +328,26 @@ export async function landHistory(
 		const mine = bodies.length ? doc.text : (onDisk ?? '');
 		for (const { hash, bytes } of arriving) {
 			if (Automerge.hasHeads(doc, [hash])) continue;
-			appends.push({ hash, bytes });
+			entry.owed.push({ hash, bytes });
 			[doc] = Automerge.applyChanges(doc, [bytes]);
 		}
 		const merged = doc.text;
+		const owesFile = entry.behind !== undefined;
 		const moved = open.length
-			? open.some(({ text }) => text !== merged)
-			: onDisk !== null && onDisk !== merged;
-		if (moved || appends.length) gens.set(ref.id, historyGen(ref.id) + 1);
+			? owesFile || open.some(({ text }) => text !== merged)
+			: onDisk !== null && (owesFile || onDisk !== merged);
+		if (moved || entry.owed.length) gens.set(ref.id, historyGen(ref.id) + 1);
 		for (const { l, text, at } of open) {
 			l.heads = Automerge.getHeads(doc);
 			if (moved) for (const step of stepsTo(doc, at!, text)) l.write(step);
 		}
 		entry.doc = doc;
-		try {
-			if (arriving.length) await file.arrived?.(mine, merged);
-			for (const { hash, bytes } of appends) await appendChange(entry, ref.id, hash, bytes);
-			if (moved) await file.write(merged);
-		} catch (e) {
-			if (entries.get(ref.id)) entries.delete(ref.id);
-			throw e;
+		if (moved && onDisk !== null) entry.behind = onDisk;
+		if (arriving.length) await file.arrived?.(mine, merged);
+		await appendOwed(entry, ref.id);
+		if (moved) {
+			await file.write(merged);
+			entry.behind = undefined;
 		}
 		return { heads: Automerge.getHeads(doc), inStep: moved || onDisk === merged };
 	});
@@ -397,6 +406,7 @@ export async function dropUnpushed(ref: DocRef, pushed: string[], file: BodyFile
 			.map((c) => c.hash);
 		await invoke('history_drop', { sourceId: entry.sourceId, docId: ref.id, hashes });
 		entry.doc = buildDoc(await writer(), ref.id, await loadChunks(ref));
+		entry.owed = [];
 		const { text } = entry.doc;
 		const live = liveBodies.get(ref.id);
 		if (live) {
@@ -420,6 +430,7 @@ export async function unpushedHistory(
 	ref: DocRef,
 	pushed: string[]
 ): Promise<{ heads: string[]; changes: UnpushedChange[] }> {
+	await afterHistory(ref, async () => appendOwed(await historyEntry(ref), ref.id));
 	const doc = await historyDoc(ref);
 	const known = pushed.filter((h) => Automerge.hasHeads(doc, [h]));
 	const changes: UnpushedChange[] = [];
@@ -557,12 +568,6 @@ export async function retargetHistory(docId: string, newSourceId: string): Promi
 	if (loaded) loaded.sourceId = newSourceId;
 }
 
-/**
- * Add change to history via Automerge `updateText`
- */
-export function addChangeHistory(ref: DocRef, newBody: string, gen?: number): Promise<void> {
-	return changeHistory(ref, (d) => Automerge.updateText(d, ['text'], newBody), gen);
-}
 // endregion
 // region checkpoints
 // ── Checkpoints ──────────────────────────────────────────────────────────────────────

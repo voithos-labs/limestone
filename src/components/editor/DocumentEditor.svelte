@@ -61,6 +61,7 @@
 		afterHistory,
 		historyGen,
 		historyText,
+		isBehind,
 		lastHistoryText,
 		registerLiveBody
 	} from '#lib/services/history.js';
@@ -222,7 +223,7 @@
 			gen = historyGen(h.id);
 			body = await historyText(h).catch(() => body);
 		}
-		return body;
+		return (await isBehind(h, body)) ? historyText(h) : body;
 	}
 
 	async function open(h: MarkdownHandle) {
