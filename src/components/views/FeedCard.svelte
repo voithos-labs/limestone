@@ -531,7 +531,8 @@
 
 	$effect(() => {
 		void innerH;
-		if (laid && !lifted && !ghost && cardEl) heights.set(row.id, cardEl.getBoundingClientRect().height);
+		if (laid && !lifted && !ghost && cardEl)
+			heights.set(row.id, cardEl.getBoundingClientRect().height);
 	});
 
 	$effect(() => {
