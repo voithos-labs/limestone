@@ -76,6 +76,22 @@
 	pointer-events: none;
 }
 
+/* over letters that just came in (gliding.ts): back at the first one still covered */
+.live-caret.gliding {
+	transform: translateX(calc(-1 * var(--covered)));
+	will-change: transform;
+}
+
+.live-caret.gliding::after {
+	content: '';
+	position: absolute;
+	top: 0;
+	left: 100%;
+	width: var(--covered);
+	height: 100%;
+	background: var(--behind);
+}
+
 .live-name {
 	position: absolute;
 	bottom: 100%;
