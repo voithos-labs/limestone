@@ -187,8 +187,8 @@
 		if (!ready || returning) return;
 		onScreen().forEach((cell, i) =>
 			cell.animate([{ opacity: 0 }, { opacity: 1 }], {
-				duration: 200,
-				delay: Math.min(i, WARM) * 30,
+				duration: 130,
+				delay: Math.min(i, WARM) * 15,
 				easing: 'ease',
 				fill: 'backwards'
 			})
@@ -420,7 +420,7 @@
 	}
 
 	.returning:not(.waiting) {
-		transition: opacity 140ms ease-out;
+		transition: opacity 100ms ease-out;
 	}
 
 	.returning.waiting {

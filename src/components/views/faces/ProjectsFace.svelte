@@ -44,6 +44,11 @@
 	let projects: Map<string, { emoji: string; cover?: CoverArt }> = $state(new Map());
 	let saved: Set<string> = $state(new Set());
 	let loaded = $state(false);
+	let listed = $state(false);
+	let settled = $state(false);
+	$effect(() => {
+		if (loaded && listed) settled = true;
+	});
 	let list: ListFace | null = $state(null);
 
 	const base = $derived(view.subfolder ?? view.unit ?? '');
@@ -72,7 +77,11 @@
 		}
 	}
 
-	onMount(load);
+	onMount(() => {
+		void load();
+		const timer = setTimeout(() => (settled = true), 400);
+		return () => clearTimeout(timer);
+	});
 	$effect(() => onSourceReconciled(() => void load()));
 
 	const query = $derived(((view.state.search as string | undefined) ?? '').trim().toLowerCase());
@@ -107,7 +116,7 @@
 	<ProjectDue {view} unit={f.id} {onOpenRow} />
 {/snippet}
 
-<div class="projects-face">
+<div class="projects-face" class:settled>
 	{#if loaded && (shown.length > 0 || addable)}
 		<header>
 			<span>Projects</span>
@@ -155,12 +164,29 @@
 		/>
 	{/if}
 	<header class="files"><span>Files</span></header>
-	<ListFace bind:this={list} {view} {face} {scope} {onOpenRow} {onNew} autoFocus={false} moveable />
+	<ListFace
+		bind:this={list}
+		{view}
+		{face}
+		{scope}
+		{onOpenRow}
+		{onNew}
+		autoFocus={false}
+		moveable
+		onTotal={() => (listed = true)}
+	/>
 </div>
 
 <style>
 	.projects-face {
 		font-family: var(--font-ui);
+		transition: opacity 120ms ease-out;
+	}
+
+	.projects-face:not(.settled) {
+		height: 0;
+		overflow: hidden;
+		opacity: 0;
 	}
 
 	header {

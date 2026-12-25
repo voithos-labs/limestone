@@ -1,3 +1,16 @@
+<script lang="ts" module>
+	import { PreviewCache, type Preview } from '#lib/views/FaceRows.svelte.js';
+
+	type Kept = Pick<FaceRows, 'rows' | 'rowTags' | 'total' | 'sources' | 'folders'> & {
+		shown: number;
+		previews: Record<string, Preview>;
+	};
+	const kept = new Map<string, Kept>();
+	const KEPT_MAX = 20;
+	const STEP = 100;
+	const previewCache = new PreviewCache();
+</script>
+
 <script lang="ts">
 	import { SvelteSet } from 'svelte/reactivity';
 	import type View from '#lib/models/View.svelte.js';
@@ -10,7 +23,6 @@
 	} from '#lib/models/View.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
 	import { FaceRows, PastedImages, RowPlaces, cardDate } from '#lib/views/FaceRows.svelte.js';
-	import { PreviewCache, type Preview } from '#lib/views/FaceRows.svelte.js';
 	import { rawStatefulValue, valueFor, fieldLabel } from '#lib/views/fieldValue.js';
 	import {
 		dateGroupSort,
@@ -33,6 +45,7 @@
 	import SectionHead from '../SectionHead.svelte';
 	import RowEditors from '../editors/RowEditors.svelte';
 	import NoteCard from '../NoteCard.svelte';
+	import { scrollerOf as scrollBoxOf } from '../FeedCard.svelte';
 	import Pill from '../Pill.svelte';
 	import {
 		Check,
@@ -43,7 +56,7 @@
 		GripVertical
 	} from '@lucide/svelte';
 	import { openHow } from '#lib/views/FaceRows.svelte.js';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import SharedMark from '../../ui/SharedMark.svelte';
 	import TodayMark from '../../ui/TodayMark.svelte';
 	import { startMove, endMove } from '#lib/views/move.svelte.js';
@@ -78,12 +91,37 @@
 		limit?: number;
 	} = $props();
 
-	const rows = new FaceRows(
+	let shown = $state(STEP);
+	const rows: FaceRows = new FaceRows(
 		() => view,
 		() => face,
 		() => scope,
-		() => limit
+		() => limit ?? shown
 	);
+	let previews: Record<string, Preview> = $state({});
+	const returning = untrack(() => kept.get(rows.signature()));
+	if (returning) {
+		shown = returning.shown;
+		previews = returning.previews;
+		rows.rows = returning.rows.slice(0, untrack(() => limit) ?? returning.shown);
+		rows.rowTags = returning.rowTags;
+		rows.total = returning.total;
+		rows.sources = returning.sources;
+		rows.folders = returning.folders;
+		rows.loading = false;
+	}
+	let loadedKey: string | null = $state(null);
+	$effect(() => {
+		if (rows.loading) return;
+		void rows.rows;
+		loadedKey = untrack(() => (rows.query ? null : rows.signature()));
+	});
+	$effect(() => {
+		if (!loadedKey) return;
+		const { rowTags, total, sources, folders } = rows;
+		kept.set(loadedKey, { rows: rows.rows, rowTags, total, sources, folders, shown, previews });
+		if (kept.size > KEPT_MAX) kept.delete(kept.keys().next().value!);
+	});
 	let editors: RowEditors = $state()!;
 
 	$effect(() => {
@@ -284,8 +322,6 @@
 	const lanes = $derived(rows.lanes);
 
 	// cards carry a preview; rows don't
-	const previewCache = new PreviewCache();
-	let previews: Record<string, Preview> = $state({});
 	$effect(() => {
 		if (layout !== 'grid' || face.config.no_preview) return;
 		const list = rows.rows;
@@ -328,7 +364,7 @@
 	$effect(() => onSourceReconciled(() => rows.load(true)));
 
 	onMount(() => {
-		rows.load();
+		rows.load(!!returning);
 		rows.init();
 		return () => {
 			if (reloadTimer) clearTimeout(reloadTimer);
@@ -337,6 +373,38 @@
 			stopListening();
 		};
 	});
+
+	const visible = $derived(
+		groupField && !dated
+			? groups.reduce((n, g) => n + (collapsedGroups.has(g.key) ? 0 : g.items.length), 0)
+			: rows.rows.length
+	);
+
+	async function showMore() {
+		if (rows.loadingMore) return;
+		shown = rows.rows.length + STEP;
+		const box = listEl && groupField ? scrollBoxOf(listEl) : null;
+		const edge = box?.getBoundingClientRect().top ?? 0;
+		const held = box && items().find((el) => el.getBoundingClientRect().bottom > edge);
+		const placeOf = (el: HTMLElement) => el.getBoundingClientRect().top + box!.scrollTop;
+		const was = held ? placeOf(held) : 0;
+		await rows.loadMore(STEP);
+		await tick();
+		if (!box || !held?.isConnected || getComputedStyle(box).overflowAnchor === 'auto') return;
+		box.scrollTop += placeOf(held) - was;
+	}
+
+	function autoMore(node: HTMLElement) {
+		const io = new IntersectionObserver(
+			([entry]) => {
+				const busy = dragId || groupDragKey || listEl?.querySelector('input:focus');
+				if (entry.isIntersecting && !busy) void showMore();
+			},
+			{ root: scrollBoxOf(node), rootMargin: '1600px 0px' }
+		);
+		io.observe(node);
+		return { destroy: () => io.disconnect() };
+	}
 
 	function chipAt(e: MouseEvent): HTMLElement | null {
 		const lane = e.currentTarget as HTMLElement;
@@ -1018,6 +1086,15 @@
 	{/if}
 {/snippet}
 
+{#snippet moreRows()}
+	{#key visible}
+		<button class="more" type="button" disabled={rows.loadingMore} use:autoMore onclick={showMore}>
+			<ChevronDown size={14} strokeWidth={1.75} />
+			<span>{rows.loadingMore ? 'Loading' : `${rows.total - rows.rows.length} more`}</span>
+		</button>
+	{/key}
+{/snippet}
+
 {#if rows.error}
 	<p class="error">{rows.error}</p>
 {/if}
@@ -1080,10 +1157,7 @@
 	{#if !rows.loading && rows.rows.length === 0 && rows.query}
 		<div class="empty">No matches</div>
 	{:else if !limit && !rows.loading && rows.total > rows.rows.length}
-		<button class="more" type="button" disabled={rows.loadingMore} onclick={() => rows.loadMore()}>
-			<ChevronDown size={14} strokeWidth={1.75} />
-			<span>{rows.loadingMore ? 'Loading' : `${rows.total - rows.rows.length} more`}</span>
-		</button>
+		{@render moreRows()}
 	{/if}
 {:else}
 	<div
@@ -1337,15 +1411,7 @@
 		{#if !rows.loading && rows.rows.length === 0 && rows.query}
 			<div class="empty">No matches</div>
 		{:else if !limit && !rows.loading && rows.total > rows.rows.length}
-			<button
-				class="more"
-				type="button"
-				disabled={rows.loadingMore}
-				onclick={() => rows.loadMore()}
-			>
-				<ChevronDown size={14} strokeWidth={1.75} />
-				<span>{rows.loadingMore ? 'Loading' : `${rows.total - rows.rows.length} more`}</span>
-			</button>
+			{@render moreRows()}
 		{/if}
 	</div>
 {/if}
