@@ -245,6 +245,7 @@
 			h.adoptAsDraft();
 		}
 		if (h !== handle) return;
+		had.push(c);
 		setEditorText(c);
 		loaded = true;
 		frontmatterError = h.frontmatterError;
@@ -496,6 +497,7 @@
 			return;
 		// savedBody moves only once the write lands: setting it earlier would mark a failed save as
 		// saved, and the next attempt would be skipped as a no-op
+		had.push(body);
 		const swaps = remoteSwaps;
 		const write: Promise<void> = handle
 			.saveContent(body, opts)
@@ -571,6 +573,7 @@
 		swapContent(text, null);
 	}
 
+	const had: string[] = [];
 	let remoteSwaps = 0;
 	let remoteSwap: { from: string; to: string } | null = null;
 
@@ -586,9 +589,11 @@
 		const h = handle;
 		if (!h) return;
 		return registerLiveBody(h.id, {
+			had,
 			read: () => (deleted || unavailable || !loaded ? null : (liveBody ?? shownBody(instance))),
 			write: (text) => {
 				savedBody = text;
+				had.push(text);
 				remoteSwaps++;
 				if (liveBody !== null) {
 					liveBody = text;
@@ -655,6 +660,7 @@
 		if (fromDisk === instance.doc.text) return;
 		// Marked saved before the re-seed, so the swap cannot schedule a write of what just came in.
 		savedBody = fromDisk;
+		had.push(fromDisk);
 		bringIn(fromDisk);
 		if (outside && engaged) void h.engage(fromDisk, historyGen(h.id)).catch(() => {});
 	}
@@ -1404,7 +1410,7 @@
 
 	async function finishSaving(h: MarkdownHandle, body: string, write: Promise<void> | null) {
 		let text = body;
-		const release = registerLiveBody(h.id, { read: () => text, write: (next) => (text = next) });
+		const release = registerLiveBody(h.id, { had, read: () => text, write: (t) => (text = t) });
 		try {
 			await write;
 			await afterHistory(h, async () => {

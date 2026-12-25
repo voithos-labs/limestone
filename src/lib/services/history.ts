@@ -172,9 +172,22 @@ const bodyFor = (shown: string, doc: Doc) => (shown === '\n' && doc.text === '' 
 export interface LiveBody {
 	read(): string | null;
 	write(text: string): void;
+	had: string[]; // the texts it was given or saved, newest last
+	heads?: string[]; // where the history last had one of those, the rest was typed on top
 }
 
 const liveBodies = new Map<string, Set<LiveBody>>();
+
+function liveIn(docId: string, doc: Doc): LiveBody[] {
+	const live = [...(liveBodies.get(docId) ?? [])];
+	for (const l of live) {
+		const at = l.had.findLastIndex((text) => bodyFor(text, doc) === doc.text);
+		if (at >= 0) l.heads = Automerge.getHeads(doc);
+		else if (l.heads && !Automerge.hasHeads(doc, l.heads)) l.heads = undefined;
+		l.had.splice(0, at >= 0 ? at : l.had.length - 8);
+	}
+	return live;
+}
 
 export function registerLiveBody(docId: string, live: LiveBody): () => void {
 	const set = liveBodies.get(docId) ?? new Set<LiveBody>();
@@ -216,6 +229,7 @@ async function changeHistory(
 ): Promise<void> {
 	const entry = await historyEntry(ref);
 	const run = entry.chain.then(async () => {
+		liveIn(ref.id, entry.doc);
 		if (gen !== undefined && gen !== historyGen(ref.id)) return;
 		const before = Automerge.getHeads(entry.doc).join();
 		const next = Automerge.change(await ownDoc(entry), fn);
@@ -264,42 +278,58 @@ export async function landHistory(
 			remote.map(fromBase64).map(async (bytes) => ({ hash: await changeHash(bytes), bytes }))
 		);
 		const onDisk = await file.read();
-		const live = [...(liveBodies.get(ref.id) ?? [])];
-		const shown = live.map((l) => l.read()).find((b) => b !== null);
 		let doc = await ownDoc(entry);
-		const body = shown == null ? onDisk : bodyFor(shown, doc);
+		const open = liveIn(ref.id, doc).flatMap((l) => {
+			const shown = l.read();
+			if (shown === null) return [];
+			// a blank note reads as a line break, which nobody typed
+			const then = shown === '\n' && l.heads ? Automerge.view(doc, l.heads) : doc;
+			return [{ l, text: bodyFor(shown, then), at: l.heads }];
+		});
 		const appends: { hash: string; bytes: Uint8Array }[] = [];
 		const stale =
-			shown === undefined &&
+			!open.length &&
 			onDisk !== null &&
 			!!at?.length &&
 			Automerge.hasHeads(doc, at) &&
 			Automerge.view(doc, at).text === onDisk;
-		const differs = body !== null && body !== doc.text && !stale;
-		const delivered =
-			differs &&
-			arriving.length > 0 &&
-			Automerge.applyChanges(
-				Automerge.clone(doc),
-				arriving.map((a) => a.bytes)
-			)[0].text === body;
-		if (differs && !delivered) {
-			doc = Automerge.change(doc, (d) => Automerge.updateText(d, ['text'], body));
-			const bytes = Automerge.getLastLocalChange(doc)!;
-			appends.push({ hash: Automerge.getHeads(doc)[0], bytes });
+		const now = Automerge.getHeads(doc);
+		const bodies = open.length ? open : onDisk === null || stale ? [] : [{ text: onDisk, at: now }];
+		const known = [{ text: doc.text, at: now }];
+		if (arriving.length && bodies.some((body) => body.text !== doc.text)) {
+			const bytes = arriving.map((a) => a.bytes);
+			const [after] = Automerge.applyChanges(Automerge.clone(doc), bytes);
+			known.push({ text: after.text, at: Automerge.getHeads(after) });
 		}
-		const base = Automerge.getHeads(doc);
+		// one the history can't place goes in whole, so before what's typed in the others
+		for (const body of bodies.sort((a, b) => Number(!!a.at) - Number(!!b.at))) {
+			const { text, at = Automerge.getHeads(doc) } = body;
+			const same = known.find((k) => k.text === text);
+			body.at = same?.at ?? at;
+			if (same) continue;
+			const type = (d: DocHistoryShape) => Automerge.updateText(d, ['text'], text);
+			const { newDoc, newHeads } = Automerge.changeAt(doc, at, type);
+			if (!newHeads) continue;
+			for (const bytes of Automerge.getChangesSince(newDoc, Automerge.getHeads(doc)))
+				appends.push({ hash: newHeads[0], bytes });
+			doc = newDoc;
+			body.at = newHeads;
+			known.push({ text: doc.text, at: Automerge.getHeads(doc) });
+		}
+		const mine = bodies.length ? doc.text : (onDisk ?? '');
 		for (const { hash, bytes } of arriving) {
 			if (Automerge.hasHeads(doc, [hash])) continue;
 			appends.push({ hash, bytes });
 			[doc] = Automerge.applyChanges(doc, [bytes]);
 		}
 		const merged = doc.text;
-		const mine = delivered ? entry.doc.text : (body ?? '');
-		const moved = body !== null && merged !== body;
-		if (moved) gens.set(ref.id, historyGen(ref.id) + 1);
-		if (moved && shown !== undefined) {
-			for (const step of stepsTo(doc, base, body)) for (const l of live) l.write(step);
+		const moved = open.length
+			? open.some(({ text }) => text !== merged)
+			: onDisk !== null && onDisk !== merged;
+		if (moved || appends.length) gens.set(ref.id, historyGen(ref.id) + 1);
+		for (const { l, text, at } of open) {
+			l.heads = Automerge.getHeads(doc);
+			if (moved) for (const step of stepsTo(doc, at!, text)) l.write(step);
 		}
 		entry.doc = doc;
 		try {
