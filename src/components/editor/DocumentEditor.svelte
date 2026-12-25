@@ -513,7 +513,9 @@
 			.catch((e) => {
 				if (saveAttempts < SAVE_RETRIES && (isRetryable(e) || errorKind(e) === 'permission')) {
 					saveAttempts++;
-					saveTimer = setTimeout(() => flushSave({ ...opts, body }), SAVE_RETRY_MS);
+					// read again, since something may have been typed or come in by then
+					const again = () => flushSave({ ...opts, body: liveBody ?? shownBody(instance) ?? body });
+					saveTimer = setTimeout(again, SAVE_RETRY_MS);
 					return;
 				}
 				saveAttempts = 0;
