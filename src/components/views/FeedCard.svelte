@@ -741,7 +741,10 @@
 		position: absolute;
 		inset: 0 0 auto;
 		height: 0;
-		overflow: hidden;
+		/* Clipped by paint containment, not overflow: aragonite caches its editor's clipping
+		   ancestors on first read, and an overflow-clipping slot of no height left the lifted
+		   dialog a band of no height, so every keystroke scrolled the caret's line to the top. */
+		contain: paint;
 		visibility: hidden;
 	}
 
