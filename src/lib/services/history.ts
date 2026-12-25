@@ -344,11 +344,18 @@ export async function landHistory(
 		entry.doc = doc;
 		if (moved && onDisk !== null) entry.behind = onDisk;
 		if (arriving.length) await file.arrived?.(mine, merged);
-		await appendOwed(entry, ref.id);
 		if (moved) {
 			await file.write(merged);
 			entry.behind = undefined;
 		}
+		// quickly tested this, writing to the .md file first is better
+		// this is because it takes around the same amount of time as a single
+		// change event write (each change is a binary file), so if you lose
+		// connection OR have a slow disk and the changes build up, the write to .md
+		// has to wait for X changes all to write in sequence, wheras this way around
+		// even if the process is interrupted, if it's saved to the .md file the history
+		// will self-repair on restart of limestone
+		await appendOwed(entry, ref.id);
 		return { heads: Automerge.getHeads(doc), inStep: moved || onDisk === merged };
 	});
 	entry.chain = run.catch(() => {});
