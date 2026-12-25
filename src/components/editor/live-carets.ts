@@ -120,8 +120,10 @@ export function liveCarets() {
 		if (painted) editor.repaint();
 	}
 
-	function clear(): void {
+	function clear(editor: EditorInstance): void {
+		const painted = [...people.values()].some((p) => p.anchor !== p.head);
 		for (const [id, person] of people) drop(id, person);
+		if (painted) editor.repaint();
 	}
 
 	return { plugin, show, clear };

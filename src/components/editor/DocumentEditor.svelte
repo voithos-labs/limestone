@@ -624,7 +624,7 @@
 			show: (text, peers) => {
 				if (liveBody === null && peers.length && text && text !== inst.doc.text) return false;
 				if (liveBody === null && peers.length) carets.show(inst, peers);
-				else carets.clear();
+				else carets.clear(inst);
 				return true;
 			}
 		});
@@ -634,7 +634,7 @@
 			offLoad();
 			if (seated === seat) seated = null;
 			seat.leave();
-			carets.clear();
+			carets.clear(inst);
 		};
 	});
 
