@@ -1,8 +1,3 @@
-const PAST_DAYS = 365;
-const FUTURE_DAYS = 365;
-const JUMP_MARGIN = 180;
-export const WINDOW_DAYS = PAST_DAYS + FUTURE_DAYS + 2;
-
 export function startOfDay(d: Date): Date {
 	return new Date(d.getFullYear(), d.getMonth(), d.getDate());
 }
@@ -29,21 +24,8 @@ export function sameDay(a: Date, b: Date): boolean {
 	return a.getTime() === b.getTime();
 }
 
-export function fullDate(d: Date): string {
-	return d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
-}
-
 export function daysBetween(from: Date, to: Date): number {
 	return Math.round((to.getTime() - from.getTime()) / 86400000);
-}
-
-export function windowStartFor(d: Date, today: Date): Date {
-	const lo = addDays(d, JUMP_MARGIN + 1 - WINDOW_DAYS);
-	const hi = addDays(d, -JUMP_MARGIN);
-	const def = addDays(today, -PAST_DAYS);
-	if (def.getTime() < lo.getTime()) return lo;
-	if (def.getTime() > hi.getTime()) return hi;
-	return def;
 }
 
 export class DayClock {

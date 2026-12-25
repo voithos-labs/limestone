@@ -2,7 +2,7 @@
 	import { reportError } from '#lib/overlays.svelte.js';
 	import { mark } from '#lib/overlays.svelte.js';
 	import type View from '#lib/models/View.svelte.js';
-	import type { ViewFaceType, ViewField, ViewFieldType } from '#lib/models/View.svelte.js';
+	import type { ViewField, ViewFieldType } from '#lib/models/View.svelte.js';
 	import { sanitizeName, enclosingProject, listSavedViewJSON } from '#lib/models/View.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
 	import { foldersHidden } from '#lib/models/Settings.svelte.js';
@@ -53,7 +53,6 @@
 		Globe,
 		ChevronRight,
 		SquareArrowOutUpRight,
-		FileText,
 		GalleryVertical,
 		LayoutDashboard,
 		List
@@ -80,7 +79,6 @@
 		lifted = false,
 		canNote = false,
 		noteScope = null,
-		dayBox = $bindable(null),
 		place,
 		onFiled
 	}: {
@@ -97,7 +95,6 @@
 		lifted?: boolean;
 		canNote?: boolean;
 		noteScope?: FilterNode | null;
-		dayBox?: HTMLElement | null;
 		place?: HeaderPlace;
 		onFiled?: () => unknown;
 	} = $props();
@@ -146,15 +143,12 @@
 	});
 	const noteTo = $derived({ view, face: activeFace, scope: noteScope, fields: noteFields });
 
-	// ── Fields (columns shown in the active face; a journal's body is the face) ───
-	const fieldTarget = $derived(
-		activeFace?.type === 'journal' ? (activeFace.body ?? activeFace) : activeFace
-	);
+	// ── Fields (columns shown in the active face) ───
 	let arrangeOpen = $state(false);
 
 	function addField(type: ViewFieldType): ViewField {
 		const field = view.addFieldOfType(type);
-		if (fieldTarget) fieldTarget.display_field_ids = [...fieldTarget.display_field_ids, field.id];
+		if (activeFace) activeFace.display_field_ids = [...activeFace.display_field_ids, field.id];
 		return field;
 	}
 
@@ -169,16 +163,14 @@
 	}
 
 	// A doc face draws one document, so its search picks which one, a dropdown under this bar
-	// instead of filtering rows in place. A journal searches in place (its hits list) even
-	// with a doc body, so only a bare doc face picks
+	// instead of filtering rows in place.
 	const picking = $derived(activeFace?.type === 'doc' ? docPicker : undefined);
 
 	let searchChipEl: HTMLElement | null = $state(null);
 	let noteRow: HTMLElement | null = $state(null);
 	let placed: { id: string; face?: string } | null = null;
 	let slides: Animation[] = [];
-	const inputIn = (row: HTMLElement) =>
-		row.querySelector<HTMLElement>('.composer, .day-bar, .search-chip');
+	const inputIn = (row: HTMLElement) => row.querySelector<HTMLElement>('.composer, .search-chip');
 	$effect.pre(() => {
 		const next = { id: view.id, face: activeFace?.id };
 		untrack(() => {
@@ -217,7 +209,6 @@
 			});
 		});
 	});
-	const showsDays = $derived(activeFace?.type === 'journal' && !view.state.search);
 
 	$effect(() => {
 		if (picking) picking.anchor = searchChipEl;
@@ -248,9 +239,7 @@
 
 	// ── Group: a list groups by anything groupable or nothing; a board's columns need a select or boolean ──
 	const groupTarget = $derived(
-		fieldTarget && (fieldTarget.type === 'list' || fieldTarget.type === 'kanban')
-			? fieldTarget
-			: null
+		activeFace && (activeFace.type === 'list' || activeFace.type === 'kanban') ? activeFace : null
 	);
 	const groupById = $derived((groupTarget?.config.group_by ?? null) as string | null);
 	const groupLabel = $derived.by(() => {
@@ -282,9 +271,9 @@
 	}
 
 	const colorTarget = $derived(
-		fieldTarget?.type === 'feed' ||
-			(fieldTarget?.type === 'dashboard' && dashboardNotes(fieldTarget) === 'feed')
-			? fieldTarget
+		activeFace?.type === 'feed' ||
+			(activeFace?.type === 'dashboard' && dashboardNotes(activeFace) === 'feed')
+			? activeFace
 			: null
 	);
 	const colorById = $derived.by(() => {
@@ -305,11 +294,6 @@
 		if (colorTarget) colorTarget.config.color_by = id || null;
 	}
 
-	const BODY_ITEMS = [
-		{ value: 'doc', label: 'Document', icon: FileText },
-		{ value: 'list', label: 'List', icon: List },
-		{ value: 'masonry', label: 'Masonry', icon: LayoutDashboard }
-	];
 	const NOTES_ITEMS = [
 		{ value: 'feed', label: 'Feed', icon: GalleryVertical },
 		{ value: 'masonry', label: 'Masonry', icon: LayoutDashboard },
@@ -327,34 +311,9 @@
 	}
 
 	const settings = $derived.by((): FaceSetting[] => {
-		const face = activeFace;
-		const target = fieldTarget;
-		if (!face || !target) return [];
+		const target = activeFace;
+		if (!target) return [];
 		const list: FaceSetting[] = [];
-		if (face.type === 'journal') {
-			const dates = [
-				{ value: 'created_at', label: 'Created', icon: getFieldIcon('created_at') },
-				{ value: 'updated_at', label: 'Updated', icon: getFieldIcon('updated_at') },
-				...fieldMenuEntries(view.fields.filter((f) => f.type === 'date'))
-			];
-			const body = face.body?.type ?? 'doc';
-			list.push(
-				pickOne('Day shows', BODY_ITEMS, body, (v) => {
-					if (v !== body) view.setFaceBody(face, v as ViewFaceType);
-				}),
-				pickOne(
-					'Date field',
-					dates,
-					(face.config.date_field as string) ?? 'created_at',
-					(v) => (face.config.date_field = v)
-				),
-				{
-					label: 'Activity timeline',
-					on: face.config.show_activity === true,
-					set: (on) => (face.config.show_activity = on)
-				}
-			);
-		}
 		if (groupTarget)
 			list.push(
 				pickOne(
@@ -399,7 +358,7 @@
 
 	const canManage = $derived(!view.temporary && !!view.unit);
 	const hasOptions = $derived(
-		!!fieldTarget && (settings.length > 0 || canManage || arrangesFields(fieldTarget))
+		!!activeFace && (settings.length > 0 || canManage || arrangesFields(activeFace))
 	);
 
 	// ── Filters popover: view filters and the active face's subfilters ─────────
@@ -413,10 +372,7 @@
 	}
 
 	// ── Sort: lives with the filters, it's the same question (what rows, in what order) ──
-	const sortTarget = $derived(
-		activeFace?.type === 'journal' ? (activeFace.body ?? null) : (activeFace ?? null)
-	);
-	const sortKeys = $derived(sortTarget?.sort ?? []);
+	const sortKeys = $derived(activeFace?.sort ?? []);
 	let sortEl: HTMLButtonElement | null = $state(null);
 	let sortOpen = $state(false);
 	let sortAt = $state(0);
@@ -428,7 +384,7 @@
 		if (sortAt > 0) return fields;
 		return [
 			{ value: '', label: 'Default', icon: ArrowDownUp },
-			...(sortTarget?.type === 'dashboard'
+			...(activeFace?.type === 'dashboard'
 				? []
 				: [{ value: MANUAL_SORT, label: 'Manual', icon: GripVertical }]),
 			...fields
@@ -459,26 +415,26 @@
 
 	function setSortField(v: string) {
 		sortOpen = false;
-		if (!sortTarget) return;
-		if (!v) sortTarget.sort = [];
-		else if (v === MANUAL_SORT) sortTarget.sort = [{ field_id: v, direction: 'asc' }];
+		if (!activeFace) return;
+		if (!v) activeFace.sort = [];
+		else if (v === MANUAL_SORT) activeFace.sort = [{ field_id: v, direction: 'asc' }];
 		else {
 			const next = [...sortKeys].filter((k) => k.field_id !== MANUAL_SORT);
 			const dir = next[sortAt]?.direction ?? 'desc';
 			next[Math.min(sortAt, next.length)] = { field_id: v, direction: dir };
-			sortTarget.sort = next;
+			activeFace.sort = next;
 		}
 	}
 
 	function flipSort(i: number) {
-		if (!sortTarget) return;
-		sortTarget.sort = sortKeys.map((k, j) =>
+		if (!activeFace) return;
+		activeFace.sort = sortKeys.map((k, j) =>
 			j === i ? { ...k, direction: k.direction === 'asc' ? 'desc' : 'asc' } : k
 		);
 	}
 
 	function removeSort(i: number) {
-		if (sortTarget) sortTarget.sort = sortKeys.filter((_, j) => j !== i);
+		if (activeFace) activeFace.sort = sortKeys.filter((_, j) => j !== i);
 	}
 
 	let filtersPos: { top: number; left: number } = $state({ top: 0, left: 0 });
@@ -886,7 +842,7 @@
 					icon={getFaceIcon(activeFace)}
 				/>
 			{/if}
-			{#if sortTarget}
+			{#if activeFace}
 				<div class="divider"></div>
 				<div class="sort-head">
 					<span class="sort-label"><ArrowDownUp size={12} strokeWidth={1.75} />Sort</span>
@@ -1071,15 +1027,12 @@
 	class="one-note"
 	bind:this={noteRow}
 	class:hangs={activeFace?.type === 'feed'}
-	class:days={activeFace?.type === 'journal'}
 	class:sided={activeFace?.type === 'dashboard'}
 	class:covered
 	class:board={activeFace?.type === 'kanban'}
 >
-	<div class="one-box" class:finds={!showsDays && canNote}>
-		{#if showsDays}
-			<div bind:this={dayBox}></div>
-		{:else if canNote}
+	<div class="one-box" class:finds={canNote}>
+		{#if canNote}
 			<NoteBar
 				bind:this={noteBar}
 				draftKey="note-draft-{view.id}"
@@ -1130,11 +1083,11 @@
 </div>
 {@render filtersPanel()}
 
-{#if fieldTarget}
+{#if activeFace}
 	<ArrangeFields
 		bind:open={arrangeOpen}
 		{view}
-		face={fieldTarget}
+		face={activeFace}
 		title="{activeFace.label} options"
 		{settings}
 		{canManage}
@@ -1264,10 +1217,6 @@
 
 	.one-box.finds {
 		flex-basis: calc(var(--main, var(--feed-width)) + var(--find));
-	}
-
-	.one-note.days {
-		--main: 100%;
 	}
 
 	.one-note.sided {

@@ -67,7 +67,6 @@
 		view,
 		face,
 		onOpenRow,
-		createSignal = 0,
 		onNew,
 		scope = null,
 		onTotal,
@@ -80,7 +79,6 @@
 		view: View;
 		face: ViewFace;
 		onOpenRow?: (rowId: string, newTab?: boolean | 'side') => void;
-		createSignal?: number;
 		onNew?: (field?: ViewField, value?: unknown) => void;
 		scope?: FilterNode | null;
 		onTotal?: (n: number) => void; // how many rows the current search and scope leave
@@ -977,20 +975,6 @@
 			pasted.remove(pasted.items.length - 1);
 		}
 	}
-
-	// the bar's "+" still works: it creates and opens, like it always did
-	let lastCreateSignal = -1;
-	$effect(() => {
-		const sig = createSignal;
-		if (lastCreateSignal === -1) {
-			lastCreateSignal = sig;
-			return;
-		}
-		if (sig !== lastCreateSignal) {
-			lastCreateSignal = sig;
-			createNote('', true);
-		}
-	});
 
 	export function reload() {
 		void rows.load(true);

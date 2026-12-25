@@ -28,7 +28,6 @@
 	import { onMount, onDestroy, tick, untrack } from 'svelte';
 	import ProjectsFace from '../views/faces/ProjectsFace.svelte';
 	import { backPlace, forwardPlace } from '../editor/tabPlaces.js';
-	import { isoDay, parseDay, startOfDay } from '#lib/views/journalDays.svelte.js';
 	import { v4 as uuidv4 } from 'uuid';
 	import View from '#lib/models/View.svelte.js';
 	import type { ViewFace, FilterLeaf } from '#lib/models/View.svelte.js';
@@ -44,7 +43,6 @@
 	import SourceDialog from '../dialogs/SourceDialog.svelte';
 	import Doc from '#lib/models/Doc.js';
 	import ViewHeader from '../views/ViewHeader.svelte';
-	import JournalFace from '../views/faces/JournalFace.svelte';
 	import ListFace from '../views/faces/ListFace.svelte';
 	import MasonryFace from '../views/faces/MasonryFace.svelte';
 	import KanbanFace from '../views/faces/KanbanFace.svelte';
@@ -83,29 +81,16 @@
 
 	type Step = {
 		face: string;
-		day: string | null;
 		folder?: string | null;
 	};
 
 	let noteDialog: NoteDialog | null = $state(null);
 	const MAX_STEPS = 50;
 
-	function todayIso(): string {
-		return isoDay(startOfDay(new Date()));
-	}
-
-	const place = $derived.by((): Step => {
-		const day =
-			activeFace?.type === 'journal' ? (activeFace.config.selected_day as string | undefined) : '';
-		return {
-			face: activeFace?.id ?? '',
-			day: day && day !== todayIso() ? day : null,
-			folder: view.subfolder
-		};
-	});
+	const place = $derived<Step>({ face: activeFace?.id ?? '', folder: view.subfolder });
 
 	function sameStep(a: Step, b: Step): boolean {
-		return a.face === b.face && a.day === b.day && (a.folder ?? null) === (b.folder ?? null);
+		return a.face === b.face && (a.folder ?? null) === (b.folder ?? null);
 	}
 
 	const savedSteps = untrack(() => tab?.state.steps) as
@@ -143,7 +128,6 @@
 		steps[other] = [...steps[other], place].slice(-MAX_STEPS);
 		stepping = !sameStep(step, place);
 		view.state.active_face_id = face.id;
-		if (face.type === 'journal') face.config.selected_day = step.day ?? todayIso();
 		view.state.folder = step.folder ?? undefined;
 	}
 
@@ -170,11 +154,7 @@
 		if (!face) return 'the previous face';
 		if ((step.folder ?? null) !== (place.folder ?? null))
 			return step.folder ? folderIdPath(step.folder).split('/').pop()! : view.slug;
-		if (face.type !== 'journal' || step.face !== place.face) return face.label;
-		const day = step.day ? parseDay(step.day) : null;
-		return day
-			? day.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
-			: 'Today';
+		return face.label;
 	}
 
 	const nav = $derived.by(() => {
@@ -188,15 +168,12 @@
 		return { back: side('back'), forward: side('forward') };
 	});
 
-	const columned = $derived(
-		!!activeFace && !['journal', 'doc', 'feed', 'kanban'].includes(activeFace.type)
-	);
+	const columned = $derived(!!activeFace && !['doc', 'feed', 'kanban'].includes(activeFace.type));
 
 	const bodyFlow = true;
 	let bodyEl: HTMLDivElement | null = $state(null);
 	let findBarAnchor: HTMLDivElement | null = $state(null);
 	let dockTarget: HTMLDivElement | null = $state(null);
-	let dayBox: HTMLElement | null = $state(null);
 
 	// the doc face draws the document, the header's search bar picks which one
 	// fyi fab=floating action button
@@ -209,11 +186,7 @@
 	});
 
 	// a doc face makes its own entry
-	// a journal adds through the day itself (its entry, or the body's inline add row), so the
-	// fab would only ask a question it can't answer: new note in which day?
-	const showNewFab = $derived(
-		activeFace?.type !== 'doc' && activeFace?.type !== 'journal' && view.unit !== DELETED
-	);
+	const showNewFab = $derived(activeFace?.type !== 'doc' && view.unit !== DELETED);
 
 	// a mode bar docked here (the history scrubber) owns the bottom of the page; the fab steps
 	// aside for it rather than sitting on top
@@ -297,9 +270,6 @@
 		el.addEventListener('pointerdown', endScrollRestore);
 		restoreTimer = setTimeout(endScrollRestore, 600);
 	});
-
-	// a journal's card body makes the note itself, so it lands on the day being read
-	let createSignal = $state(0);
 
 	let adjusting = $state(false);
 	const coverGeo = $derived(parseCover(view.cover));
@@ -673,14 +643,8 @@
 		}
 	}
 
-	function newNote() {
-		const body = activeFace?.type === 'journal' ? activeFace.body?.type : null;
-		if (body === 'list' || body === 'masonry') createSignal++;
-		else void newDoc(false);
-	}
-
 	function onFabSelect(value: string) {
-		if (value === 'new-note') newNote();
+		if (value === 'new-note') void newDoc(false);
 		else if (value === 'new-todo') void newDoc(true);
 		else if (value === 'new-folder') newFolderOpen = true;
 	}
@@ -789,7 +753,7 @@
 			void getSource(folderIdSource(view.unit)).then((s) => removal?.remove(s));
 		if (value === 'delete-source' && view.unit)
 			void getSource(folderIdSource(view.unit)).then((s) => removal?.erase(s));
-		if (value === 'new-note') newNote();
+		if (value === 'new-note') void newDoc(false);
 		if (value === 'rename') {
 			tick().then(() => header?.focusTitle());
 		}
@@ -903,7 +867,6 @@
 					docked={scrolled && !covered}
 					{lifted}
 					{canNote}
-					bind:dayBox
 					onFiled={() => faceView?.reload()}
 					onOpenNewTab={(id, name) => onOpenUnit(id, name, true)}
 					onOpenUnit={(id, name) => onOpenUnit(id, name)}
@@ -921,25 +884,7 @@
 				class:column={columned}
 				class:fades-in={fadesIn}
 			>
-				{#if activeFace?.type === 'journal'}
-					<JournalFace
-						bind:this={faceView}
-						{view}
-						face={activeFace}
-						flow={true}
-						{onOpenRow}
-						{createSignal}
-						{covered}
-						{lifted}
-						{dayBox}
-						{docPicker}
-						{tab}
-						{editor}
-						{settings}
-						{findBarAnchor}
-						{dockTarget}
-					/>
-				{:else if activeFace?.type === 'doc'}
+				{#if activeFace?.type === 'doc'}
 					<DocFace
 						{view}
 						face={activeFace}
@@ -1024,12 +969,7 @@
 
 		<!-- Where a document on this page draws its find bar. Outside the scroller, so it stays at
              the page's top right while the document scrolls under it. -->
-		<div
-			class="find-bar-anchor"
-			class:under-days={activeFace?.type === 'journal'}
-			class:on-cover={covered}
-			bind:this={findBarAnchor}
-		></div>
+		<div class="find-bar-anchor" class:on-cover={covered} bind:this={findBarAnchor}></div>
 		<!-- Where a document on this page docks its mode bars (history), in the page's own frame. -->
 		<div bind:this={dockTarget}></div>
 
@@ -1138,7 +1078,7 @@
 		display: block;
 		overflow-y: auto;
 		scrollbar-width: none;
-		/* content swaps (a journal changing day) must not be "kept in place" by the browser */
+		/* content swaps must not be "kept in place" by the browser */
 		overflow-anchor: none;
 	}
 
@@ -1178,11 +1118,6 @@
 		right: 8px;
 		z-index: 5;
 		height: 0;
-	}
-
-	.find-bar-anchor.under-days {
-		top: 123px;
-		z-index: 10;
 	}
 
 	.find-bar-anchor.on-cover {

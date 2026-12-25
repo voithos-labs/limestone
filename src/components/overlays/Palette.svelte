@@ -126,7 +126,7 @@
 		{
 			id: 'new:project',
 			label: 'New project',
-			hint: 'A journal, a todo list, a place for notes',
+			hint: 'A dashboard, a todo list, a place for notes',
 			icon: LayoutPanelTop,
 			kind: 'command',
 			run: () => openProjectSetup(editor)
