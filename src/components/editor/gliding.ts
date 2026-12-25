@@ -6,7 +6,7 @@
 import { mapPos, type Change } from '@voithos-labs/aragonite/plugin';
 import type { EditorInstance } from '@voithos-labs/aragonite';
 
-const CATCH_UP_MS = 200;
+const CATCH_UP_MS = 120;
 const LONGEST = 40;
 
 interface Glide {
