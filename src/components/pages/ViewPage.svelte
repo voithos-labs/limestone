@@ -288,7 +288,7 @@
 		const attempt = () => {
 			if (restoreTarget === null) return;
 			el.scrollTop = restoreTarget;
-			if (Math.abs(el.scrollTop - restoreTarget) < 1) endScrollRestore();
+			if (Math.abs(el.scrollTop - restoreTarget) < 8) endScrollRestore();
 		};
 		requestAnimationFrame(attempt);
 		restoreRO = new ResizeObserver(attempt);

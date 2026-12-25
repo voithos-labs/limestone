@@ -309,7 +309,7 @@ export class FaceRows {
 		}
 	}
 
-	async loadMore(): Promise<void> {
+	async loadMore(count = PAGE): Promise<void> {
 		if (this.loadingMore || this.query) return;
 		const token = this.token;
 		this.loadingMore = true;
@@ -317,14 +317,15 @@ export class FaceRows {
 			const more = await this.view().getMembers({
 				face: this.face(),
 				scope: this.scope(),
-				limit: PAGE,
+				limit: count,
 				offset: this.rows.length
 			});
 			if (token !== this.token) return;
 			const tags = await this.fetchTags(more);
 			const counted = await this.withSubtasks(more, tags);
 			if (token !== this.token) return;
-			this.rows = [...this.rows, ...counted];
+			const have = new Set(this.rows.map((r) => r.id));
+			this.rows = [...this.rows, ...counted.filter((r) => !have.has(r.id))];
 			this.rowTags = { ...this.rowTags, ...tags };
 		} catch (e) {
 			if (token === this.token) this.error = "More notes couldn't be loaded. Try scrolling again.";

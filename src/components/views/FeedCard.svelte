@@ -9,17 +9,13 @@
 	}
 
 	function drain() {
-		let nearest: Waiting | null = null;
-		let least = Infinity;
-		waiting = waiting.filter((w) => w.node.isConnected);
-		for (const w of waiting) {
-			const away = distance(w.node);
-			if (away >= least) continue;
-			least = away;
-			nearest = w;
-		}
-		waiting = waiting.filter((w) => w !== nearest);
-		nearest?.mount();
+		const ranked = waiting
+			.filter((w) => w.node.isConnected)
+			.map((w) => ({ ...w, away: distance(w.node) }))
+			.sort((a, b) => a.away - b.away);
+		const seen = ranked.filter((w) => w.away === 0).length;
+		for (const { mount } of ranked.splice(0, Math.max(1, seen))) mount();
+		waiting = ranked;
 		if (waiting.length) requestAnimationFrame(drain);
 		else draining = false;
 	}
@@ -33,6 +29,8 @@
 
 	const PENDING_HEIGHT = 180;
 	const heights = new Map<string, number>();
+
+	export const heightOf = (id: string) => heights.get(id);
 
 	export function typicalHeight(): number {
 		if (heights.size < 5) return PENDING_HEIGHT;
@@ -533,7 +531,7 @@
 
 	$effect(() => {
 		void innerH;
-		if (laid && !lifted && !ghost && cardEl) heights.set(row.id, cardEl.offsetHeight);
+		if (laid && !lifted && !ghost && cardEl) heights.set(row.id, cardEl.getBoundingClientRect().height);
 	});
 
 	$effect(() => {
