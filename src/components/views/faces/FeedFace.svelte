@@ -1,3 +1,14 @@
+<script lang="ts" module>
+	import type { FaceRows as Rows } from '#lib/views/FaceRows.svelte.js';
+
+	type Left = Pick<Rows, 'rows' | 'rowTags' | 'total'> & {
+		shown: number;
+		estimate: number;
+	};
+	const left = new Map<string, Left>();
+	const LEFT_MAX = 20;
+</script>
+
 <script lang="ts">
 	import { nameGuard } from '#lib/util/paths.js';
 	import { stampTitle } from '#lib/views/dateFormat.js';
@@ -7,7 +18,7 @@
 	import type { SettingsState } from '#lib/models/Settings.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
 	import { FaceRows, RowPlaces, cardDate } from '#lib/views/FaceRows.svelte.js';
-	import FeedCard, { scrollerOf } from '../FeedCard.svelte';
+	import FeedCard, { heightOf, scrollerOf, typicalHeight } from '../FeedCard.svelte';
 	import { isStatusField, TODO_DONE } from '#lib/models/View.svelte.js';
 	import {
 		checkDone,
@@ -18,6 +29,7 @@
 	} from '#lib/views/fieldValue.js';
 	import Doc, { type AnyDoc } from '#lib/models/Doc.js';
 	import { onMount, untrack } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 
 	let {
 		view,
@@ -66,6 +78,26 @@
 		() => shown
 	);
 	const places = new RowPlaces(() => view, rows);
+
+	const GAP = 12;
+	const returning = untrack(() => left.get(rows.signature()));
+	const estimate = returning?.estimate ?? typicalHeight();
+	if (returning) {
+		shown = returning.shown;
+		rows.total = returning.total;
+		rows.rows = returning.rows;
+		rows.rowTags = returning.rowTags;
+		rows.loading = false;
+	}
+	$effect(() => {
+		if (rows.loading) return;
+		const now = { shown, estimate, total: rows.total, rowTags: rows.rowTags, rows: rows.rows };
+		untrack(() => {
+			if (rows.query) return;
+			left.set(rows.signature(), now);
+			if (left.size > LEFT_MAX) left.delete(left.keys().next().value!);
+		});
+	});
 	const doneField = $derived(view.fields.find((f) => f.id === TODO_DONE) ?? null);
 
 	function autoMore(node: HTMLElement) {
@@ -80,8 +112,13 @@
 	}
 
 	function showMore() {
-		shown += STEP;
-		rows.load(true);
+		if (rows.loadingMore) return;
+		const foot = faceEl?.querySelector('.more')?.getBoundingClientRect();
+		const box = faceEl && scrollerOf(faceEl)?.getBoundingClientRect();
+		const missing = foot && box ? Math.ceil((box.bottom - foot.top) / (estimate + GAP)) : 0;
+		const count = Math.max(STEP, Math.min(missing, shown));
+		shown = rows.rows.length + count;
+		void rows.loadMore(count);
 	}
 
 	let activeId: string | null = $state(null);
@@ -93,7 +130,7 @@
 	const WARM = 6;
 	const warm = new Map<string, Promise<AnyDoc>>();
 	function warmFor(id: string, index: number): Promise<AnyDoc> | undefined {
-		if (index >= WARM) return warm.get(id);
+		if (returning || index >= WARM) return warm.get(id);
 		let p = warm.get(id);
 		if (!p) {
 			p = Doc.load(id);
@@ -103,13 +140,41 @@
 		return p;
 	}
 
+	const open = new SvelteSet<string>();
+	let watcher: IntersectionObserver | null = null;
+	function windowed(node: HTMLElement) {
+		watcher ??= new IntersectionObserver(
+			(entries) => {
+				for (const { target, isIntersecting } of entries) {
+					const id = (target as HTMLElement).dataset.cell!;
+					if (isIntersecting) open.add(id);
+					else if (id !== activeId) {
+						open.delete(id);
+						warm.delete(id);
+					}
+				}
+			},
+			{ root: scrollerOf(node), rootMargin: '2000px 0px' }
+		);
+		watcher.observe(node);
+		return { destroy: () => watcher?.unobserve(node) };
+	}
+
 	const REVEAL_MS = 400;
 	let ready = $state(false);
 	const settled = new Set<string>();
+	function onScreen(): HTMLElement[] {
+		const box = faceEl && scrollerOf(faceEl)?.getBoundingClientRect();
+		if (!faceEl || !box) return [];
+		return [...faceEl.querySelectorAll<HTMLElement>(':scope > .cell')].filter((cell) => {
+			const at = cell.getBoundingClientRect();
+			return at.bottom > box.top && at.top < box.bottom;
+		});
+	}
 	function settle(id: string) {
 		if (ready) return;
 		settled.add(id);
-		if (cards.slice(0, WARM).every((r) => settled.has(r.id))) ready = true;
+		if (onScreen().every((cell) => settled.has(cell.dataset.cell!))) ready = true;
 	}
 	$effect(() => {
 		if (ready || !cards.length) return;
@@ -119,11 +184,11 @@
 
 	let faceEl: HTMLElement | null = $state(null);
 	$effect(() => {
-		if (!ready) return;
-		faceEl?.querySelectorAll(':scope > .slot').forEach((slot, i) =>
-			slot.animate([{ opacity: 0 }, { opacity: 1 }], {
-				duration: 200,
-				delay: Math.min(i, WARM) * 30,
+		if (!ready || returning) return;
+		onScreen().forEach((cell, i) =>
+			cell.animate([{ opacity: 0 }, { opacity: 1 }], {
+				duration: 130,
+				delay: Math.min(i, WARM) * 15,
 				easing: 'ease',
 				fill: 'backwards'
 			})
@@ -178,9 +243,10 @@
 	$effect(() => onSourceReconciled(() => rows.load(true)));
 
 	onMount(() => {
-		rows.load();
+		rows.load(!!returning);
 		rows.init();
 		return () => {
+			watcher?.disconnect();
 			if (reloadTimer) clearTimeout(reloadTimer);
 		};
 	});
@@ -248,7 +314,12 @@
 	<p class="error">{rows.error}</p>
 {/if}
 
-<div class="feed-face" bind:this={faceEl} class:waiting={!ready && cards.length > 0}>
+<div
+	class="feed-face"
+	class:returning={!!returning}
+	class:waiting={!ready && cards.length > 0}
+	bind:this={faceEl}
+>
 	{#if composer && (!rows.query || drafting)}
 		<div class="composer">
 			<input
@@ -277,28 +348,39 @@
 	{/if}
 
 	{#each cards as row, i (row.id)}
-		<FeedCard
-			{row}
-			hit={rows.searchHits[row.id]}
-			tint={tintOf(row)}
-			place={places.of(row)}
-			sharing={rows.sharing(row)}
-			onToday={rows.onToday(row)}
-			tags={rows.tagSlugsFor(row.id).filter((s) => !rows.hiddenTags.has(s))}
-			date={cardDate(view, face, row)}
-			done={doneField && rows.memberOf(row, doneField) ? checkDone(row, doneField) : null}
-			onToggle={() => doneField && rows.toggle(row, doneField)}
-			warm={warmFor(row.id, i)}
-			{moveable}
-			{editor}
-			{settings}
-			active={activeId === row.id}
-			onActivate={() => setActive(row.id)}
-			onClose={() => setActive(null)}
-			onChanged={() => rows.load(true)}
-			onSettled={() => settle(row.id)}
-			onOpen={onOpenRow}
-		/>
+		{@const near = open.has(row.id) || activeId === row.id || (!returning && !ready && i < WARM)}
+		<div
+			class="cell"
+			data-cell={row.id}
+			style:height={near ? null : `${heightOf(row.id) ?? estimate}px`}
+			use:windowed
+		>
+			{#if near}
+				<FeedCard
+					{row}
+					hit={rows.searchHits[row.id]}
+					tint={tintOf(row)}
+					place={places.of(row)}
+					sharing={rows.sharing(row)}
+					onToday={rows.onToday(row)}
+					tags={rows.tagSlugsFor(row.id).filter((s) => !rows.hiddenTags.has(s))}
+					date={cardDate(view, face, row)}
+					done={doneField && rows.memberOf(row, doneField) ? checkDone(row, doneField) : null}
+					onToggle={() => doneField && rows.toggle(row, doneField)}
+					warm={warmFor(row.id, i)}
+					{estimate}
+					{moveable}
+					{editor}
+					{settings}
+					active={activeId === row.id}
+					onActivate={() => setActive(row.id)}
+					onClose={() => setActive(null)}
+					onChanged={() => rows.load(true)}
+					onSettled={() => settle(row.id)}
+					onOpen={onOpenRow}
+				/>
+			{/if}
+		</div>
 	{/each}
 
 	{#if rows.loading}
@@ -306,9 +388,18 @@
 	{:else if rows.rows.length === 0}
 		<div class="foot">{rows.query ? 'No matches' : 'No documents'}</div>
 	{:else if rows.total > rows.rows.length}
-		<button class="foot more" type="button" use:autoMore onclick={showMore}>
-			{rows.total - rows.rows.length} more
-		</button>
+		{@const rest = rows.total - rows.rows.length}
+		{#key rows.rows.length}
+			<button
+				class="foot more"
+				type="button"
+				style:height="{rest * (estimate + GAP) - GAP}px"
+				use:autoMore
+				onclick={showMore}
+			>
+				{rest} more
+			</button>
+		{/key}
 	{/if}
 </div>
 
@@ -320,7 +411,19 @@
 		padding-top: 20px;
 	}
 
-	.waiting > :global(.slot) {
+	.cell {
+		flex-shrink: 0;
+	}
+
+	.waiting > .cell {
+		opacity: 0;
+	}
+
+	.returning:not(.waiting) {
+		transition: opacity 100ms ease-out;
+	}
+
+	.returning.waiting {
 		opacity: 0;
 	}
 
@@ -466,6 +569,10 @@
 	}
 
 	.more {
+		display: flex;
+		flex-shrink: 0;
+		justify-content: center;
+		align-items: flex-start;
 		cursor: pointer;
 	}
 

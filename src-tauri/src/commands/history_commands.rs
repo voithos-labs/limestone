@@ -260,6 +260,37 @@ pub fn sync_reset(app: AppHandle, source_id: String, epoch: i64) -> Result<(), S
     atomic_write(&epoch_file(&root), epoch.to_string().as_bytes()).map_err(|e| e.to_string())
 }
 
+pub(crate) fn forget_sync(root: &Path) -> std::io::Result<()> {
+    for entry in fs::read_dir(docs_root(root))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if let Some(meta) = read_meta(&entry.path()) {
+            let sync = Value::Null;
+            let theirs = Vec::new();
+            write_meta(
+                &entry.path(),
+                &DocMeta {
+                    sync,
+                    theirs,
+                    ..meta
+                },
+            )?;
+        }
+    }
+    for file in [
+        folders_file,
+        purged_file,
+        assets_file,
+        share_file,
+        epoch_file,
+    ] {
+        let _ = fs::remove_file(file(root));
+    }
+    Ok(())
+}
+
 fn folders_file(root: &Path) -> PathBuf {
     root.join(".limestone").join("folders.json")
 }

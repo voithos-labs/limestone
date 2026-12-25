@@ -285,9 +285,16 @@
 	let allFolders: Folder[] = $state([]);
 	let projects: Map<string, { emoji: string }> = $state(new Map());
 
+	let foldersIn = $state(false);
+	let aboutIn = $state(false);
+	let settled = $state(false);
+
 	async function loadFolders() {
 		const unit = view.unit;
-		if (!unit || unit.startsWith('tag:')) return;
+		if (!unit || unit.startsWith('tag:')) {
+			foldersIn = true;
+			return;
+		}
 		try {
 			const [all, saved] = await Promise.all([Folder.list(), listSavedViewJSON()]);
 			allFolders = all;
@@ -298,6 +305,8 @@
 			);
 		} catch (e) {
 			console.error('load project folders failed', e);
+		} finally {
+			foldersIn = true;
 		}
 	}
 	onMount(loadFolders);
@@ -361,7 +370,9 @@
 				console.error('load project description failed', e);
 			}
 		}
-		if (token === aboutToken) about = next;
+		if (token !== aboutToken) return;
+		about = next;
+		aboutIn = true;
 	}
 	$effect(() => {
 		void folderBase;
@@ -383,6 +394,14 @@
 	const sideShown = $derived(
 		visible.some((s) => s.id !== 'todo') || (visible.length > 0 && todoTotal !== 0)
 	);
+	$effect(() => {
+		const todosIn = todoTotal >= 0 || !visible.some((s) => s.id === 'todo');
+		if (foldersIn && aboutIn && todosIn) settled = true;
+	});
+	onMount(() => {
+		const timer = setTimeout(() => (settled = true), 400);
+		return () => clearTimeout(timer);
+	});
 	const moveable = $derived(
 		!!view.subfolder ||
 			visible.some((s) => s.id === 'projects' || (s.id === 'folders' && plainFolders.length > 0))
@@ -473,7 +492,7 @@
 			/>
 		{/if}
 	</div>
-	<aside class="side">
+	<aside class="side" class:settled>
 		{#each visible as sec (sec.id)}
 			<section
 				class={sec.id}
@@ -622,6 +641,12 @@
 		max-height: calc(100vh - 210px);
 		overflow-y: auto;
 		scrollbar-width: none;
+		transition: opacity 120ms ease;
+	}
+
+	.side:not(.settled) {
+		opacity: 0;
+		pointer-events: none;
 	}
 
 	:global(.view-body:has(.one-cover)) .side {

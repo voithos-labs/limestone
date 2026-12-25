@@ -1,9 +1,11 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_fs::FsExt;
 use uuid::Uuid;
 
+use crate::commands::history_commands::forget_sync;
 use crate::services::fs::{clean_location, merge_source, repath_meta, resolve_in_source};
 use crate::services::{self, dot_get, JsonSettingsStore, Source, SourceRecord, Sources};
 use crate::AppData;
@@ -79,6 +81,9 @@ pub(crate) async fn run_reconcile(
         .or_default()
         .clone();
     let _running = scan.lock().await;
+    if find_source(&app_handle, source.id).is_err() {
+        return;
+    }
     let renames = app_handle
         .state::<AppData>()
         .renames
@@ -387,7 +392,12 @@ pub fn move_source(
 }
 
 #[tauri::command]
-pub fn set_source_synced(app: AppHandle, id: Uuid, synced: bool) -> Result<(), String> {
+pub fn set_source_synced(
+    app: AppHandle,
+    id: Uuid,
+    synced: bool,
+    account: Option<String>,
+) -> Result<(), String> {
     let mut data = load_sources_file(&app);
     let source = data
         .sources
@@ -395,12 +405,49 @@ pub fn set_source_synced(app: AppHandle, id: Uuid, synced: bool) -> Result<(), S
         .find(|s| s.id == id)
         .ok_or_else(|| "source not found".to_string())?;
     source.synced = synced;
-    if synced {
+    source.account = account;
+    if synced && source.path.is_dir() {
         let dir = source.path.join(".limestone");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         std::fs::write(dir.join(SYNCED_FILE), id.to_string()).map_err(|e| e.to_string())?;
     }
     save_sources_file(&app, &data)
+}
+
+#[tauri::command]
+pub async fn reroll_source(
+    app: AppHandle,
+    app_data: State<'_, AppData>,
+    id: Uuid,
+) -> Result<HashMap<String, String>, String> {
+    let scan = app_data
+        .scans
+        .lock()
+        .unwrap()
+        .entry(id.to_string())
+        .or_default()
+        .clone();
+    let _running = scan.lock().await;
+    let root = find_source(&app, id)?.path;
+    if !root.is_dir() {
+        return Err("source unavailable".to_string());
+    }
+    forget_sync(&root).map_err(|e| e.to_string())?;
+    let new = Uuid::new_v4();
+    let ids = services::reroll_ids(&app_data.db, &root, &id.to_string(), &new.to_string())
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let mut data = load_sources_file(&app);
+    if let Some(source) = data.sources.iter_mut().find(|s| s.id == id) {
+        source.id = new;
+        source.synced = false;
+    }
+    if data.default_source_id == Some(id) {
+        data.default_source_id = Some(new);
+    }
+    save_sources_file(&app, &data)?;
+    Ok(ids)
 }
 
 const SYNCED_FILE: &str = "synced";

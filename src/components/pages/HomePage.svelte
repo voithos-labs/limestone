@@ -1,3 +1,14 @@
+<script lang="ts" module>
+	const homes = new WeakMap<EditorState, View>();
+
+	function homeView(editor: EditorState): View {
+		let view = homes.get(editor);
+		if (!view) homes.set(editor, (view = View.create('Home')));
+		view.state.search = undefined;
+		return view;
+	}
+</script>
+
 <script lang="ts">
 	import MarkdownHandle from '#lib/models/MarkdownHandle.js';
 	import NoteDialog from '../views/NoteDialog.svelte';
@@ -43,7 +54,7 @@
 		onAddSource
 	}: { editor: EditorState; settings: SettingsState; onAddSource?: () => void } = $props();
 
-	const railed = $derived(settings.get<boolean>('appearance.sidebar') ?? false);
+	const railed = $derived(settings.get<boolean>('appearance.sidebar') ?? true);
 
 	const header = $derived(settings.get<string>('home.header') ?? 'date');
 	let homeEl: HTMLElement | null = $state(null);
@@ -78,7 +89,7 @@
 		else setHeader(value);
 	}
 
-	const view = View.create('Home');
+	const view = untrack(() => homeView(editor));
 	const face = view.faces[0];
 	const tagsField = view.fields.find((f) => f.type === 'tags');
 	let searching = $state(false);
@@ -217,7 +228,7 @@
 					quiet
 					moveable
 					editable={false}
-					limit={30}
+					first={30}
 					onOpenRow={openRow}
 				/>
 			</div>

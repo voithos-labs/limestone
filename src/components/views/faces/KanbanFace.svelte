@@ -953,7 +953,7 @@
 			{#if !colField}
 				<div class="empty">Pick a select field for the columns under Options.</div>
 			{:else}
-				<div class="cols">
+				<div class="cols" class:waiting={rows.loading}>
 					{#each colSlots as slot (slot.key)}
 						{#if !slot.col}
 							<div class="col-hole" style:width="{colHoleW}px" style:height="{colHoleH}px"></div>
@@ -1179,6 +1179,14 @@
 		height: 100%;
 		gap: 8px;
 		padding-bottom: 14px;
+	}
+
+	.cols:not(.waiting) {
+		transition: opacity 160ms ease-out;
+	}
+
+	.cols.waiting {
+		opacity: 0;
 	}
 
 	.col {

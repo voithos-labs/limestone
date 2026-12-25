@@ -6,6 +6,7 @@ import wasmUrl from '@automerge/automerge/automerge.wasm?url';
 import { fromBase64, toBase64 } from '#lib/services/assets.js';
 import { getAppInfo } from '#lib/models/Settings.svelte.js';
 import { registerFlush } from '#lib/services/platform.js';
+import { myself, personOf, readPerson, type PersonRef } from '#lib/views/people.js';
 
 // region store
 // ── Per-Doc Automerge Store ──────────────────────────────────────────────────────────
@@ -29,6 +30,8 @@ interface HistoryEntry {
 
 const entries = new Map<string, Promise<HistoryEntry>>();
 
+type Writer = { author: string } | { actor: string; author?: undefined };
+
 let deviceActor: Promise<string> | null = null;
 
 function ensureReady(): Promise<string> {
@@ -45,6 +48,31 @@ function ensureReady(): Promise<string> {
 
 function actorOf(uuid: string): string {
 	return uuid.replace(/-/g, '');
+}
+
+const toHex = (bytes: Uint8Array) =>
+	Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+
+async function writer(): Promise<Writer> {
+	const actor = await ensureReady();
+	const me = myself();
+	if (!me) return { actor };
+	return { author: toHex(new TextEncoder().encode(me.name ? personOf(me).stored : `<${me.id}>`)) };
+}
+
+function nameOf(author: string): string {
+	const bytes = author.match(/../g)!.map((b) => parseInt(b, 16));
+	return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
+async function ownDoc(entry: HistoryEntry): Promise<Doc> {
+	const me = await writer();
+	const held = entry.doc;
+	if ((Automerge.getAuthor(held) ?? undefined) !== me.author) {
+		entry.doc = Automerge.clone(held, me);
+		setTimeout(() => Automerge.free(held));
+	}
+	return entry.doc;
 }
 
 const GENESIS_ACTOR = '0'.repeat(32);
@@ -70,18 +98,18 @@ function loadChunks(ref: DocRef): Promise<string[]> {
 	return invoke<string[]>('history_load', { sourceId: ref.source.id, docId: ref.id });
 }
 
-function loadChain(actor: string, root: string, chunks: string[]): [Doc, boolean] {
-	let doc = Automerge.loadIncremental(Automerge.init<DocHistoryShape>({ actor }), genesis(root));
+function loadChain(me: Writer, root: string, chunks: string[]): [Doc, boolean] {
+	let doc = Automerge.loadIncremental(Automerge.init<DocHistoryShape>(me), genesis(root));
 	const rootHeads = Automerge.getHeads(doc).join();
 	[doc] = Automerge.applyChanges(doc, chunks.map(fromBase64));
 	return [doc, chunks.length === 0 || Automerge.getHeads(doc).join() !== rootHeads];
 }
 
-function buildDoc(actor: string, docId: string, chunks: string[]): Doc {
-	const [doc, attached] = loadChain(actor, GENESIS_ACTOR, chunks);
+function buildDoc(me: Writer, docId: string, chunks: string[]): Doc {
+	const [doc, attached] = loadChain(me, GENESIS_ACTOR, chunks);
 	if (attached) return doc;
 	Automerge.free(doc);
-	return loadChain(actor, legacyGenesisActor(docId), chunks)[0];
+	return loadChain(me, legacyGenesisActor(docId), chunks)[0];
 }
 
 const retired: HistoryEntry[] = [];
@@ -113,8 +141,8 @@ async function sweep(): Promise<void> {
 async function openHistory(ref: DocRef): Promise<HistoryEntry> {
 	const docId = ref.id;
 	const sourceId = ref.source.id;
-	const [actor, chunks] = await Promise.all([ensureReady(), loadChunks(ref)]);
-	return { sourceId, doc: buildDoc(actor, docId, chunks), chain: Promise.resolve() };
+	const [me, chunks] = await Promise.all([writer(), loadChunks(ref)]);
+	return { sourceId, doc: buildDoc(me, docId, chunks), chain: Promise.resolve() };
 }
 
 function historyEntry(ref: DocRef): Promise<HistoryEntry> {
@@ -169,7 +197,7 @@ async function changeHash(bytes: Uint8Array): Promise<string> {
 	const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', body));
 	const sound = bytes.length > 8 && digest.subarray(0, 4).every((b, i) => b === bytes[4 + i]);
 	if (!sound) return Automerge.decodeChange(bytes).hash;
-	return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
+	return toHex(digest);
 }
 
 function appendChange(entry: HistoryEntry, docId: string, hash: string, bytes: Uint8Array) {
@@ -190,7 +218,7 @@ async function changeHistory(
 	const run = entry.chain.then(async () => {
 		if (gen !== undefined && gen !== historyGen(ref.id)) return;
 		const before = Automerge.getHeads(entry.doc).join();
-		const next = Automerge.change(entry.doc, fn);
+		const next = Automerge.change(await ownDoc(entry), fn);
 		const heads = Automerge.getHeads(next);
 		if (heads.join() === before) return;
 		const [hash] = heads;
@@ -238,7 +266,7 @@ export async function landHistory(
 		const onDisk = await file.read();
 		const live = [...(liveBodies.get(ref.id) ?? [])];
 		const shown = live.map((l) => l.read()).find((b) => b !== null);
-		let doc = entry.doc;
+		let doc = await ownDoc(entry);
 		const body = shown == null ? onDisk : bodyFor(shown, doc);
 		const appends: { hash: string; bytes: Uint8Array }[] = [];
 		const stale =
@@ -338,7 +366,7 @@ export async function dropUnpushed(ref: DocRef, pushed: string[], file: BodyFile
 			.filter((c) => c.actor !== GENESIS_ACTOR)
 			.map((c) => c.hash);
 		await invoke('history_drop', { sourceId: entry.sourceId, docId: ref.id, hashes });
-		entry.doc = buildDoc(await ensureReady(), ref.id, await loadChunks(ref));
+		entry.doc = buildDoc(await writer(), ref.id, await loadChunks(ref));
 		const { text } = entry.doc;
 		const live = liveBodies.get(ref.id);
 		if (live) {
@@ -407,8 +435,8 @@ export async function removeHistory(ref: DocRef): Promise<void> {
 
 export async function copyHistory(from: DocRef, to: DocRef): Promise<void> {
 	await settleHistory(from.id);
-	const [actor, chunks] = await Promise.all([ensureReady(), loadChunks(from)]);
-	const [doc, attached] = loadChain(actor, GENESIS_ACTOR, chunks);
+	const [me, chunks] = await Promise.all([writer(), loadChunks(from)]);
+	const [doc, attached] = loadChain(me, GENESIS_ACTOR, chunks);
 	Automerge.free(doc);
 	await invoke('history_copy', {
 		sourceId: from.source.id,
@@ -436,16 +464,16 @@ async function adoptHistory({ doc_id, source_id, holder_source_id }: HistoryOrph
 	const entry = entries.get(doc_id);
 	entries.delete(doc_id);
 	if (entry) await settled(entry);
-	const [actor, foreign, own] = await Promise.all([
-		ensureReady(),
+	const [me, foreign, own] = await Promise.all([
+		writer(),
 		loadChunks({ id: doc_id, source: { id: source_id } }),
 		loadChunks({ id: doc_id, source: { id: holder_source_id } })
 	]);
 	if (foreign.length === 0) return;
 	let change: { hash: string; data: string } | null = null;
 	if (own.length > 0) {
-		const base = buildDoc(actor, doc_id, foreign);
-		const text = buildDoc(actor, doc_id, own).text;
+		const base = buildDoc(me, doc_id, foreign);
+		const text = buildDoc(me, doc_id, own).text;
 		const next = Automerge.change(base, (d) => Automerge.updateText(d, ['text'], text));
 		const [hash] = Automerge.getHeads(next);
 		if (hash !== Automerge.getHeads(base)[0]) {
@@ -512,39 +540,141 @@ export function addChangeHistory(ref: DocRef, newBody: string, gen?: number): Pr
 export interface Checkpoint {
 	heads: string[]; // like git heads, literally hash[], of the changes sorted under this checkpoint
 	time: number;
+	by: PersonRef[];
 }
 
-// todo: reasonable groupings, but worth more testing
-const CHECKPOINT_GAP_MS = 5_000;
-const CHECKPOINT_MAX_SPAN_MS = 30_000;
+const STEP_PAUSE = 120;
+const STEP_LEAST_PAUSE = 4;
+const STEP_SPAN = 600;
+const STEP_SIZE = 700;
+const STEP_CRUMB = 25;
+const BIG_CUT = 40;
 
-function buildCheckpoints(docId: string, doc: Doc): Checkpoint[] {
-	const roots = [GENESIS_ACTOR, legacyGenesisActor(docId)];
-	const meta = Automerge.getChangesMetaSince(doc, []).filter((c) => !roots.includes(c.actor));
-	const checkpoints: Checkpoint[] = [];
-	let last: { hash: string; time: number } | null = null;
-	let bucketStart = 0;
-	for (const change of meta) {
-		const time = change.time * 1000;
-		if (
-			last &&
-			(time - last.time > CHECKPOINT_GAP_MS || time - bucketStart > CHECKPOINT_MAX_SPAN_MS)
-		) {
-			checkpoints.push({ heads: [last.hash], time: last.time });
-			bucketStart = time;
+interface Line {
+	hash: string;
+	deps: string[];
+	actor: string;
+	time: number;
+	op: number;
+	add: number;
+	cut: number[];
+}
+
+function inOrder(doc: Doc): Line[] {
+	const sizes = new Map<string, Pick<Line, 'add' | 'cut'>>();
+	for (const bytes of Automerge.getAllChanges(doc)) {
+		const { hash, ops } = Automerge.decodeChange(bytes);
+		let add = 0;
+		const cut: number[] = [];
+		for (const op of ops as { action: string; elemId?: string; insert?: boolean; values?: [] }[]) {
+			if (op.action === 'del' && op.elemId) cut.push(parseInt(op.elemId));
+			else if (op.insert) add += op.values?.length ?? 1;
 		}
-		if (!last) bucketStart = time;
-		last = { hash: change.hash, time };
+		sizes.set(hash, { add, cut });
 	}
-	if (last) {
-		checkpoints.push({ heads: [last.hash], time: last.time });
+	const times = new Map<string, number>();
+	return Automerge.getChangesMetaSince(doc, [])
+		.map(({ hash, deps, actor, time, startOp }) => {
+			const after = Math.max(time, ...deps.map((d) => times.get(d) ?? 0));
+			times.set(hash, after);
+			return { hash, deps, actor, time: after, op: startOp, ...sizes.get(hash)! };
+		})
+		.sort((a, b) => a.time - b.time);
+}
+
+function deletions(line: Line[]): Map<Line, number[]> {
+	const runs = new Map<string, number[]>();
+	const starts = new Map<Line, number[]>();
+	for (const change of line) {
+		const { actor, add, cut } = change;
+		if (cut.length <= add && cut.length < BIG_CUT) {
+			runs.delete(actor);
+			continue;
+		}
+		const run = runs.get(actor);
+		if (run) run.push(...cut);
+		else {
+			runs.set(actor, [...cut]);
+			starts.set(change, runs.get(actor)!);
+		}
 	}
-	const present = Automerge.getHeads(doc);
-	const tail = checkpoints[checkpoints.length - 1];
-	if (!tail || tail.heads.join('\n') !== present.join('\n')) {
-		checkpoints.push({ heads: present, time: last?.time ?? 0 });
+	return starts;
+}
+
+function writersOf(doc: Doc, device: string): Map<string, PersonRef | undefined> {
+	const me = myself();
+	const people = new Map<string, PersonRef>();
+	const writers = new Map<string, PersonRef | undefined>();
+	for (const { actor, author } of Automerge.getChangesMetaSince(doc, [])) {
+		if (writers.has(actor)) continue;
+		const mine = actor === device && me ? personOf(me) : null;
+		const ref = author ? readPerson(nameOf(author)) : mine;
+		if (ref && !people.has(ref.key)) people.set(ref.key, ref);
+		writers.set(actor, ref ? people.get(ref.key) : undefined);
 	}
-	return checkpoints;
+	return writers;
+}
+
+interface Step {
+	from: number;
+	to: number;
+	op: number;
+	size: number;
+	actors: Set<string>;
+	cut: boolean;
+	heads: string[];
+}
+
+function belongs(step: Step, { actor, time }: Line): boolean {
+	const full = Math.max((step.to - step.from) / STEP_SPAN, step.size / STEP_SIZE);
+	const pause = Math.max(STEP_LEAST_PAUSE, STEP_PAUSE * (1 - full));
+	return time - step.to <= (step.actors.has(actor) ? pause : pause / 5);
+}
+
+function isCrumb(step: Step, before: Step): boolean {
+	return (
+		!step.cut &&
+		step.size < STEP_CRUMB &&
+		step.from - before.to < STEP_PAUSE &&
+		[...step.actors].every((a) => before.actors.has(a))
+	);
+}
+
+function buildCheckpoints(docId: string, doc: Doc, device: string): Checkpoint[] {
+	const roots = [GENESIS_ACTOR, legacyGenesisActor(docId)];
+	const line = inOrder(doc);
+	const gone = deletions(line);
+	const heads = new Set<string>();
+	const steps: Step[] = [];
+	for (const change of line) {
+		const { hash, deps, actor, time, op, add, cut } = change;
+		for (const dep of deps) heads.delete(dep);
+		heads.add(hash);
+		if (roots.includes(actor)) continue;
+		let step = steps[steps.length - 1];
+		const cuts = !!step && (gone.get(change)?.filter((op) => op >= step.op).length ?? 0) >= BIG_CUT;
+		if (!step || cuts || !belongs(step, change)) {
+			step = { from: time, to: time, op, size: 0, actors: new Set(), cut: cuts, heads: [] };
+			steps.push(step);
+		}
+		step.to = time;
+		step.size += add + cut.length;
+		step.actors.add(actor);
+		step.heads = [...heads];
+	}
+	const kept: Step[] = [];
+	for (const step of steps) {
+		const before = kept[kept.length - 1];
+		if (before && isCrumb(step, before)) Object.assign(before, { to: step.to, heads: step.heads });
+		else kept.push(step);
+	}
+	if (!kept.length) return [{ heads: Automerge.getHeads(doc), time: 0, by: [] }];
+	const writers = writersOf(doc, device);
+	return kept.map(({ heads, to, actors }) => ({
+		heads,
+		time: to * 1000,
+		by: [...new Set([...actors].flatMap((a) => writers.get(a) ?? []))]
+	}));
 }
 // endregion
 // region api
@@ -554,12 +684,12 @@ function buildCheckpoints(docId: string, doc: Doc): Checkpoint[] {
  * this is not data rich, basically just for highlighting changes in the UI
  */
 export interface StateDelta {
-	inserts: { from: number; to: number }[];
-	removals: { at: number; text: string }[];
+	inserts: { from: number; to: number; by?: PersonRef }[];
+	removals: { at: number; text: string; lines?: boolean; by?: PersonRef }[];
 }
 
 export async function historyCheckpoints(ref: DocRef): Promise<Checkpoint[]> {
-	return buildCheckpoints(ref.id, await historyDoc(ref));
+	return buildCheckpoints(ref.id, await historyDoc(ref), await ensureReady());
 }
 
 export async function historyTextAt(ref: DocRef, cp: Checkpoint): Promise<string> {
@@ -569,10 +699,14 @@ export async function historyTextAt(ref: DocRef, cp: Checkpoint): Promise<string
 
 export async function historyDelta(
 	ref: DocRef,
-	from: Checkpoint | 'present', // the present is a present
+	from: Checkpoint | 'present' | null, // the present is a present
 	to: Checkpoint
 ): Promise<StateDelta> {
 	const doc = await historyDoc(ref);
+	if (!from) {
+		const all = [{ from: 0, to: Automerge.view(doc, to.heads).text.length }];
+		return { inserts: credited(doc, to, all, await ensureReady()), removals: [] };
+	}
 	const fromHeads = from === 'present' ? Automerge.getHeads(doc) : from.heads;
 	const patches = Automerge.diff(doc, fromHeads, to.heads).filter((p) => p.path[0] === 'text');
 
@@ -593,6 +727,34 @@ export async function historyDelta(
 			working = working.slice(0, at) + working.slice(at + len);
 		}
 	}
-	return { inserts, removals };
+	return { inserts: credited(doc, to, inserts, await ensureReady()), removals };
+}
+
+function credited(
+	doc: Doc,
+	to: Checkpoint,
+	inserts: StateDelta['inserts'],
+	device: string
+): StateDelta['inserts'] {
+	const writers = writersOf(doc, device);
+	const then = Automerge.clone(Automerge.view(doc, to.heads));
+	const out: StateDelta['inserts'] = [];
+	const credit = (from: number, end: number) => {
+		const [first, actor] = Automerge.getCursor(then, ['text'], from).split('@');
+		const [last, other] = Automerge.getCursor(then, ['text'], end - 1).split('@');
+		if (actor !== other || Number(last) - Number(first) !== end - 1 - from) {
+			const mid = (from + end) >> 1;
+			credit(from, mid);
+			credit(mid, end);
+			return;
+		}
+		const by = writers.get(actor);
+		const before = out[out.length - 1];
+		if (before && before.to === from && before.by === by) before.to = end;
+		else out.push({ from, to: end, by });
+	};
+	for (const { from, to: end } of inserts) if (from < end) credit(from, end);
+	Automerge.free(then);
+	return out;
 }
 // endregion

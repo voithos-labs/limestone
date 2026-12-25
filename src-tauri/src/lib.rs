@@ -315,6 +315,7 @@ pub fn run() {
             commands::source_commands::move_source,
             commands::source_commands::touch_source,
             commands::source_commands::set_source_synced,
+            commands::source_commands::reroll_source,
             commands::source_commands::get_default_source_id,
             commands::source_commands::set_default_source,
             commands::source_commands::list_dirs,

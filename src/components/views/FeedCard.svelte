@@ -1,18 +1,42 @@
 <script lang="ts" module>
-	const waiting: (() => void)[] = [];
+	type Waiting = { node: Element; mount: () => void };
+	let waiting: Waiting[] = [];
 	let draining = false;
 
+	function distance(node: Element): number {
+		const box = node.getBoundingClientRect();
+		return Math.max(0, -box.bottom, box.top - innerHeight);
+	}
+
 	function drain() {
-		waiting.shift()?.();
+		const ranked = waiting
+			.filter((w) => w.node.isConnected)
+			.map((w) => ({ ...w, away: distance(w.node) }))
+			.sort((a, b) => a.away - b.away);
+		const seen = ranked.filter((w) => w.away === 0).length;
+		for (const { mount } of ranked.splice(0, Math.max(1, seen))) mount();
+		waiting = ranked;
 		if (waiting.length) requestAnimationFrame(drain);
 		else draining = false;
 	}
 
-	function queueMount(mount: () => void) {
-		waiting.push(mount);
+	function queueMount(node: Element, mount: () => void) {
+		waiting.push({ node, mount });
 		if (draining) return;
 		draining = true;
 		requestAnimationFrame(drain);
+	}
+
+	const PENDING_HEIGHT = 180;
+	const heights = new Map<string, number>();
+
+	export const heightOf = (id: string) => heights.get(id);
+
+	export function typicalHeight(): number {
+		if (heights.size < 5) return PENDING_HEIGHT;
+		let sum = 0;
+		for (const h of heights.values()) sum += h;
+		return Math.round(sum / heights.size);
 	}
 
 	export function scrollerOf(node: Element): Element | null {
@@ -69,6 +93,7 @@
 		settings,
 		active,
 		warm,
+		estimate = PENDING_HEIGHT,
 		onActivate,
 		onClose,
 		onSettled,
@@ -91,6 +116,7 @@
 		settings: SettingsState;
 		active: boolean;
 		warm?: Promise<AnyDoc>;
+		estimate?: number;
 		onActivate: () => void;
 		onClose: () => void;
 		onSettled?: () => void;
@@ -114,7 +140,7 @@
 		const io = new IntersectionObserver(
 			([entry]) => {
 				if (!entry.isIntersecting) return;
-				queueMount(() => (near = true));
+				queueMount(node, () => (near = true));
 				io.disconnect();
 			},
 			{ root: scrollerOf(node), rootMargin: '1200px 0px' }
@@ -125,10 +151,16 @@
 
 	const mounted = $derived(near || active);
 
+	const IMAGE_WAIT = 1500;
+	const known = untrack(() => heights.get(row.id));
+	const floor = untrack(() => (ghost ? null : (known ?? estimate)));
+	let laid = $state(false);
+
 	const ROOM = 40;
 	const WIDER = 28;
 	const TALLEST = 0.6;
-	const LIFT_MS = 190;
+	const LIFT_MS = 175;
+	const LIFT_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 	const DROP_MS = 150;
 	const EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
 	let layerEl: HTMLElement | null = $state(null);
@@ -149,26 +181,43 @@
 
 	const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-	function slideTo(from: DOMRect, to: DOMRect, back: boolean) {
+	function growFrom(from: DOMRect, to: DOMRect) {
+		const right = to.width - from.width;
+		const bottom = to.height - from.height;
+		moving?.cancel();
+		moving = cardEl!.animate(
+			[
+				{
+					transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)`,
+					clipPath: `inset(0px ${right}px ${bottom}px 0px round 8px)`
+				},
+				{ transform: 'none', clipPath: 'inset(-60px -60px -60px -60px round 20px)' }
+			],
+			{ duration: still() ? 0 : LIFT_MS, easing: LIFT_EASE }
+		);
+		moving.finished.catch(() => {});
+	}
+
+	function shrinkTo(to: DOMRect, from: DOMRect) {
 		const away = {
-			transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)`,
-			width: `${from.width}px`,
-			height: `${from.height}px`,
+			transform: `translate(${to.left - from.left}px, ${to.top - from.top}px)`,
+			width: `${to.width}px`,
+			height: `${to.height}px`,
 			borderRadius: '8px',
 			overflow: 'hidden'
 		};
 		const home = {
 			transform: 'none',
-			width: `${to.width}px`,
-			height: `${to.height}px`,
+			width: `${from.width}px`,
+			height: `${from.height}px`,
 			borderRadius: '20px',
 			overflow: 'hidden'
 		};
 		moving?.cancel();
-		moving = cardEl!.animate(back ? [home, away] : [away, home], {
-			duration: still() ? 0 : back ? DROP_MS : LIFT_MS,
+		moving = cardEl!.animate([home, away], {
+			duration: still() ? 0 : DROP_MS,
 			easing: EASE,
-			fill: back ? 'forwards' : 'none'
+			fill: 'forwards'
 		});
 		return moving.finished.catch(() => {});
 	}
@@ -241,7 +290,7 @@
 		if (!cardEl || !active) return;
 		if (!ghost || source) {
 			const swapped = !!source && cover(source, from, area);
-			void slideTo(from, cardEl.getBoundingClientRect(), false);
+			growFrom(from, cardEl.getBoundingClientRect());
 			if (source && !swapped && !still())
 				cardEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 90 });
 		}
@@ -301,7 +350,7 @@
 			});
 		}
 		held = height;
-		await slideTo(new DOMRect(slot.x, slot.y, slot.width, height), from, true);
+		await shrinkTo(new DOMRect(slot.x, slot.y, slot.width, height), from);
 		if (active || !el || !layerEl) return;
 		el.appendChild(layerEl);
 		lifted = false;
@@ -318,7 +367,7 @@
 			duration,
 			fill: 'forwards'
 		});
-		if (to) await slideTo(to, from, true);
+		if (to) await shrinkTo(to, from);
 		else await fade.finished.catch(() => {});
 		ghost?.onDone();
 	}
@@ -467,8 +516,22 @@
 			!(list.textContent ?? '').replace(/\u200b/g, '').trim() &&
 			!list.querySelector('img, video, audio, canvas, table, hr, input, iframe, pre');
 		if (!list && !failed && (!tab || isNote)) return;
-		const frame = requestAnimationFrame(() => onSettled?.());
-		return () => cancelAnimationFrame(frame);
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const frame = requestAnimationFrame(() => {
+			onSettled?.();
+			const images = [...(bodyEl?.querySelectorAll('img') ?? [])];
+			if (known === undefined || images.every((img) => img.complete)) laid = true;
+			else timer = setTimeout(() => (laid = true), IMAGE_WAIT);
+		});
+		return () => {
+			cancelAnimationFrame(frame);
+			clearTimeout(timer);
+		};
+	});
+
+	$effect(() => {
+		void innerH;
+		if (laid && !lifted && !ghost && cardEl) heights.set(row.id, cardEl.getBoundingClientRect().height);
 	});
 
 	$effect(() => {
@@ -528,6 +591,7 @@
 			class:up
 			class:tinted={!!tint}
 			class:pending={!mounted || (!tab && !failed)}
+			class:holding={floor !== null && !laid && !lifted}
 			class:active
 			class:untitled
 			class:checked={done !== null}
@@ -540,6 +604,7 @@
 			style:left={lifted ? `${frame.left}px` : null}
 			style:width={lifted ? `${frame.width}px` : null}
 			style:max-height={up ? `${frame.max}px` : null}
+			style:min-height={floor !== null && !laid && !lifted ? `${floor}px` : null}
 			onclick={onCardClick}
 			onkeydown={onCardKey}
 			onkeyup={() => (formatBar = true)}
@@ -717,7 +782,9 @@
 	.scrim {
 		position: absolute;
 		inset: 0;
-		background: rgba(0, 0, 0, 0.45);
+		background: var(--scrim);
+		-webkit-backdrop-filter: var(--scrim-blur);
+		backdrop-filter: var(--scrim-blur);
 		animation: dim 160ms ease;
 	}
 
@@ -749,6 +816,16 @@
 
 	.feed-card.pending {
 		min-height: 180px;
+	}
+
+	.feed-card.holding {
+		display: flex;
+		flex-direction: column;
+	}
+
+	.feed-card.holding .foot {
+		flex-shrink: 0;
+		margin-top: auto;
 	}
 
 	.feed-card.tinted {

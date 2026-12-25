@@ -288,7 +288,7 @@
 		const attempt = () => {
 			if (restoreTarget === null) return;
 			el.scrollTop = restoreTarget;
-			if (Math.abs(el.scrollTop - restoreTarget) < 1) endScrollRestore();
+			if (Math.abs(el.scrollTop - restoreTarget) < 8) endScrollRestore();
 		};
 		requestAnimationFrame(attempt);
 		restoreRO = new ResizeObserver(attempt);
@@ -628,7 +628,7 @@
 	const covered = $derived(coverShown);
 	let scrolled = $state(false);
 	let lifted = $state(false);
-	const fadesIn = untrack(() => activeFace?.type !== 'masonry');
+	const fadesIn = untrack(() => !['masonry', 'kanban'].includes(activeFace?.type));
 	let faceView: { reload(): unknown } | null = $state(null);
 	let probe: HTMLImageElement | null = $state.raw(null);
 	let ink = $state('');
@@ -1140,6 +1140,10 @@
 		scrollbar-width: none;
 		/* content swaps (a journal changing day) must not be "kept in place" by the browser */
 		overflow-anchor: none;
+	}
+
+	.view-body.flow:has(:global(.feed-face)) {
+		overflow-anchor: auto;
 	}
 
 	.view-body.flow::-webkit-scrollbar {

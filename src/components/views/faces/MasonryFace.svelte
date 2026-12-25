@@ -1,11 +1,23 @@
+<script lang="ts" module>
+	import { PreviewCache, type Preview } from '#lib/views/FaceRows.svelte.js';
+
+	type Kept = Pick<FaceRows, 'rows' | 'rowTags' | 'total' | 'sources' | 'folders'> & {
+		shown: number;
+		previews: Record<string, Preview>;
+	};
+	const kept = new Map<string, Kept>();
+	const KEPT_MAX = 20;
+	const previewCache = new PreviewCache();
+</script>
+
 <script lang="ts">
 	import type View from '#lib/models/View.svelte.js';
 	import type { FilterNode, ViewFace } from '#lib/models/View.svelte.js';
 	import { TODO_DONE } from '#lib/models/View.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
 	import { FaceRows, RowPlaces, cardDate } from '#lib/views/FaceRows.svelte.js';
-	import { PreviewCache, type Preview } from '#lib/views/FaceRows.svelte.js';
 	import NoteCard from '../NoteCard.svelte';
+	import { scrollerOf } from '../FeedCard.svelte';
 	import RowEditors from '../editors/RowEditors.svelte';
 	import { onMount, untrack } from 'svelte';
 
@@ -18,7 +30,7 @@
 		editable = true,
 		moveable = false,
 		quiet = false,
-		limit,
+		first,
 		onTotal
 	}: {
 		view: View;
@@ -29,16 +41,43 @@
 		editable?: boolean;
 		moveable?: boolean;
 		quiet?: boolean;
-		limit?: number;
+		first?: number;
 		onTotal?: (n: number) => void;
 	} = $props();
 
-	const rows = new FaceRows(
+	const step = untrack(() => first ?? 100);
+	let shown = $state(step);
+	const rows: FaceRows = new FaceRows(
 		() => view,
 		() => face,
 		() => scope,
-		() => limit
+		() => shown
 	);
+	let previews: Record<string, Preview> = $state({});
+	const returning = untrack(() => kept.get(rows.signature()));
+	if (returning) {
+		const count = untrack(() => first) ?? returning.shown;
+		shown = count;
+		previews = returning.previews;
+		rows.rows = returning.rows.slice(0, count);
+		rows.rowTags = returning.rowTags;
+		rows.total = returning.total;
+		rows.sources = returning.sources;
+		rows.folders = returning.folders;
+		rows.loading = false;
+	}
+	let loadedKey: string | null = $state(null);
+	$effect(() => {
+		if (rows.loading) return;
+		void rows.rows;
+		loadedKey = untrack(() => (rows.query ? null : rows.signature()));
+	});
+	$effect(() => {
+		if (!loadedKey) return;
+		const { rowTags, total, sources, folders } = rows;
+		kept.set(loadedKey, { rows: rows.rows, rowTags, total, sources, folders, shown, previews });
+		if (kept.size > KEPT_MAX) kept.delete(kept.keys().next().value!);
+	});
 	let editors: RowEditors = $state()!;
 
 	$effect(() => {
@@ -56,8 +95,6 @@
 	const shows = (type: string) => quiet || rows.shown.some((f) => f.type === type);
 	const lanes = $derived(rows.lanes);
 
-	const previewCache = new PreviewCache();
-	let previews: Record<string, Preview> = $state({});
 	$effect(() => {
 		if (face.config.no_preview) return;
 		const list = rows.rows;
@@ -100,7 +137,7 @@
 	$effect(() => onSourceReconciled(() => rows.load(true)));
 
 	onMount(() => {
-		rows.load();
+		rows.load(!!returning);
 		rows.init();
 		return () => {
 			if (reloadTimer) clearTimeout(reloadTimer);
@@ -131,11 +168,31 @@
 
 	const colCount = $derived(Math.max(1, Math.floor((settledW + GAP) / (COL_MIN + GAP))));
 
-	// Cards are hidden until every one has reported a real height: a single card's
+	// The first cards are hidden until every one has reported a real height: a single card's
 	// position depends on all the others, so a partial set means wrong positions.
-	const measured = $derived(
-		!rows.loading && rows.rows.length > 0 && rows.rows.every((r) => heights[r.id] !== undefined)
-	);
+	let measured = $state(false);
+	$effect(() => {
+		if (measured || rows.loading || rows.rows.length === 0) return;
+		if (rows.rows.every((r) => heights[r.id] !== undefined)) measured = true;
+	});
+
+	function showMore() {
+		if (rows.loadingMore) return;
+		shown = rows.rows.length + step;
+		void rows.loadMore(step);
+	}
+
+	function autoMore(node: HTMLElement) {
+		if (!measured) return;
+		const io = new IntersectionObserver(
+			([entry]) => {
+				if (entry.isIntersecting) showMore();
+			},
+			{ root: scrollerOf(node), rootMargin: '1600px 0px' }
+		);
+		io.observe(node);
+		return { destroy: () => io.disconnect() };
+	}
 
 	$effect(() => {
 		if (!measured || untrack(() => animate)) return;
@@ -200,6 +257,7 @@
 				<div
 					class="card-slot"
 					class:animated={animate}
+					class:fresh={heights[row.id] === undefined}
 					style:width="{cardLayout.colW}px"
 					style:transform="translate({p.x}px, {p.y}px)"
 					style:--in-delay="{Math.min(i * 8, 90)}ms"
@@ -234,14 +292,17 @@
 	{:else if rows.rows.length === 0}
 		<div class="lf-empty">{rows.query ? 'No matches' : 'No documents'}</div>
 	{:else if rows.total > rows.rows.length}
-		<button
-			class="lf-footer more"
-			type="button"
-			disabled={rows.loadingMore}
-			onclick={() => rows.loadMore()}
-		>
-			{rows.loadingMore ? 'Loading' : `${rows.total - rows.rows.length} more`}
-		</button>
+		{#key `${rows.rows.length}:${measured}`}
+			<button
+				class="lf-footer more"
+				type="button"
+				disabled={rows.loadingMore}
+				use:autoMore
+				onclick={showMore}
+			>
+				{rows.loadingMore ? 'Loading' : `${rows.total - rows.rows.length} more`}
+			</button>
+		{/key}
 	{:else}
 		<div class="lf-footer">
 			{rows.rows.length}
@@ -277,7 +338,8 @@
 		left: 0;
 	}
 
-	.lf-grid:not(.measured) .card-slot {
+	.lf-grid:not(.measured) .card-slot,
+	.card-slot.fresh {
 		visibility: hidden;
 	}
 

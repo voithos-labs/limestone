@@ -42,7 +42,7 @@
 	const settings = $derived(session.settings);
 	const editor = $derived(session.editors[0]);
 
-	const rail = $derived(settings.get<boolean>('appearance.sidebar') ?? false);
+	const rail = $derived(settings.get<boolean>('appearance.sidebar') ?? true);
 
 	let compactTabs = $derived(settings.get<boolean>('appearance.compact_tabs') ?? false);
 

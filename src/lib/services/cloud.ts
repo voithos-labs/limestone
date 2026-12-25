@@ -26,6 +26,10 @@ import {
 	moveSource,
 	removeSource,
 	getSource,
+	getDefaultSourceId,
+	reconcileSource,
+	setDefaultSource,
+	syncedTo,
 	noteSelfWrite,
 	onSourceReconciled,
 	requestReconcile,
@@ -43,6 +47,7 @@ import {
 	onViewFileChange
 } from '#lib/models/View.svelte.js';
 import { appSettings, onSettingChange } from '#lib/models/Settings.svelte.js';
+import { rewriteAppState } from '#lib/models/Session.svelte.js';
 import { flushAll } from '#lib/services/platform.js';
 import { sanitizeSegment } from '#lib/util/paths.js';
 import {
@@ -178,7 +183,7 @@ async function cloudConfig(): Promise<CloudConfig | null> {
 		url: cloud.url,
 		token: cloud.token,
 		account: `${cloud.url} ${cloud.id ?? cloud.email ?? ''}`,
-		sources: sources.filter((s) => s.synced).map((s) => s.id)
+		sources: sources.filter((s) => syncedTo(s, cloud.id)).map((s) => s.id)
 	};
 }
 
@@ -1724,7 +1729,10 @@ async function enter(
 	const other = was?.email !== body.email || was?.url !== base || (!!was?.id && was.id !== id);
 	if (was?.email && other) {
 		const sources = await invoke<Source[]>('get_sources');
-		for (const source of sources.filter((s) => s.synced)) await disableCloudSync(source.id);
+		const account = was.id ?? null;
+		for (const s of sources)
+			if (s.synced && !s.account)
+				await invoke('set_source_synced', { id: s.id, synced: !!account, account });
 	}
 	await saveCloud({ url: base, token, email: body.email, id });
 	stores.clear();
@@ -1756,7 +1764,7 @@ async function noteAccount(): Promise<void> {
 	const sources = await invoke<Source[]>('get_sources');
 	cloudStatus.account(
 		cloud?.url && cloud.token ? `${cloud.url} ${cloud.email ?? ''}` : null,
-		sources.filter((s) => s.synced).map((s) => s.id)
+		sources.filter((s) => syncedTo(s, cloud?.id)).map((s) => s.id)
 	);
 	const me = cloud?.id ?? null;
 	if (me !== cloudStatus.me) cloudStatus.name = '';
@@ -1963,8 +1971,7 @@ export async function requestAccountDeletion(): Promise<void> {
 
 export async function deleteAccount(code: string): Promise<void> {
 	await accountPost('delete', { code });
-	const sources = await invoke<Source[]>('get_sources');
-	for (const source of sources.filter((s) => s.synced)) await disableCloudSync(source.id);
+	for (const id of (await cloudConfig())?.sources ?? []) await disableCloudSync(id);
 	await forget(false);
 }
 
@@ -2017,9 +2024,75 @@ export async function listCloudSources(): Promise<CloudSource[]> {
 	return (await res.json()).sources;
 }
 
-export async function enableCloudSync(sourceId: string): Promise<void> {
-	if (!(await cloudConfig())) throw new Error('Not signed in');
-	await invoke('set_source_synced', { id: sourceId, synced: true });
+export class CloudTwin extends Error {
+	constructor(readonly source: CloudSource) {
+		super(`a copy of ${source.title}`);
+	}
+}
+
+export async function enableCloudSync(sourceId: string, separate = false): Promise<void> {
+	const own = await listCloudSources();
+	if (own.some((s) => s.id === sourceId)) return startSync(sourceId);
+	if (!separate) {
+		const { path } = await getSource(sourceId);
+		for (const s of own)
+			if (await invoke<boolean>('is_source_folder', { path, id: s.id })) throw new CloudTwin(s);
+	}
+	await flushAll();
+	const ids = await invoke<Record<string, string>>('reroll_source', { id: sourceId });
+	try {
+		await rerollSaved(ids[sourceId], ids);
+		await startSync(ids[sourceId]);
+		await reconcileSource(ids[sourceId]);
+	} finally {
+		location.reload();
+	}
+}
+
+export async function mergeIntoCloud(sourceId: string, twin: CloudSource): Promise<void> {
+	await flushAll();
+	const sources = await listSources();
+	const held = sources.find((s) => s.id === twin.id);
+	if (held) {
+		await relocateSource(sourceId, held.path, twin.id, true);
+		if (!held.synced) await startSync(twin.id);
+		return;
+	}
+	const { path } = await getSource(sourceId);
+	const home = (await getDefaultSourceId()) === sourceId;
+	await removeSource(sourceId);
+	await joinCloudSource(twin, path);
+	if (home) await setDefaultSource(twin.id);
+}
+
+const ANY_ID = /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g;
+
+async function rerollSaved(sourceId: string, ids: Record<string, string>): Promise<void> {
+	const swap = (text: string) => text.replace(ANY_ID, (id) => ids[id] ?? id);
+	const rows = await select<{ id: string }>(
+		`SELECT id FROM folders WHERE view = 1 AND source_id = ?1`,
+		[sourceId]
+	);
+	const projects = new Map<string, string>();
+	for (const relDir of rows.map((r) => folderIdPath(r.id))) {
+		const text = await invoke<string | null>('view_file_read', { sourceId, relDir });
+		const id = text && /"id":\s*"([^"]+)"/.exec(text)?.[1];
+		if (!text || !id) continue;
+		ids[id] = uuidv4();
+		projects.set(relDir, text);
+	}
+	for (const [relDir, text] of projects)
+		await invoke('view_file_write', { sourceId, relDir, text: swap(text) });
+	for (const text of await invoke<string[]>('app_views_read')) {
+		const next = swap(text);
+		if (next !== text) await invoke('app_view_write', { id: JSON.parse(next).id, text: next });
+	}
+	await rewriteAppState(swap);
+}
+
+async function startSync(sourceId: string): Promise<void> {
+	const account = (await cloudSetting())?.id ?? null;
+	await invoke('set_source_synced', { id: sourceId, synced: true, account });
 	await noteAccount();
 	cloudStatus.begin(sourceId);
 	revive.add(sourceId);
@@ -2057,7 +2130,7 @@ export async function deleteCloudSource(sourceId: string): Promise<void> {
 export async function joinCloudSource(remote: CloudSource, path?: string): Promise<void> {
 	const name = sanitizeSegment(remote.title) || 'Synced';
 	await mountSource(remote, path ?? (await join(await appDataDir(), 'synced', remote.id, name)));
-	await enableCloudSync(remote.id);
+	await startSync(remote.id);
 }
 
 async function mountSource(remote: CloudSource, target: string): Promise<void> {
@@ -2087,6 +2160,8 @@ class ShareProblem extends Error {}
 
 export function describeShareError(e: unknown): string {
 	if (e instanceof ShareProblem) return e.message;
+	if (e instanceof CloudTwin)
+		return `This folder is a copy of ${e.source.title || 'Untitled'}. Turn on its sync from the Sources page first.`;
 	if (e instanceof Offline) return "The server can't be reached. Check your connection.";
 	if (e instanceof SignedOut) return 'You were signed out. Sign in again to share.';
 	if (e instanceof Unconfirmed) return 'Confirm your email before sharing.';
@@ -2132,7 +2207,7 @@ async function syncShares(
 			if (held && asset_location !== undefined && held.asset_location !== asset_location)
 				await updateSource(id, { note_location: held.note_location, asset_location });
 			await saveShare(id, { ...people, mine: false, active: true, owner, roots });
-			if (!held?.synced) await enableCloudSync(id);
+			if (!held?.synced) await startSync(id);
 		} catch (e) {
 			if (e instanceof SignedOut || e instanceof Offline) throw e;
 			console.error('joining a share failed', id, e);

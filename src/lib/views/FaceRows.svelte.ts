@@ -232,7 +232,7 @@ export class FaceRows {
 		const view = this.view();
 		const face = this.face();
 		const scope = this.scope();
-		const page = Math.min(PAGE, this.limit() ?? PAGE);
+		const page = this.limit() ?? PAGE;
 		if (!silent) this.loading = true;
 		this.error = '';
 		try {
@@ -287,13 +287,14 @@ export class FaceRows {
 			}
 			if (!sameTags(this.rowTags, tags)) this.rowTags = tags;
 			this.searchHits = hits;
-			this.total = out.length;
+			const partial = !q && out.length === page;
+			this.total = partial ? Math.max(this.total, out.length) : out.length;
 			// rows still here after all weren't leaving; the ones gone keep their mark while
 			// their exit plays, then it's dropped
 			const gone = [...this.leaving].filter((id) => !out.some((r) => r.id === id));
 			for (const id of this.leaving) if (!gone.includes(id)) this.leaving.delete(id);
 			if (gone.length) setTimeout(() => gone.forEach((id) => this.leaving.delete(id)), 400);
-			if (!q && out.length === page) {
+			if (partial) {
 				view
 					.countMembers({ face, scope })
 					.then((n) => {
@@ -308,7 +309,7 @@ export class FaceRows {
 		}
 	}
 
-	async loadMore(): Promise<void> {
+	async loadMore(count = PAGE): Promise<void> {
 		if (this.loadingMore || this.query) return;
 		const token = this.token;
 		this.loadingMore = true;
@@ -316,14 +317,15 @@ export class FaceRows {
 			const more = await this.view().getMembers({
 				face: this.face(),
 				scope: this.scope(),
-				limit: PAGE,
+				limit: count,
 				offset: this.rows.length
 			});
 			if (token !== this.token) return;
 			const tags = await this.fetchTags(more);
 			const counted = await this.withSubtasks(more, tags);
 			if (token !== this.token) return;
-			this.rows = [...this.rows, ...counted];
+			const have = new Set(this.rows.map((r) => r.id));
+			this.rows = [...this.rows, ...counted.filter((r) => !have.has(r.id))];
 			this.rowTags = { ...this.rowTags, ...tags };
 		} catch (e) {
 			if (token === this.token) this.error = "More notes couldn't be loaded. Try scrolling again.";

@@ -40,6 +40,8 @@
 		deleteCloudSource,
 		disableCloudSync,
 		enableCloudSync,
+		mergeIntoCloud,
+		CloudTwin,
 		joinCloudSource,
 		listCloudSources,
 		syncNow,
@@ -160,7 +162,7 @@
 	const registryTabs = SETTINGS_REGISTRY.filter((c) => c.id !== SOURCES);
 	const sourcesCategory = SETTINGS_REGISTRY.find((c) => c.id === SOURCES);
 	const sectionIds = [GENERAL, ...registryTabs.map((c) => c.id), SHORTCUTS, SOURCES, ACCOUNT];
-	const railed = $derived(settings.get<boolean>('appearance.sidebar') ?? false);
+	const railed = $derived(settings.get<boolean>('appearance.sidebar') ?? true);
 
 	function hosts(section: string): boolean {
 		if (page) return page === section;
@@ -452,6 +454,9 @@
 		action: string;
 		danger: boolean;
 		run: () => Promise<void>;
+		other?: string;
+		runOther?: () => Promise<void>;
+		failed?: string;
 	}
 
 	let ask: SourceAsk | null = $state(null);
@@ -463,15 +468,17 @@
 		askOpen = true;
 	}
 
-	async function runAsk() {
+	async function runAsk(run = ask?.run) {
 		const current = ask;
-		if (!current) return;
+		if (!current || !run) return;
 		try {
-			await current.run();
+			await run();
 		} catch (e) {
-			const fallback = current.danger
-				? "That source couldn't be deleted. Check your connection and try again."
-				: "That source couldn't be removed.";
+			const fallback =
+				current.failed ??
+				(current.danger
+					? "That source couldn't be deleted. Check your connection and try again."
+					: "That source couldn't be removed.");
 			sourceError = describeError(e, fallback);
 		}
 		await loadSources();
@@ -1000,12 +1007,30 @@
 			if (syncing) await disableCloudSync(s.id);
 			else await enableCloudSync(s.id);
 		} catch (e) {
+			if (e instanceof CloudTwin) return askMerge(s, e.source);
 			sourceError = describeError(
 				e,
 				syncing ? "Sync couldn't be turned off." : "Sync couldn't be turned on."
 			);
 		}
 		await loadSources();
+	}
+
+	function askMerge(s: Source, twin: CloudSource) {
+		const name = twin.title || 'Untitled';
+		const here = sources.some((x) => x.id === twin.id);
+		askSource({
+			title: `Merge with ${name}?`,
+			body: here
+				? `This folder is a copy of ${name}, which is already on this device. Merging moves its notes into ${name} and removes this folder. If a note differs, both versions are kept.`
+				: `This folder is a copy of ${name}, which is already in your cloud. Merging keeps them as one source, in this folder.`,
+			action: 'Merge',
+			danger: false,
+			run: () => mergeIntoCloud(s.id, twin),
+			other: 'Keep separate',
+			runOther: () => enableCloudSync(s.id, true),
+			failed: "Sync couldn't be turned on."
+		});
 	}
 
 	function deviceName(agent: string): string {
@@ -2471,7 +2496,9 @@
 	body={ask?.body ?? ''}
 	action={ask?.action ?? ''}
 	danger={ask?.danger}
-	onConfirm={runAsk}
+	other={ask?.other}
+	onOther={() => runAsk(ask?.runOther)}
+	onConfirm={() => runAsk()}
 />
 
 <ProfileDialog

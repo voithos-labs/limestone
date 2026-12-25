@@ -64,7 +64,17 @@ class Folder {
 		this.accessedAt = new Date(row.accessed_at);
 	}
 
-	static async list(): Promise<Folder[]> {
+	private static listing: Promise<Folder[]> | null = null;
+
+	static list(): Promise<Folder[]> {
+		if (!Folder.listing) {
+			Folder.listing = Folder.fetchAll();
+			queueMicrotask(() => (Folder.listing = null));
+		}
+		return Folder.listing;
+	}
+
+	private static async fetchAll(): Promise<Folder[]> {
 		const [rows, counts] = await Promise.all([
 			select<FolderRow>(`SELECT * FROM folders WHERE parent_id IS NOT NULL ORDER BY slug ASC`, []),
 			select<{ folder_id: string; n: number }>(
