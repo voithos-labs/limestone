@@ -3,6 +3,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import {
+		Cat,
 		Check,
 		ChevronDown,
 		CircleCheckBig,
@@ -90,6 +91,7 @@
 	import DateValueEditor from '../views/editors/DateValueEditor.svelte';
 	import Menu from '../ui/Menu.svelte';
 	import CoverTools from '../ui/CoverTools.svelte';
+	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import PageBanner from '../ui/PageBanner.svelte';
 	import CoverSourceDialog from '../dialogs/CoverSourceDialog.svelte';
 	import MoveDialog from '../dialogs/MoveDialog.svelte';
@@ -108,11 +110,13 @@
 	const isToday = $derived(sameDay(shown, clock.today));
 	const iso = $derived(isoDay(shown));
 	const showNote = $derived(settings.get<boolean>('today.note') ?? true);
+	const showCat = $derived(settings.get<boolean>('today.cat') ?? true);
 	const byProject = $derived(settings.get<boolean>('today.by_project') ?? false);
 	const showSubtasks = $derived(settings.get<boolean>('today.subtasks') ?? false);
 	const showSuggestions = $derived(settings.get<boolean>('today.suggestions') ?? true);
 	let pageEl: HTMLElement | null = $state(null);
 	let pageWidth = $state(0);
+	let scrollEl: HTMLElement | null = $state(null);
 	const narrow = $derived(pageWidth > 0 && pageWidth < NARROW);
 
 	const view = View.create('Today');
@@ -468,6 +472,7 @@
 		{ value: 'suggestions', label: 'Suggestions', icon: Lightbulb },
 		{ value: 'subtasks', label: 'Subtasks', icon: ListChecks },
 		{ value: 'by_project', label: 'Group by project', icon: Group },
+		...(narrow || !showNote ? [] : [{ value: 'cat', label: 'Cat', icon: Cat }]),
 		{ kind: 'divider' },
 		...(cover.url ? [] : [{ value: 'cover', label: 'Add cover', icon: ImageIcon }]),
 		{
@@ -481,7 +486,8 @@
 		...(showNote ? ['note'] : []),
 		...(showSuggestions ? ['suggestions'] : []),
 		...(showSubtasks ? ['subtasks'] : []),
-		...(byProject ? ['by_project'] : [])
+		...(byProject ? ['by_project'] : []),
+		...(showCat ? ['cat'] : [])
 	]);
 
 	async function openOptions() {
@@ -518,7 +524,8 @@
 	onpointerleave={() => (cover.nearTop = false)}
 >
 	{#if cover.full}<PageBanner {cover} />{/if}
-	<div class="scroll">
+	<ScrollThumb scroller={scrollEl} top={cover.url && !cover.full ? 208 : 63} />
+	<div class="scroll" bind:this={scrollEl}>
 		{#if cover.url && !cover.full}<PageBanner {cover} />{/if}
 		<div class="tools" style:--tool-ink={cover.toolInk || null}>
 			{#if cover.url}
@@ -556,7 +563,7 @@
 			</h1>
 
 			<div class="bar">
-				<pre class="cat" aria-hidden="true">{catAsleep}</pre>
+				{#if showCat}<pre class="cat" aria-hidden="true">{catAsleep}</pre>{/if}
 				<input
 					type="text"
 					placeholder={addLabel}

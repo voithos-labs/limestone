@@ -482,6 +482,18 @@
 		transform: none;
 	}
 
+	.rail.floating::after {
+		content: '';
+		position: absolute;
+		top: calc(28vh - var(--nav-bar-height));
+		bottom: 28vh;
+		left: calc(100% + 4px);
+		width: 2px;
+		border-radius: 1px;
+		background: var(--color-border);
+		pointer-events: none;
+	}
+
 	.grip {
 		display: flex;
 		align-items: center;

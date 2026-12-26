@@ -30,11 +30,13 @@
 	import PageBanner from '../ui/PageBanner.svelte';
 	import CoverTools from '../ui/CoverTools.svelte';
 	import ClockHero from '../ui/ClockHero.svelte';
+	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import CoverSourceDialog from '../dialogs/CoverSourceDialog.svelte';
 
 	let { editor, settings }: { editor: EditorState; settings: SettingsState } = $props();
 
 	const header = $derived(settings.get<string>('home.header') ?? 'date');
+	let scrollEl: HTMLElement | null = $state(null);
 	let homeEl: HTMLElement | null = $state(null);
 	const cover = new PageCover(
 		untrack(() => settings),
@@ -121,7 +123,8 @@
 	onpointerleave={() => (cover.nearTop = false)}
 >
 	{#if cover.full}<PageBanner {cover} />{/if}
-	<div class="scroll">
+	<ScrollThumb scroller={scrollEl} top={cover.url && !cover.full ? 208 : 63} />
+	<div class="scroll" bind:this={scrollEl}>
 		{#if cover.url && !cover.full}<PageBanner {cover} />{/if}
 		<div
 			class="tools"
