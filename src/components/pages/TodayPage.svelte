@@ -777,17 +777,17 @@
 		grid-template: 'date bar' 44px 'note list' 1fr / minmax(0, 6fr) minmax(0, 5fr);
 		gap: 26px var(--side-gap);
 		box-sizing: border-box;
-		max-width: var(--view-max-width);
+		max-width: calc(var(--view-max-width) + 80px);
 		min-height: 100%;
 		margin: 0 auto;
-		padding: calc(96px - var(--cover-gap)) 24px 60px;
+		padding: calc(96px - var(--cover-gap)) 64px 60px;
 	}
 
 	.inner.narrow {
 		grid-template: 'date' 44px 'bar' 44px 'list' auto 'note' 1fr / minmax(0, var(--feed-width));
 		justify-content: center;
 		row-gap: 20px;
-		padding-top: calc(66px - var(--cover-gap));
+		padding: calc(66px - var(--cover-gap)) 24px 60px;
 	}
 
 	.inner.alone {
