@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Built for people who think clearly when their tools get out of the way."
 authors = ["Voithos Labs"]
 edition = "2021"
-license-file = "../LICENSE.md"
+license = "AGPL-3.0-or-later"
 publish = false
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -39,7 +39,7 @@ tauri-plugin-deep-link = "2"
 jwalk = "0.9"
 rayon = "1"
 sqlx = { version = "0.9", features = ["runtime-tokio", "sqlite"] }
-serde_yml = "0.0.13"
+noyalib = "0.0.65"
 globset = "0.4.18"
 fontdb = "0.23"
 ttf-parser = "0.25"
@@ -57,7 +57,7 @@ webview2-com = "0.39"
 windows-core = "0.62"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = { version = "0.18", features = ["v3_24"] }
+gtk = { version = "0.19", features = ["v3_24"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 window-vibrancy = "0.8"

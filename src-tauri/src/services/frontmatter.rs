@@ -96,7 +96,7 @@ fn newline_of(s: &str) -> &'static str {
 }
 
 fn parse_block(block: &str) -> io::Result<Map<String, Value>> {
-    match serde_yml::from_str::<Value>(block) {
+    match noyalib::from_str::<Value>(block) {
         Ok(Value::Object(m)) => Ok(m),
         Ok(_) => Ok(Map::new()),
         Err(_) => Err(io::Error::new(
@@ -215,7 +215,7 @@ pub fn head(content: &str) -> (Head, &str) {
     };
     let body = &after_open[close + 3..];
     let body = body.strip_prefix('\n').unwrap_or(body);
-    match serde_yml::from_str::<Value>(&after_open[..close]) {
+    match noyalib::from_str::<Value>(&after_open[..close]) {
         Ok(v) if v.is_object() => (Head::Block(v), body),
         Ok(_) => (Head::Block(Value::Object(Map::new())), body),
         Err(_) => (Head::Broken, content),
