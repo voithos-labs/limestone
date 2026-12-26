@@ -110,6 +110,10 @@ pub fn has_history(dir: &Path) -> bool {
         .any(|e| e.file_name() != META_FILE && e.file_name() != TEXT_FILE)
 }
 
+pub fn outlives_file(dir: &Path) -> bool {
+    has_history(dir) || read_meta(dir).is_some_and(|m| !m.sync.is_null())
+}
+
 #[derive(Serialize, Deserialize)]
 struct DocText {
     size: u64,
@@ -520,6 +524,23 @@ pub fn move_file(src: &Path, dest: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_synced_note_outlives_its_file_without_history() {
+        let dir = std::env::temp_dir().join(format!("ls-outlives-{}", std::process::id()));
+        let mut meta = DocMeta {
+            rel_path: "empty.md".into(),
+            ..Default::default()
+        };
+        write_meta(&dir, &meta).unwrap();
+        assert!(!outlives_file(&dir));
+
+        meta.sync = serde_json::json!({ "rev": 1 });
+        write_meta(&dir, &meta).unwrap();
+        assert!(!has_history(&dir));
+        assert!(outlives_file(&dir));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn move_never_overwrites() {

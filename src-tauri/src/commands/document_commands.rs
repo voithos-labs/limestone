@@ -6,7 +6,7 @@ use crate::services::body::{
     tag_mentions,
 };
 use crate::services::fs::{
-    atomic_write, doc_dir, has_history, is_taken, move_file, mtime_ms, read_meta, read_text,
+    atomic_write, doc_dir, is_taken, move_file, mtime_ms, outlives_file, read_meta, read_text,
     repath_meta, resolve_in_source, rewrite_meta, touch_meta, validate_file_name, write_text,
 };
 use crate::services::metadata::{self, Head};
@@ -888,7 +888,7 @@ pub async fn delete_document(
         return Ok(false);
     };
 
-    if has_history(&doc_dir(&root, &id)) {
+    if outlives_file(&doc_dir(&root, &id)) {
         sqlx::query("UPDATE documents SET deleted_at = ?1 WHERE id = ?2 AND source_id = ?3")
             .bind(chrono::Utc::now().timestamp_millis())
             .bind(&id)
