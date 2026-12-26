@@ -384,7 +384,8 @@
 	function openRow(id: string, how: boolean | 'side' = false) {
 		Doc.load(id)
 			.then((d) => {
-				if (how === 'side') editor.beside().openDetail(TabState.docContent(d), 'Today');
+				if (how === 'side' || (!how && editor.peer))
+					editor.beside().openDetail(TabState.docContent(d), 'Today');
 				else if (!how && d instanceof MarkdownHandle && !d.deletedAt && noteDialog)
 					noteDialog.open(d);
 				else editor.openDoc(d);

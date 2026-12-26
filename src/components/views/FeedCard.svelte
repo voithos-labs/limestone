@@ -452,7 +452,8 @@
 			return;
 		}
 		if (e.key !== 'Escape' || !active || e.defaultPrevented || e.isComposing || menuOpen()) return;
-		if ((e.target as Element).closest('[aria-modal="true"]')) return;
+		const dialog = (e.target as Element).closest('[aria-modal="true"]');
+		if (dialog && dialog !== cardEl) return;
 		e.preventDefault();
 		e.stopPropagation();
 		close();

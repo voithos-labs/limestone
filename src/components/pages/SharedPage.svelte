@@ -194,7 +194,8 @@
 	function openNote(id: string, how: boolean | 'side' = false) {
 		Doc.load(id)
 			.then((d) => {
-				if (how === 'side') editor.beside().openDetail(TabState.docContent(d), 'Shared');
+				if (how === 'side' || (!how && editor.peer))
+					editor.beside().openDetail(TabState.docContent(d), 'Shared');
 				else if (!how && d instanceof MarkdownHandle && !d.deletedAt && noteDialog)
 					noteDialog.open(d);
 				else editor.openDoc(d);
