@@ -2,6 +2,7 @@ import { definePlugin, mapPos, type Paint, type Pin } from '@voithos-labs/aragon
 import type { EditorInstance } from '@voithos-labs/aragonite';
 import type { PlacedPeer } from '#lib/services/together.js';
 import { avatarHue } from '#lib/util/avatarHue.js';
+import { gliding } from './gliding';
 
 export const ARRIVED = {};
 
@@ -31,6 +32,7 @@ function caret(name: string, hue: number): HTMLElement {
 
 export function liveCarets() {
 	const people = new Map<string, Person>();
+	let glides: ReturnType<typeof gliding> | null = null;
 
 	const plugin = definePlugin({
 		name: 'limestone-live-carets',
@@ -45,18 +47,19 @@ export function liveCarets() {
 					return from < to ? [{ type: 'mark', from, to, class: 'live-selection', attrs }] : [];
 				}),
 			setup(editor) {
+				const glide = (glides = gliding(editor.view));
 				editor.on('edit', ({ changes, origin }) => {
 					if (!people.size) return;
+					glide.edited(changes, origin !== ARRIVED);
 					let ranges = false;
 					for (const person of people.values()) {
 						const way = Math.sign(person.head - person.anchor);
 						if (way === 0) {
-							person.anchor = person.head = mapPos(
-								person.head,
-								changes,
-								origin === ARRIVED ? 1 : -1
-							);
-							person.pin?.move(person.head);
+							const before = mapPos(person.head, changes, -1);
+							const after = origin === ARRIVED ? mapPos(person.head, changes, 1) : before;
+							person.anchor = person.head = after;
+							person.pin?.move(after);
+							if (after > before) glide.arrived(person.el, before, after, changes);
 							continue;
 						}
 						ranges = true;
@@ -66,6 +69,7 @@ export function liveCarets() {
 					}
 					if (ranges) editor.repaint();
 				});
+				return glide.off;
 			}
 		})
 	});
@@ -73,6 +77,7 @@ export function liveCarets() {
 	function drop(id: string, person: Person): void {
 		if (person.timer) clearTimeout(person.timer);
 		people.delete(id);
+		glides?.stop(person.el);
 		person.pin?.off();
 		person.el.remove();
 	}
@@ -104,6 +109,7 @@ export function liveCarets() {
 			if (person.pin && person.said === said) continue;
 			person.said = said;
 			if (person.pin && person.anchor === anchor && person.head === head) continue;
+			glides?.stop(person.el);
 			painted ||= person.anchor !== person.head || anchor !== head;
 			person.anchor = anchor;
 			person.head = head;
@@ -120,8 +126,10 @@ export function liveCarets() {
 		if (painted) editor.repaint();
 	}
 
-	function clear(): void {
+	function clear(editor: EditorInstance): void {
+		const painted = [...people.values()].some((p) => p.anchor !== p.head);
 		for (const [id, person] of people) drop(id, person);
+		if (painted) editor.repaint();
 	}
 
 	return { plugin, show, clear };

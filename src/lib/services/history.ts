@@ -25,6 +25,8 @@ type Doc = Automerge.Doc<DocHistoryShape>;
 interface HistoryEntry {
 	sourceId: string;
 	doc: Doc;
+	owed: { hash: string; bytes: Uint8Array }[]; // changes in the doc but not on disk yet
+	behind?: string; // what the note's file said when writing what arrived to it failed
 	chain: Promise<unknown>;
 }
 
@@ -142,7 +144,8 @@ async function openHistory(ref: DocRef): Promise<HistoryEntry> {
 	const docId = ref.id;
 	const sourceId = ref.source.id;
 	const [me, chunks] = await Promise.all([writer(), loadChunks(ref)]);
-	return { sourceId, doc: buildDoc(me, docId, chunks), chain: Promise.resolve() };
+	const doc = buildDoc(me, docId, chunks);
+	return { sourceId, doc, owed: [], chain: Promise.resolve() };
 }
 
 function historyEntry(ref: DocRef): Promise<HistoryEntry> {
@@ -172,9 +175,22 @@ const bodyFor = (shown: string, doc: Doc) => (shown === '\n' && doc.text === '' 
 export interface LiveBody {
 	read(): string | null;
 	write(text: string): void;
+	had: string[]; // the texts it was given or saved, newest last
+	heads?: string[]; // where the history last had one of those, the rest was typed on top
 }
 
 const liveBodies = new Map<string, Set<LiveBody>>();
+
+function liveIn(docId: string, doc: Doc): LiveBody[] {
+	const live = [...(liveBodies.get(docId) ?? [])];
+	for (const l of live) {
+		const at = l.had.findLastIndex((text) => bodyFor(text, doc) === doc.text);
+		if (at >= 0) l.heads = Automerge.getHeads(doc);
+		else if (l.heads && !Automerge.hasHeads(doc, l.heads)) l.heads = undefined;
+		l.had.splice(0, at >= 0 ? at : l.had.length - 8);
+	}
+	return live;
+}
 
 export function registerLiveBody(docId: string, live: LiveBody): () => void {
 	const set = liveBodies.get(docId) ?? new Set<LiveBody>();
@@ -200,31 +216,40 @@ async function changeHash(bytes: Uint8Array): Promise<string> {
 	return toHex(digest);
 }
 
-function appendChange(entry: HistoryEntry, docId: string, hash: string, bytes: Uint8Array) {
-	return invoke<void>('history_append', {
-		sourceId: entry.sourceId,
-		docId,
-		hash,
-		data: toBase64(bytes)
-	});
+// one that fails stays owed, and goes with whatever is written next
+async function appendOwed(entry: HistoryEntry, docId: string): Promise<void> {
+	while (entry.owed.length) {
+		const [{ hash, bytes }] = entry.owed;
+		const data = toBase64(bytes);
+		await invoke('history_append', { sourceId: entry.sourceId, docId, hash, data });
+		entry.owed.shift();
+	}
 }
 
-async function changeHistory(
-	ref: DocRef,
-	fn: Automerge.ChangeFn<DocHistoryShape>,
-	gen?: number
-): Promise<void> {
+/** whether this is an old file, one that couldn't be given what arrived */
+export async function isBehind(ref: DocRef, body: string): Promise<boolean> {
+	return (await entries.get(ref.id)?.catch(() => null))?.behind === body;
+}
+
+/**
+ * Add change to history via Automerge `updateText`
+ */
+export async function addChangeHistory(ref: DocRef, newBody: string, gen?: number): Promise<void> {
 	const entry = await historyEntry(ref);
 	const run = entry.chain.then(async () => {
+		liveIn(ref.id, entry.doc);
 		if (gen !== undefined && gen !== historyGen(ref.id)) return;
+		if (newBody === entry.behind) return;
+		entry.behind = undefined;
 		const before = Automerge.getHeads(entry.doc).join();
-		const next = Automerge.change(await ownDoc(entry), fn);
+		const next = Automerge.change(await ownDoc(entry), (d) =>
+			Automerge.updateText(d, ['text'], newBody)
+		);
 		const heads = Automerge.getHeads(next);
 		if (heads.join() === before) return;
-		const [hash] = heads;
-		const data = toBase64(Automerge.getLastLocalChange(next)!);
-		await invoke('history_append', { sourceId: entry.sourceId, docId: ref.id, hash, data });
 		entry.doc = next;
+		entry.owed.push({ hash: heads[0], bytes: Automerge.getLastLocalChange(next)! });
+		await appendOwed(entry, ref.id);
 		for (const cb of appendListeners) cb(entry.sourceId, ref.id);
 	});
 	entry.chain = run.catch(() => {});
@@ -264,52 +289,73 @@ export async function landHistory(
 			remote.map(fromBase64).map(async (bytes) => ({ hash: await changeHash(bytes), bytes }))
 		);
 		const onDisk = await file.read();
-		const live = [...(liveBodies.get(ref.id) ?? [])];
-		const shown = live.map((l) => l.read()).find((b) => b !== null);
 		let doc = await ownDoc(entry);
-		const body = shown == null ? onDisk : bodyFor(shown, doc);
-		const appends: { hash: string; bytes: Uint8Array }[] = [];
+		const open = liveIn(ref.id, doc).flatMap((l) => {
+			const shown = l.read();
+			if (shown === null) return [];
+			// a blank note reads as a line break, which nobody typed
+			const then = shown === '\n' && l.heads ? Automerge.view(doc, l.heads) : doc;
+			return [{ l, text: bodyFor(shown, then), at: l.heads }];
+		});
 		const stale =
-			shown === undefined &&
+			!open.length &&
 			onDisk !== null &&
-			!!at?.length &&
-			Automerge.hasHeads(doc, at) &&
-			Automerge.view(doc, at).text === onDisk;
-		const differs = body !== null && body !== doc.text && !stale;
-		const delivered =
-			differs &&
-			arriving.length > 0 &&
-			Automerge.applyChanges(
-				Automerge.clone(doc),
-				arriving.map((a) => a.bytes)
-			)[0].text === body;
-		if (differs && !delivered) {
-			doc = Automerge.change(doc, (d) => Automerge.updateText(d, ['text'], body));
-			const bytes = Automerge.getLastLocalChange(doc)!;
-			appends.push({ hash: Automerge.getHeads(doc)[0], bytes });
+			(onDisk === entry.behind ||
+				(!!at?.length && Automerge.hasHeads(doc, at) && Automerge.view(doc, at).text === onDisk));
+		const now = Automerge.getHeads(doc);
+		const bodies = open.length ? open : onDisk === null || stale ? [] : [{ text: onDisk, at: now }];
+		const known = [{ text: doc.text, at: now }];
+		if (arriving.length && bodies.some((body) => body.text !== doc.text)) {
+			const bytes = arriving.map((a) => a.bytes);
+			const [after] = Automerge.applyChanges(Automerge.clone(doc), bytes);
+			known.push({ text: after.text, at: Automerge.getHeads(after) });
 		}
-		const base = Automerge.getHeads(doc);
+		// one the history can't place goes in whole, so before what's typed in the others
+		for (const body of bodies.sort((a, b) => Number(!!a.at) - Number(!!b.at))) {
+			const { text, at = Automerge.getHeads(doc) } = body;
+			const same = known.find((k) => k.text === text);
+			body.at = same?.at ?? at;
+			if (same) continue;
+			const type = (d: DocHistoryShape) => Automerge.updateText(d, ['text'], text);
+			const { newDoc, newHeads } = Automerge.changeAt(doc, at, type);
+			if (!newHeads) continue;
+			for (const bytes of Automerge.getChangesSince(newDoc, Automerge.getHeads(doc)))
+				entry.owed.push({ hash: newHeads[0], bytes });
+			doc = newDoc;
+			body.at = newHeads;
+			known.push({ text: doc.text, at: Automerge.getHeads(doc) });
+		}
+		const mine = bodies.length ? doc.text : (onDisk ?? '');
 		for (const { hash, bytes } of arriving) {
 			if (Automerge.hasHeads(doc, [hash])) continue;
-			appends.push({ hash, bytes });
+			entry.owed.push({ hash, bytes });
 			[doc] = Automerge.applyChanges(doc, [bytes]);
 		}
 		const merged = doc.text;
-		const mine = delivered ? entry.doc.text : (body ?? '');
-		const moved = body !== null && merged !== body;
-		if (moved) gens.set(ref.id, historyGen(ref.id) + 1);
-		if (moved && shown !== undefined) {
-			for (const step of stepsTo(doc, base, body)) for (const l of live) l.write(step);
+		const owesFile = entry.behind !== undefined;
+		const moved = open.length
+			? owesFile || open.some(({ text }) => text !== merged)
+			: onDisk !== null && (owesFile || onDisk !== merged);
+		if (moved || entry.owed.length) gens.set(ref.id, historyGen(ref.id) + 1);
+		for (const { l, text, at } of open) {
+			l.heads = Automerge.getHeads(doc);
+			if (moved) for (const step of stepsTo(doc, at!, text)) l.write(step);
 		}
 		entry.doc = doc;
-		try {
-			if (arriving.length) await file.arrived?.(mine, merged);
-			for (const { hash, bytes } of appends) await appendChange(entry, ref.id, hash, bytes);
-			if (moved) await file.write(merged);
-		} catch (e) {
-			if (entries.get(ref.id)) entries.delete(ref.id);
-			throw e;
+		if (moved && onDisk !== null) entry.behind = onDisk;
+		if (arriving.length) await file.arrived?.(mine, merged);
+		if (moved) {
+			await file.write(merged);
+			entry.behind = undefined;
 		}
+		// quickly tested this, writing to the .md file first is better
+		// this is because it takes around the same amount of time as a single
+		// change event write (each change is a binary file), so if you lose
+		// connection OR have a slow disk and the changes build up, the write to .md
+		// has to wait for X changes all to write in sequence, wheras this way around
+		// even if the process is interrupted, if it's saved to the .md file the history
+		// will self-repair on restart of limestone
+		await appendOwed(entry, ref.id);
 		return { heads: Automerge.getHeads(doc), inStep: moved || onDisk === merged };
 	});
 	entry.chain = run.catch(() => {});
@@ -367,6 +413,7 @@ export async function dropUnpushed(ref: DocRef, pushed: string[], file: BodyFile
 			.map((c) => c.hash);
 		await invoke('history_drop', { sourceId: entry.sourceId, docId: ref.id, hashes });
 		entry.doc = buildDoc(await writer(), ref.id, await loadChunks(ref));
+		entry.owed = [];
 		const { text } = entry.doc;
 		const live = liveBodies.get(ref.id);
 		if (live) {
@@ -390,6 +437,7 @@ export async function unpushedHistory(
 	ref: DocRef,
 	pushed: string[]
 ): Promise<{ heads: string[]; changes: UnpushedChange[] }> {
+	await afterHistory(ref, async () => appendOwed(await historyEntry(ref), ref.id));
 	const doc = await historyDoc(ref);
 	const known = pushed.filter((h) => Automerge.hasHeads(doc, [h]));
 	const changes: UnpushedChange[] = [];
@@ -527,12 +575,6 @@ export async function retargetHistory(docId: string, newSourceId: string): Promi
 	if (loaded) loaded.sourceId = newSourceId;
 }
 
-/**
- * Add change to history via Automerge `updateText`
- */
-export function addChangeHistory(ref: DocRef, newBody: string, gen?: number): Promise<void> {
-	return changeHistory(ref, (d) => Automerge.updateText(d, ['text'], newBody), gen);
-}
 // endregion
 // region checkpoints
 // ── Checkpoints ──────────────────────────────────────────────────────────────────────

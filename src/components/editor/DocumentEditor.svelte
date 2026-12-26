@@ -61,6 +61,7 @@
 		afterHistory,
 		historyGen,
 		historyText,
+		isBehind,
 		lastHistoryText,
 		registerLiveBody
 	} from '#lib/services/history.js';
@@ -222,7 +223,7 @@
 			gen = historyGen(h.id);
 			body = await historyText(h).catch(() => body);
 		}
-		return body;
+		return (await isBehind(h, body)) ? historyText(h) : body;
 	}
 
 	async function open(h: MarkdownHandle) {
@@ -245,6 +246,7 @@
 			h.adoptAsDraft();
 		}
 		if (h !== handle) return;
+		had.push(c);
 		setEditorText(c);
 		loaded = true;
 		frontmatterError = h.frontmatterError;
@@ -496,6 +498,7 @@
 			return;
 		// savedBody moves only once the write lands: setting it earlier would mark a failed save as
 		// saved, and the next attempt would be skipped as a no-op
+		had.push(body);
 		const swaps = remoteSwaps;
 		const write: Promise<void> = handle
 			.saveContent(body, opts)
@@ -510,7 +513,9 @@
 			.catch((e) => {
 				if (saveAttempts < SAVE_RETRIES && (isRetryable(e) || errorKind(e) === 'permission')) {
 					saveAttempts++;
-					saveTimer = setTimeout(() => flushSave({ ...opts, body }), SAVE_RETRY_MS);
+					// read again, since something may have been typed or come in by then
+					const again = () => flushSave({ ...opts, body: liveBody ?? shownBody(instance) ?? body });
+					saveTimer = setTimeout(again, SAVE_RETRY_MS);
 					return;
 				}
 				saveAttempts = 0;
@@ -571,6 +576,7 @@
 		swapContent(text, null);
 	}
 
+	const had: string[] = [];
 	let remoteSwaps = 0;
 	let remoteSwap: { from: string; to: string } | null = null;
 
@@ -586,9 +592,11 @@
 		const h = handle;
 		if (!h) return;
 		return registerLiveBody(h.id, {
+			had,
 			read: () => (deleted || unavailable || !loaded ? null : (liveBody ?? shownBody(instance))),
 			write: (text) => {
 				savedBody = text;
+				had.push(text);
 				remoteSwaps++;
 				if (liveBody !== null) {
 					liveBody = text;
@@ -616,7 +624,7 @@
 			show: (text, peers) => {
 				if (liveBody === null && peers.length && text && text !== inst.doc.text) return false;
 				if (liveBody === null && peers.length) carets.show(inst, peers);
-				else carets.clear();
+				else carets.clear(inst);
 				return true;
 			}
 		});
@@ -626,7 +634,7 @@
 			offLoad();
 			if (seated === seat) seated = null;
 			seat.leave();
-			carets.clear();
+			carets.clear(inst);
 		};
 	});
 
@@ -655,6 +663,7 @@
 		if (fromDisk === instance.doc.text) return;
 		// Marked saved before the re-seed, so the swap cannot schedule a write of what just came in.
 		savedBody = fromDisk;
+		had.push(fromDisk);
 		bringIn(fromDisk);
 		if (outside && engaged) void h.engage(fromDisk, historyGen(h.id)).catch(() => {});
 	}
@@ -1404,7 +1413,7 @@
 
 	async function finishSaving(h: MarkdownHandle, body: string, write: Promise<void> | null) {
 		let text = body;
-		const release = registerLiveBody(h.id, { read: () => text, write: (next) => (text = next) });
+		const release = registerLiveBody(h.id, { had, read: () => text, write: (t) => (text = t) });
 		try {
 			await write;
 			await afterHistory(h, async () => {

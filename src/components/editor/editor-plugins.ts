@@ -9,6 +9,7 @@
 import { grammar } from '@voithos-labs/aragonite/plugin';
 import type { PluginError, PluginsProp, SyntaxOptions } from '@voithos-labs/aragonite';
 import { admonitions } from '@voithos-labs/aragonite-admonitions';
+import { carousel } from '@voithos-labs/aragonite-carousel';
 import { details } from '@voithos-labs/aragonite-details';
 import { emoji } from '@voithos-labs/aragonite-emoji';
 import { footnotes } from '@voithos-labs/aragonite-footnotes';
@@ -32,6 +33,7 @@ export const EDITOR_SYNTAX: SyntaxOptions = { indentedCode: false };
 
 export const EDITOR_PLUGINS: PluginsProp = [
 	admonitions,
+	carousel,
 	details,
 	emoji,
 	footnotes,

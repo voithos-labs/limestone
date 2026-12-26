@@ -38,6 +38,7 @@
 		"@tauri-apps/plugin-updater": "^2.14.1",
 		"@voithos-labs/aragonite": "0.12.1",
 		"@voithos-labs/aragonite-admonitions": "0.12.1",
+		"@voithos-labs/aragonite-carousel": "0.12.1",
 		"@voithos-labs/aragonite-details": "0.12.1",
 		"@voithos-labs/aragonite-emoji": "0.12.1",
 		"@voithos-labs/aragonite-footnotes": "0.12.1",
