@@ -460,7 +460,7 @@
 <style>
 	.folders {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(calc(200px * var(--view-zoom, 1)), 1fr));
 		gap: 10px;
 		font-family: var(--font-ui);
 	}
@@ -477,6 +477,7 @@
 		font-size: 13px;
 		cursor: pointer;
 		transition: background-color 80ms ease;
+		zoom: var(--view-zoom, 1);
 	}
 
 	.folder:hover,
@@ -527,7 +528,7 @@
 
 	:global(:where([data-narrow~='860'])) .folders.list {
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(calc(170px * var(--view-zoom, 1)), 1fr));
 		gap: 8px;
 	}
 
@@ -586,7 +587,10 @@
 	}
 
 	.folders.tall {
-		grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+		grid-template-columns: repeat(
+			auto-fill,
+			minmax(min(calc(220px * var(--view-zoom, 1)), 100%), 1fr)
+		);
 		gap: 12px;
 	}
 

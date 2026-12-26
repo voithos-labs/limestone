@@ -423,9 +423,9 @@
 
 	function zoomKey(e: KeyboardEvent) {
 		const shortcut = appEditorShortcut(e);
-		if (shortcut) stepZoom(shortcut === 'zoom-in' ? 1 : -1);
-		else if (e.key === '0') setZoom(1);
-		else return;
+		if (!shortcut) return;
+		if (shortcut === 'zoom-reset') setZoom(1);
+		else stepZoom(shortcut === 'zoom-in' ? 1 : -1);
 		e.preventDefault();
 	}
 

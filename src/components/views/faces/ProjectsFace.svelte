@@ -198,6 +198,7 @@
 		font-size: 12px;
 		font-weight: 500;
 		color: var(--color-ui-muted);
+		zoom: var(--view-zoom, 1);
 	}
 
 	header:first-child {

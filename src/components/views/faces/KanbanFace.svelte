@@ -37,7 +37,8 @@
 		onOpenRow,
 		onNew,
 		scope = null,
-		editable = true
+		editable = true,
+		zoom = 1
 	}: {
 		view: View;
 		face: ViewFace;
@@ -45,6 +46,7 @@
 		onNew?: (field?: ViewField, value?: unknown) => void;
 		scope?: FilterNode | null;
 		editable?: boolean;
+		zoom?: number;
 	} = $props();
 
 	const rows = new FaceRows(
@@ -376,7 +378,9 @@
 	let boardEl: HTMLDivElement | null = $state(null);
 	let boardH = $state(0);
 	let avail = $state(Infinity);
-	const need = $derived(columns.reduce((w, c) => w + (collapsed.has(c.key) ? 36 : 220) + 8, -8));
+	const need = $derived(
+		columns.reduce((w, c) => w + (collapsed.has(c.key) ? 36 : 220) * zoom + 8, -8)
+	);
 	const tight = $derived(need > avail);
 	let bodyEls: Record<string, HTMLElement> = $state({});
 
@@ -1078,7 +1082,7 @@
 											<span>New</span>
 										</button>
 									{/if}
-									<ScrollThumb scroller={bodyEls[col.key]} top={40} />
+									<ScrollThumb scroller={bodyEls[col.key]} top={Math.round(40 * zoom)} />
 								</section>
 							{/if}
 						{/if}
@@ -1194,8 +1198,8 @@
 		flex: 0 1 auto;
 		display: flex;
 		flex-direction: column;
-		width: 272px;
-		min-width: 220px;
+		width: calc(272px * var(--view-zoom, 1));
+		min-width: calc(220px * var(--view-zoom, 1));
 		min-height: 0;
 		max-height: 100%;
 		border-radius: 12px;
@@ -1204,8 +1208,16 @@
 	.col.collapsed {
 		background: hsl(var(--tag-h, 0) var(--tag-s, 0%) var(--tag-bg-l, 90%) / var(--area-alpha, 0.4));
 		flex-shrink: 0;
-		width: 36px;
+		width: calc(36px * var(--view-zoom, 1));
 		min-width: 0;
+	}
+
+	.col-head,
+	.new-row,
+	.strip,
+	.empty,
+	.foot {
+		zoom: var(--view-zoom, 1);
 	}
 
 	.col-hole {

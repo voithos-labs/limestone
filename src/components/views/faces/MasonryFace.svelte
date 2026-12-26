@@ -30,6 +30,7 @@
 		moveable = false,
 		quiet = false,
 		first,
+		zoom = 1,
 		onTotal
 	}: {
 		view: View;
@@ -40,6 +41,7 @@
 		moveable?: boolean;
 		quiet?: boolean;
 		first?: number;
+		zoom?: number;
 		onTotal?: (n: number) => void;
 	} = $props();
 
@@ -164,7 +166,7 @@
 		settleTimer = setTimeout(() => (settledW = w), 120);
 	});
 
-	const colCount = $derived(Math.max(1, Math.floor((settledW + GAP) / (COL_MIN + GAP))));
+	const colCount = $derived(Math.max(1, Math.floor((settledW + GAP) / (COL_MIN * zoom + GAP))));
 
 	// The first cards are hidden until every one has reported a real height: a single card's
 	// position depends on all the others, so a partial set means wrong positions.

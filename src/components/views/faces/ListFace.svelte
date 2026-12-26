@@ -1422,7 +1422,7 @@
 	.grid {
 		outline: none;
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(calc(260px * var(--view-zoom, 1)), 1fr));
 		gap: 12px;
 		margin: 0 24px;
 		font-family: var(--font-ui);
@@ -1461,13 +1461,23 @@
 		position: relative;
 		display: flex;
 		align-items: center;
-		gap: 12px;
-		height: 36px;
+		gap: calc(12px * var(--view-zoom, 1));
+		height: calc(36px * var(--view-zoom, 1));
 		margin: 0 -10px;
 		padding: 0 10px;
 		border-radius: 8px;
 		cursor: pointer;
 		transition: background-color 80ms ease;
+	}
+
+	.row > :global(*),
+	.group-head > :global(*),
+	.day-head,
+	.new-card,
+	.slot,
+	.empty,
+	.more {
+		zoom: var(--view-zoom, 1);
 	}
 
 	.dated {
@@ -1476,7 +1486,7 @@
 
 	.dated .group {
 		position: relative;
-		padding: 8px 0 8px calc(var(--day) + 22px);
+		padding: 8px 0 8px calc((var(--day) + 22px) * var(--view-zoom, 1));
 	}
 
 	.dated .group + .group {
@@ -1507,12 +1517,12 @@
 	}
 
 	.dated .group:has(small) {
-		min-height: 63px;
+		min-height: calc(47px * var(--view-zoom, 1) + 16px);
 		box-sizing: border-box;
 	}
 
 	.dated > .row.new {
-		margin-left: calc(var(--day) + 12px);
+		margin-left: calc((var(--day) + 22px) * var(--view-zoom, 1) - 10px);
 	}
 
 	.in-project {
@@ -1531,11 +1541,11 @@
 		}
 
 		.dated .group {
-			padding-left: calc(var(--day) + 14px);
+			padding-left: calc((var(--day) + 14px) * var(--view-zoom, 1));
 		}
 
 		.dated > .row.new {
-			margin-left: calc(var(--day) + 4px);
+			margin-left: calc((var(--day) + 14px) * var(--view-zoom, 1) - 10px);
 		}
 	}
 
@@ -1665,7 +1675,7 @@
 		top: 0;
 		bottom: 0;
 		left: 100%;
-		width: 26px;
+		width: calc(26px * var(--view-zoom, 1));
 		border-radius: 0 8px 8px 0;
 		background: inherit;
 	}

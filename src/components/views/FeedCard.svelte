@@ -94,6 +94,7 @@
 		active,
 		warm,
 		estimate = PENDING_HEIGHT,
+		zoom = 1,
 		onActivate,
 		onClose,
 		onSettled,
@@ -117,6 +118,7 @@
 		active: boolean;
 		warm?: Promise<AnyDoc>;
 		estimate?: number;
+		zoom?: number;
 		onActivate: () => void;
 		onClose: () => void;
 		onSettled?: () => void;
@@ -182,16 +184,21 @@
 	const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 	function growFrom(from: DOMRect, to: DOMRect) {
-		const right = to.width - from.width;
-		const bottom = to.height - from.height;
+		const right = to.width - from.width / zoom;
+		const bottom = to.height - from.height / zoom;
 		moving?.cancel();
 		moving = cardEl!.animate(
 			[
 				{
-					transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)`,
+					transformOrigin: '0 0',
+					transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${zoom})`,
 					clipPath: `inset(0px ${right}px ${bottom}px 0px round 8px)`
 				},
-				{ transform: 'none', clipPath: 'inset(-60px -60px -60px -60px round 20px)' }
+				{
+					transformOrigin: '0 0',
+					transform: 'none',
+					clipPath: 'inset(-60px -60px -60px -60px round 20px)'
+				}
 			],
 			{ duration: still() ? 0 : LIFT_MS, easing: LIFT_EASE }
 		);
@@ -200,13 +207,15 @@
 
 	function shrinkTo(to: DOMRect, from: DOMRect) {
 		const away = {
-			transform: `translate(${to.left - from.left}px, ${to.top - from.top}px)`,
-			width: `${to.width}px`,
-			height: `${to.height}px`,
+			transformOrigin: '0 0',
+			transform: `translate(${to.left - from.left}px, ${to.top - from.top}px) scale(${zoom})`,
+			width: `${to.width / zoom}px`,
+			height: `${to.height / zoom}px`,
 			borderRadius: '8px',
 			overflow: 'hidden'
 		};
 		const home = {
+			transformOrigin: '0 0',
 			transform: 'none',
 			width: `${from.width}px`,
 			height: `${from.height}px`,
@@ -342,7 +351,10 @@
 		if (active || !el || !cardEl) return;
 		if (ghost) return void settleBack(from);
 		const slot = el.getBoundingClientRect();
-		const height = cardEl.getBoundingClientRect().height;
+		const width = cardEl.style.width;
+		if (zoom !== 1) cardEl.style.width = `${slot.width / zoom}px`;
+		const height = cardEl.getBoundingClientRect().height * zoom;
+		cardEl.style.width = width;
 		if (Math.abs(height - slot.height) >= 1 && !still()) {
 			el.animate([{ height: `${slot.height}px` }, { height: `${height}px` }], {
 				duration: DROP_MS,
@@ -532,7 +544,7 @@
 	$effect(() => {
 		void innerH;
 		if (laid && !lifted && !ghost && cardEl)
-			heights.set(row.id, cardEl.getBoundingClientRect().height);
+			heights.set(row.id, cardEl.getBoundingClientRect().height / zoom);
 	});
 
 	$effect(() => {
@@ -812,6 +824,10 @@
 		background: transparent;
 		box-shadow: inset 0 0 0 1px var(--color-border);
 		transition: background 110ms ease;
+	}
+
+	.feed-card:not(.lifted) {
+		zoom: var(--view-zoom, 1);
 	}
 
 	.feed-card:not(.tinted, .lifted):hover {

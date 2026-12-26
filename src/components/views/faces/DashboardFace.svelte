@@ -52,6 +52,7 @@
 		editor,
 		settings,
 		scope = null,
+		zoom = 1,
 		onOpenRow,
 		onActive,
 		onOpenUnit,
@@ -63,6 +64,7 @@
 		editor: EditorState;
 		settings: SettingsState;
 		scope?: FilterNode | null;
+		zoom?: number;
 		onOpenRow?: (rowId: string, newTab?: boolean | 'side') => void;
 		onActive?: (id: string | null) => void;
 		onOpenUnit?: (id: string, name: string, newTab?: boolean) => void;
@@ -468,6 +470,7 @@
 			<FeedFace
 				bind:this={notesView}
 				composer={false}
+				{zoom}
 				{moveable}
 				{view}
 				face={notesFace}
@@ -478,7 +481,15 @@
 				{settings}
 			/>
 		{:else if notes === 'masonry'}
-			<MasonryFace bind:this={notesView} {moveable} {view} face={notesFace} {scope} {onOpenRow} />
+			<MasonryFace
+				bind:this={notesView}
+				{moveable}
+				{view}
+				face={notesFace}
+				{scope}
+				{zoom}
+				{onOpenRow}
+			/>
 		{:else}
 			<ListFace
 				bind:this={notesView}
@@ -667,6 +678,7 @@
 		padding: 0 4px 0 10px;
 		font-size: 12px;
 		color: var(--color-ui-muted);
+		zoom: var(--view-zoom, 1);
 	}
 
 	header button {
@@ -709,9 +721,10 @@
 	}
 
 	.todo :global(.row) {
-		gap: 10px;
-		height: 32px;
+		gap: calc(10px * var(--view-zoom, 1));
+		height: calc(32px * var(--view-zoom, 1));
 		margin: 0;
+		padding: 0 calc(10px * var(--view-zoom, 1));
 		border-radius: 6px;
 	}
 
@@ -769,6 +782,7 @@
 		-webkit-box-orient: vertical;
 		-webkit-line-clamp: 8;
 		line-clamp: 8;
+		zoom: var(--view-zoom, 1);
 	}
 
 	:global(:where([data-narrow~='860'])) .dash,

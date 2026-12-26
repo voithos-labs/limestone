@@ -40,7 +40,8 @@
 		onActive,
 		scope = null,
 		composer = true,
-		moveable = false
+		moveable = false,
+		zoom = 1
 	}: {
 		view: View;
 		face: ViewFace;
@@ -51,6 +52,7 @@
 		scope?: FilterNode | null;
 		composer?: boolean;
 		moveable?: boolean;
+		zoom?: number;
 	} = $props();
 
 	const colorField = $derived.by(() => {
@@ -115,7 +117,7 @@
 		if (rows.loadingMore) return;
 		const foot = faceEl?.querySelector('.more')?.getBoundingClientRect();
 		const box = faceEl && scrollerOf(faceEl)?.getBoundingClientRect();
-		const missing = foot && box ? Math.ceil((box.bottom - foot.top) / (estimate + GAP)) : 0;
+		const missing = foot && box ? Math.ceil((box.bottom - foot.top) / (estimate * zoom + GAP)) : 0;
 		const count = Math.max(STEP, Math.min(missing, shown));
 		shown = rows.rows.length + count;
 		void rows.loadMore(count);
@@ -352,7 +354,7 @@
 		<div
 			class="cell"
 			data-cell={row.id}
-			style:height={near ? null : `${heightOf(row.id) ?? estimate}px`}
+			style:height={near ? null : `${(heightOf(row.id) ?? estimate) * zoom}px`}
 			use:windowed
 		>
 			{#if near}
@@ -369,6 +371,7 @@
 					onToggle={() => doneField && rows.toggle(row, doneField)}
 					warm={warmFor(row.id, i)}
 					{estimate}
+					{zoom}
 					{moveable}
 					{editor}
 					{settings}
@@ -393,7 +396,7 @@
 			<button
 				class="foot more"
 				type="button"
-				style:height="{rest * (estimate + GAP) - GAP}px"
+				style:height="{rest * (estimate * zoom + GAP) - GAP}px"
 				use:autoMore
 				onclick={showMore}
 			>

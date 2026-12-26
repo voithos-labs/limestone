@@ -68,6 +68,7 @@
 <style>
 	.steps {
 		margin: 0 -10px 4px;
+		zoom: var(--view-zoom, 1);
 	}
 
 	.step {

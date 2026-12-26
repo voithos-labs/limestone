@@ -983,9 +983,8 @@
 	/*                            Zoom, mode and font                             */
 	/* -------------------------------------------------------------------------- */
 
-	let zoom = $state(
-		untrack(() => tab.state.zoom ?? settings.get<number>('editor.font_size') ?? 16)
-	);
+	const defaultZoom = () => settings.get<number>('editor.font_size') ?? 16;
+	let zoom = $state(untrack(() => tab.state.zoom ?? defaultZoom()));
 
 	// The mode and font are global, not the tab's: every open document follows the setting as it
 	// changes.
@@ -1002,8 +1001,18 @@
 	let font = $derived(settings.get<string>('editor.font') ?? 'sans-serif');
 
 	function setZoom(next: number) {
+		const el = scroller();
+		const list = wrapperEl?.querySelector('.block-list');
+		const top =
+			el && list && list.getBoundingClientRect().top > el.getBoundingClientRect().top
+				? el.scrollTop
+				: null;
 		zoom = Math.max(10, Math.min(40, next));
 		tab.state.zoom = zoom;
+		if (!el || !list || top === null) return;
+		const hold = new ResizeObserver(() => (el.scrollTop = top));
+		hold.observe(list);
+		requestAnimationFrame(() => requestAnimationFrame(() => hold.disconnect()));
 	}
 
 	function onKeydown(e: KeyboardEvent) {
@@ -1014,7 +1023,8 @@
 		// would flip the mode. Blocks are contenteditable, not form fields, so they are unaffected.
 		if ((e.target as HTMLElement | null)?.closest('input, textarea, select')) return;
 		e.preventDefault();
-		setZoom(shortcut === 'zoom-in' ? zoom + 1 : zoom - 1);
+		if (shortcut === 'zoom-reset') setZoom(defaultZoom());
+		else setZoom(shortcut === 'zoom-in' ? zoom + 1 : zoom - 1);
 	}
 
 	/* -------------------------------------------------------------------------- */

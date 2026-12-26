@@ -339,14 +339,19 @@
 		position: relative;
 		display: flex;
 		flex-direction: column;
-		gap: 8px;
-		padding: 14px 14px 12px;
+		gap: calc(8px * var(--view-zoom, 1));
+		padding: calc(14px * var(--view-zoom, 1)) calc(14px * var(--view-zoom, 1))
+			calc(12px * var(--view-zoom, 1));
 		border-radius: 10px;
 		background: var(--chip-bg);
 		font-family: var(--font-ui);
 		font-size: 13px;
 		cursor: pointer;
 		transition: background-color 80ms ease;
+	}
+
+	.card > * {
+		zoom: var(--view-zoom, 1);
 	}
 
 	.card:hover,
@@ -360,8 +365,9 @@
 	}
 
 	.card.quiet {
-		gap: 6px;
-		padding: 15px 16px 13px;
+		gap: calc(6px * var(--view-zoom, 1));
+		padding: calc(15px * var(--view-zoom, 1)) calc(16px * var(--view-zoom, 1))
+			calc(13px * var(--view-zoom, 1));
 		border-radius: 8px;
 		background: var(--quiet-card-bg, transparent);
 		box-shadow: var(--quiet-card-shadow, inset 0 0 0 1px var(--color-border));
