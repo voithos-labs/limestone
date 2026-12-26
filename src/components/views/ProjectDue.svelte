@@ -103,7 +103,7 @@
 			>
 				<span class="box"><Check size={11} strokeWidth={3} /></span>
 			</button>
-			<button class="title" type="button" onclick={(e) => open(e, row.id)}>
+			<button class="title focus-line" type="button" onclick={(e) => open(e, row.id)}>
 				{row.title || 'untitled'}
 			</button>
 			{#if date}<time class:hot={!!state}>{formatDateCompact(date)}</time>{/if}

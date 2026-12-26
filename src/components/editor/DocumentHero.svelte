@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { barKey, enterBar } from '#lib/focus.js';
 	import { highlightTitle } from '#lib/util/dom.js';
 	import { invoke } from '@tauri-apps/api/core';
 	import { reportError, type ReportError } from '#lib/overlays.svelte.js';
@@ -20,7 +21,15 @@
 	import SyncMark from '../ui/SyncMark.svelte';
 	import ShareMark from '../ui/ShareMark.svelte';
 	import ShareDialog from '../dialogs/ShareDialog.svelte';
-	import { copyToNotes, describeShareError, restoreShared } from '#lib/services/cloud.js';
+	import {
+		copyToNotes,
+		describeShareError,
+		restoreShared,
+		savePageStyle
+	} from '#lib/services/cloud.js';
+	import { fontItems, loadFonts } from '#lib/services/fonts.svelte.js';
+	import { PAGE_WIDTHS, pageStyles, type PageStyle } from '#lib/services/pageStyle.svelte.js';
+	import { settingDef } from '#lib/models/Settings.svelte.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import TagMenu from '../views/editors/TagMenu.svelte';
 	import MoveDialog from '../dialogs/MoveDialog.svelte';
@@ -44,7 +53,9 @@
 		ArrowRight,
 		X,
 		Bookmark,
-		Users
+		Users,
+		Type,
+		MoveHorizontal
 	} from '@lucide/svelte';
 	import { tagIcon } from '#lib/views/filterDisplay.js';
 	import { onMount, untrack, type Component, type Snippet } from 'svelte';
@@ -71,13 +82,15 @@
 		onRemoveTextTag,
 		onUntag,
 		onEnter,
+		onEnd,
 		onError = reportError,
 		extra,
 		bar = false,
 		metaHost,
 		todayHost,
 		titleMarks = [],
-		showSync = false
+		showSync = false,
+		styled = false
 	}: {
 		handle: AnyDoc;
 		onDelete?: () => void;
@@ -98,6 +111,7 @@
 		onRemoveTextTag?: (slug: string) => Promise<void>;
 		onUntag?: (tag: Tag) => unknown;
 		onEnter?: () => void;
+		onEnd?: () => void;
 		onError?: ReportError;
 		/** extra items for the end of the meta row, like a pdf's edition chip */
 		extra?: Snippet;
@@ -106,6 +120,7 @@
 		todayHost?: { el: HTMLElement; onChange: () => void } | null;
 		titleMarks?: number[];
 		showSync?: boolean;
+		styled?: boolean;
 	} = $props();
 
 	const isNote = $derived(handle instanceof MarkdownHandle);
@@ -330,9 +345,28 @@
 		}
 	}
 
+	export function focusProps(): boolean {
+		return enterBar(metaRow);
+	}
+
+	export function focusTitle(at = title.length): boolean {
+		if (!titleInput?.getClientRects().length) return false;
+		titleInput.focus();
+		titleInput.setSelectionRange(at, at);
+		return true;
+	}
+
+	function leaveProps(up: boolean) {
+		if (metaHost) {
+			if (up) onEnd?.();
+		} else if (up) focusTitle();
+		else onEnter?.();
+	}
+
 	function onTitleKeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter') {
+		if (e.key === 'Enter' || (e.key === 'ArrowDown' && !e.shiftKey)) {
 			e.preventDefault();
+			if (e.key === 'ArrowDown' && !metaHost && focusProps()) return;
 			(e.currentTarget as HTMLInputElement).blur();
 			onEnter?.();
 		} else if (e.key === 'Escape') {
@@ -487,55 +521,92 @@
 
 	const syncInMenu = $derived(hasSync && (!showSync || actionsInMenu));
 
-	const menuItems: MenuEntry[] = $derived([
-		...((isNote && (bar || actionsInMenu)) || showProps
-			? ([
-					...(isNote && (bar || actionsInMenu)
-						? [
-								{
-									value: 'history',
-									label: historyOpen ? 'Hide history' : 'Show history',
-									icon: History
-								}
-							]
-						: []),
-					...(showProps
-						? [
-								{
-									value: 'props',
-									label: propsOpen ? 'Hide properties' : 'Show properties',
-									icon: SlidersHorizontal
-								}
-							]
-						: []),
-					{ kind: 'divider' }
-				] as MenuEntry[])
-			: []),
-		...(onOpenFolder
-			? [{ value: 'parent', label: `Go to ${locPlace.kind}`, icon: FolderOpen } as MenuEntry]
-			: []),
-		...(isNote ? [{ value: 'share', label: 'Share…', icon: Users } as MenuEntry] : []),
-		...(guest ? [] : [{ value: 'move', label: 'Move to…', icon: FolderInput } as MenuEntry]),
-		...(isNote && cloudStatus.canPlace(source.id, folderDir(relPath))
-			? [{ value: 'duplicate', label: 'Duplicate document', icon: Copy } as MenuEntry]
-			: []),
-		...(isNote && guest
-			? [{ value: 'copy-out', label: 'Copy to your notes…', icon: FolderInput } as MenuEntry]
-			: []),
-		{ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink },
-		...(guest
-			? []
-			: [
-					(confirmingDelete
-						? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
-						: {
-								value: 'delete',
-								label: 'Delete document',
-								icon: Trash2,
-								keepOpen: true
-							}) as MenuEntry
-				])
+	const pageStyle = $derived(pageStyles.of(handle.id));
+
+	async function setPageStyle(change: PageStyle) {
+		const next = Object.fromEntries(
+			Object.entries({ ...pageStyle, ...change }).filter(([, value]) => value)
+		);
+		try {
+			await savePageStyle(handle as MarkdownHandle, next);
+		} catch (e) {
+			onError(e, "This note's look couldn't be saved.", () => setPageStyle(change));
+		}
+	}
+
+	$effect(() => {
+		if (menuOpen && styled) loadFonts();
+	});
+
+	const styleItems: MenuEntry[] = $derived([
+		{
+			value: 'font',
+			label: 'Font',
+			icon: Type,
+			menu: {
+				items: [
+					{ value: '', label: 'Default' },
+					...fontItems(settingDef('editor.font')?.options ?? [], pageStyle.font ?? null)
+				],
+				selected: pageStyle.font ?? '',
+				searchable: true,
+				placeholder: 'Search fonts',
+				maxWidth: 280,
+				onSelect: (font) => setPageStyle({ font })
+			}
+		},
+		{
+			value: 'width',
+			label: 'Page width',
+			icon: MoveHorizontal,
+			menu: {
+				items: [
+					{ value: '', label: 'Default' },
+					...Object.entries(PAGE_WIDTHS).map(([value, { label }]) => ({ value, label }))
+				],
+				selected: pageStyle.width ?? '',
+				onSelect: (width) => setPageStyle({ width })
+			}
+		}
 	]);
+
+	const menuItems: MenuEntry[] = $derived.by(() => {
+		const share: MenuEntry[] = [];
+		const look: MenuEntry[] = [];
+		const place: MenuEntry[] = [];
+		const remove: MenuEntry[] = [];
+		if (isNote) share.push({ value: 'share', label: 'Share…', icon: Users });
+		if (isNote && (bar || actionsInMenu)) {
+			const label = historyOpen ? 'Hide history' : 'Show history';
+			look.push({ value: 'history', label, icon: History });
+		}
+		if (showProps) {
+			const label = propsOpen ? 'Hide properties' : 'Show properties';
+			look.push({ value: 'props', label, icon: SlidersHorizontal });
+		}
+		if (styled && isNote && !locked) look.push(...styleItems);
+		if (onOpenFolder) {
+			place.push({ value: 'parent', label: `Go to ${locPlace.kind}`, icon: FolderOpen });
+		}
+		place.push({ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink });
+		if (!guest) place.push({ value: 'move', label: 'Move to…', icon: FolderInput });
+		if (isNote && cloudStatus.canPlace(source.id, folderDir(relPath))) {
+			place.push({ value: 'duplicate', label: 'Duplicate document', icon: Copy });
+		}
+		if (isNote && guest) {
+			place.push({ value: 'copy-out', label: 'Copy to your notes…', icon: FolderInput });
+		}
+		if (!guest) {
+			remove.push(
+				confirmingDelete
+					? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
+					: { value: 'delete', label: 'Delete document', icon: Trash2, keepOpen: true }
+			);
+		}
+		return [share, look, place, remove]
+			.filter((section) => section.length)
+			.flatMap((section, i): MenuEntry[] => (i ? [{ kind: 'divider' }, ...section] : section));
+	});
 
 	async function duplicateDoc() {
 		try {
@@ -553,6 +624,7 @@
 				JSON.parse(JSON.stringify(handle.properties))
 			);
 			await copy.saveContent(body);
+			await pageStyles.copy(handle, copy, newRel);
 			onDuplicated?.(copy);
 		} catch (e) {
 			onError(e, "This note couldn't be duplicated.", duplicateDoc);
@@ -751,7 +823,15 @@
 				</button>
 			</div>
 
-			<div class="meta-row" bind:this={metaRow}>
+			<div
+				class="meta-row"
+				role="toolbar"
+				tabindex="-1"
+				aria-label="Properties"
+				data-arrows=".loc-chip:enabled, .tags-chip, .tag.from-text, .date, .check, .prop"
+				onkeydown={(e) => barKey(e, leaveProps)}
+				bind:this={metaRow}
+			>
 				<button
 					class="loc-chip"
 					bind:this={pickAnchor}
@@ -789,6 +869,11 @@
 					tabindex="-1"
 					title={tagMenuOpen || locked ? '' : 'Edit tags'}
 					onclick={() => !locked && (tagMenuOpen = !tagMenuOpen)}
+					onkeydown={(e) => {
+						if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+						e.preventDefault();
+						if (!locked) tagMenuOpen = !tagMenuOpen;
+					}}
 				>
 					{#each chipTags as t (t.id)}
 						{@const TagIcon = tagIcon(t.id)}
@@ -1504,5 +1589,13 @@
 	.tag-x:hover {
 		opacity: 1;
 		background: rgba(127, 127, 127, 0.25);
+	}
+
+	.tags-chip:focus-visible {
+		box-shadow: none;
+	}
+
+	.tags-chip:focus-visible :is(.tag, .add-tags) {
+		box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 	}
 </style>

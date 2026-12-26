@@ -128,8 +128,7 @@ export class TabState {
 	}
 
 	static placeOf(content: TabContent): string | null {
-		if (content.type === 'home' || content.type === 'today' || content.type === 'shared')
-			return content.id;
+		if (content.type === 'home' || content.type === 'today') return content.id;
 		if (content.type !== 'view' || content.view.temporary || content.view.builtin) return null;
 		return content.view.id;
 	}
@@ -474,7 +473,7 @@ class EditorState {
 
 	private openPlace(fresh: TabState): boolean {
 		const session = this.session;
-		if (!session?.railed || !TabState.placeOf(fresh.content)) return false;
+		if (!session || !TabState.placeOf(fresh.content)) return false;
 		const left = session.editors[0];
 		session.activate(left, true);
 		left.showPlace(fresh, true);
@@ -546,8 +545,7 @@ class EditorState {
 	// a tab navigates like a browser tab: it keeps its slot and its identity, remembering where it
 	// was so the reader can go back, even if that content is open elsewhere
 	showViewInTab(tab: TabState, view: View) {
-		if (this.session?.railed && TabState.placeOf({ type: 'view', view }))
-			return this.openView(view);
+		if (this.session && TabState.placeOf({ type: 'view', view })) return this.openView(view);
 		this.showInTab(tab, { type: 'view', view });
 	}
 
@@ -619,7 +617,6 @@ class EditorState {
 	}
 
 	openShared() {
-		if (this.openPlace(TabState.forShared())) return;
 		const tab = this.openTab(TabState.forShared());
 		this.focusTab({ kind: 'tab', id: tab.id });
 	}
@@ -630,15 +627,18 @@ class EditorState {
 	}
 
 	recentTargets(): FocusTarget[] {
-		const open = (t: FocusTarget) =>
-			t.kind === 'tab' ? this.tabs.some((tab) => tab.id === t.id) : t.kind !== 'search';
-		const recent = this.focusOrder.filter(open).reverse();
 		const now = this.focused;
+		const tabOf = (t: FocusTarget) =>
+			t.kind === 'tab' ? this.tabs.find((tab) => tab.id === t.id) : undefined;
+		const recent = this.focusOrder.filter(tabOf).reverse();
 		const unseen = this.strip
 			.filter((tab) => !recent.some((t) => t.kind === 'tab' && t.id === tab.id))
 			.map((tab): FocusTarget => ({ kind: 'tab', id: tab.id }));
-		const rest = [...recent, ...unseen];
-		return now && open(now) ? [now, ...rest.filter((t) => !this.sameTarget(t, now))] : rest;
+		const rest = [...recent, ...unseen].filter((t) => !now || !this.sameTarget(t, now));
+		const lastPlace = rest.find((t) => tabOf(t)?.place);
+		const shown = rest.filter((t) => t === lastPlace || !tabOf(t)?.place);
+		const listed = now && now.kind !== 'search' && (now.kind !== 'tab' || tabOf(now));
+		return listed ? [now, ...shown] : shown;
 	}
 
 	focusAdjacentTab(delta: number) {
@@ -656,7 +656,7 @@ class EditorState {
 	 */
 	replaceTab(oldId: string, tab: TabState) {
 		const held = this.tabs.find((t) => t.id === oldId && t.place !== null);
-		if (this.session?.railed && tab.content.type === 'view' && TabState.placeOf(tab.content)) {
+		if (this.session && tab.content.type === 'view' && TabState.placeOf(tab.content)) {
 			if (held?.back) {
 				this.goBack(held);
 				held.forward = [];

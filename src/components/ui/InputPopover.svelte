@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { returnFocus } from '#lib/focus.js';
 	import { untrack, type Component } from 'svelte';
 	import { nameGuard, type NameKind } from '#lib/util/paths.js';
 
@@ -96,7 +97,13 @@
 </script>
 
 {#if open}
-	<div class="pop" bind:this={popEl} style:top="{pos.top}px" style:left="{pos.left}px">
+	<div
+		class="pop"
+		use:returnFocus
+		bind:this={popEl}
+		style:top="{pos.top}px"
+		style:left="{pos.left}px"
+	>
 		<div class="field" class:date={inputType === 'date'}>
 			{#if Icon}<span class="lead"><Icon size={14} strokeWidth={1.75} /></span>{/if}
 			<input

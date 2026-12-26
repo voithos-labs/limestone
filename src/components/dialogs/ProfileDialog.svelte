@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '#lib/focus.js';
 	import Avatar from '../ui/Avatar.svelte';
 	import { clickAway } from '#lib/overlays.svelte.js';
 
@@ -72,6 +73,7 @@
 			class="dialog"
 			onclick={(e) => e.stopPropagation()}
 			onkeydown={onKey}
+			use:modal
 			role="dialog"
 			tabindex="-1"
 		>

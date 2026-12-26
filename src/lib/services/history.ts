@@ -1,3 +1,4 @@
+import { cutsIn } from '#lib/services/changeCuts.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import * as Automerge from '@automerge/automerge/slim';
@@ -96,18 +97,64 @@ function genesis(actor: string): Uint8Array {
 	return bytes;
 }
 
-function loadChunks(ref: DocRef): Promise<string[]> {
-	return invoke<string[]>('history_load', { sourceId: ref.source.id, docId: ref.id });
+interface Chunk {
+	name: string;
+	bytes: Uint8Array;
 }
 
-function loadChain(me: Writer, root: string, chunks: string[]): [Doc, boolean] {
+async function loadChunks(ref: DocRef): Promise<Chunk[]> {
+	const held = await invoke<[string, string][]>('history_load', {
+		sourceId: ref.source.id,
+		docId: ref.id
+	});
+	return held.map(([name, data]) => ({ name, bytes: fromBase64(data) }));
+}
+
+const DOCUMENT_CHUNK = 0;
+
+const isPack = ({ bytes }: Chunk) => bytes[8] === DOCUMENT_CHUNK;
+
+function changesIn(chunk: Chunk): Uint8Array[] {
+	const { bytes } = chunk;
+	if (!isPack(chunk)) return [bytes];
+	const packed = Automerge.load(bytes);
+	const changes = Automerge.getAllChanges(packed);
+	Automerge.free(packed);
+	return changes;
+}
+
+const PACK_AT = 50;
+
+async function pack(ref: DocRef, doc: Doc, chunks: Chunk[]): Promise<void> {
+	const bytes = Automerge.save(doc);
+	await invoke('history_pack', {
+		sourceId: ref.source.id,
+		docId: ref.id,
+		hash: toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as BufferSource))),
+		data: toBase64(bytes),
+		replaces: chunks.map((c) => c.name)
+	});
+}
+
+function packable(doc: Doc): boolean {
+	const root = Automerge.decodeChange(genesis(GENESIS_ACTOR)).hash;
+	return Automerge.hasHeads(doc, [root]) && !Automerge.getMissingDeps(doc, []).length;
+}
+
+function loadChain(me: Writer, root: string, chunks: Chunk[]): [Doc, boolean] {
 	let doc = Automerge.loadIncremental(Automerge.init<DocHistoryShape>(me), genesis(root));
 	const rootHeads = Automerge.getHeads(doc).join();
-	[doc] = Automerge.applyChanges(doc, chunks.map(fromBase64));
-	return [doc, chunks.length === 0 || Automerge.getHeads(doc).join() !== rootHeads];
+	[doc] = Automerge.applyChanges(doc, chunks.flatMap(changesIn));
+	const whole = !Automerge.getMissingDeps(doc, []).length;
+	return [doc, whole || Automerge.getHeads(doc).join() !== rootHeads];
 }
 
-function buildDoc(me: Writer, docId: string, chunks: string[]): Doc {
+function buildDoc(me: Writer, docId: string, chunks: Chunk[]): Doc {
+	const base = chunks.find(isPack);
+	if (base) {
+		const rest = chunks.filter((c) => c !== base).flatMap(changesIn);
+		return Automerge.applyChanges(Automerge.load<DocHistoryShape>(base.bytes, me), rest)[0];
+	}
 	const [doc, attached] = loadChain(me, GENESIS_ACTOR, chunks);
 	if (attached) return doc;
 	Automerge.free(doc);
@@ -145,7 +192,11 @@ async function openHistory(ref: DocRef): Promise<HistoryEntry> {
 	const sourceId = ref.source.id;
 	const [me, chunks] = await Promise.all([writer(), loadChunks(ref)]);
 	const doc = buildDoc(me, docId, chunks);
-	return { sourceId, doc, owed: [], chain: Promise.resolve() };
+	const chain =
+		chunks.length > PACK_AT && packable(doc)
+			? pack(ref, doc, chunks).catch((e) => console.error('history pack failed', e))
+			: Promise.resolve();
+	return { sourceId, doc, owed: [], chain };
 }
 
 function historyEntry(ref: DocRef): Promise<HistoryEntry> {
@@ -228,7 +279,8 @@ async function appendOwed(entry: HistoryEntry, docId: string): Promise<void> {
 
 /** whether this is an old file, one that couldn't be given what arrived */
 export async function isBehind(ref: DocRef, body: string): Promise<boolean> {
-	return (await entries.get(ref.id)?.catch(() => null))?.behind === body;
+	const opened = await Promise.race([entries.get(ref.id), null]).catch(() => null);
+	return opened?.behind === body;
 }
 
 /**
@@ -408,11 +460,17 @@ export async function dropUnpushed(ref: DocRef, pushed: string[], file: BodyFile
 	const entry = await historyEntry(ref);
 	const run = entry.chain.then(async () => {
 		const known = pushed.filter((h) => Automerge.hasHeads(entry.doc, [h]));
-		const hashes = Automerge.getChangesMetaSince(entry.doc, known)
-			.filter((c) => c.actor !== GENESIS_ACTOR)
-			.map((c) => c.hash);
-		await invoke('history_drop', { sourceId: entry.sourceId, docId: ref.id, hashes });
-		entry.doc = buildDoc(await writer(), ref.id, await loadChunks(ref));
+		const dropped = new Set(
+			Automerge.getChangesMetaSince(entry.doc, known)
+				.filter((c) => c.actor !== GENESIS_ACTOR)
+				.map((c) => c.hash)
+		);
+		const kept = Automerge.getAllChanges(entry.doc).filter(
+			(bytes) => !dropped.has(Automerge.decodeChange(bytes).hash)
+		);
+		const [doc] = Automerge.applyChanges(Automerge.init<DocHistoryShape>(await writer()), kept);
+		await pack(ref, doc, await loadChunks(ref));
+		entry.doc = doc;
 		entry.owed = [];
 		const { text } = entry.doc;
 		const live = liveBodies.get(ref.id);
@@ -603,23 +661,15 @@ interface Line {
 }
 
 function inOrder(doc: Doc): Line[] {
-	const sizes = new Map<string, Pick<Line, 'add' | 'cut'>>();
-	for (const bytes of Automerge.getAllChanges(doc)) {
-		const { hash, ops } = Automerge.decodeChange(bytes);
-		let add = 0;
-		const cut: number[] = [];
-		for (const op of ops as { action: string; elemId?: string; insert?: boolean; values?: [] }[]) {
-			if (op.action === 'del' && op.elemId) cut.push(parseInt(op.elemId));
-			else if (op.insert) add += op.values?.length ?? 1;
-		}
-		sizes.set(hash, { add, cut });
-	}
+	const changes = Automerge.getAllChanges(doc);
 	const times = new Map<string, number>();
 	return Automerge.getChangesMetaSince(doc, [])
-		.map(({ hash, deps, actor, time, startOp }) => {
+		.map(({ hash, deps, actor, time, startOp, maxOp }, i) => {
 			const after = Math.max(time, ...deps.map((d) => times.get(d) ?? 0));
 			times.set(hash, after);
-			return { hash, deps, actor, time: after, op: startOp, ...sizes.get(hash)! };
+			const cut = cutsIn(changes[i]);
+			const add = maxOp - startOp + 1 - cut.length;
+			return { hash, deps, actor, time: after, op: startOp, add, cut };
 		})
 		.sort((a, b) => a.time - b.time);
 }

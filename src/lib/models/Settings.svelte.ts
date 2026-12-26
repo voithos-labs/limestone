@@ -123,14 +123,6 @@ export const SETTINGS_REGISTRY: SettingCategory[] = [
 				description: 'Shrink pinned tabs down to just their icon.'
 			},
 			{
-				key: 'appearance.sidebar',
-				type: 'boolean',
-				control: 'toggle',
-				group: 'Interface',
-				label: 'Sidebar',
-				description: 'Show projects, account and settings in a rail on the left.'
-			},
-			{
 				key: 'appearance.ui_scale_percent',
 				type: 'number',
 				control: 'select',
@@ -384,6 +376,10 @@ export class SettingsState {
 export let appSettings: SettingsState | null = null;
 export function registerSettings(s: SettingsState): void {
 	appSettings = s;
+}
+
+export function settingDef(key: string): SettingDef | undefined {
+	return SETTINGS_REGISTRY.flatMap((c) => c.settings).find((d) => d.key === key);
 }
 
 export function foldersHidden(): boolean {

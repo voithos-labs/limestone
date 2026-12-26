@@ -28,7 +28,7 @@
 
 <header class="section-head" use:ctxMenu={menu}>
 	{@render lead?.()}
-	<button class="head" type="button" onclick={onToggle}>
+	<button class="head {heading ? 'focus-out' : 'focus-line'}" type="button" onclick={onToggle}>
 		{#if heading}{@render heading()}{:else}<span class="title">{title}</span>{/if}
 		<span class="count">{count}</span>
 		<span class="caret" class:collapsed>

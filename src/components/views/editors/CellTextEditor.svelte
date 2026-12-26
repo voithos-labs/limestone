@@ -36,17 +36,18 @@
 		cellW = r.width;
 		cellH = r.height;
 		const cs = getComputedStyle(anchor);
-		const fs = parseFloat(cs.fontSize) || 13;
+		const zoom = anchor.currentCSSZoom ?? 1;
+		const fs = (parseFloat(cs.fontSize) || 13) * zoom;
 		const lh = `${fs * LINE_HEIGHT}px`;
 		for (const el of [taEl, mirrorEl]) {
 			if (!el) continue;
 			el.style.fontFamily = cs.fontFamily;
-			el.style.fontSize = cs.fontSize;
+			el.style.fontSize = `${fs}px`;
 			el.style.fontWeight = cs.fontWeight;
 			el.style.letterSpacing = cs.letterSpacing;
 			el.style.lineHeight = lh;
-			el.style.paddingLeft = cs.paddingLeft;
-			el.style.paddingRight = cs.paddingRight;
+			el.style.paddingLeft = `${parseFloat(cs.paddingLeft) * zoom}px`;
+			el.style.paddingRight = `${parseFloat(cs.paddingRight) * zoom}px`;
 		}
 		autosize();
 	}

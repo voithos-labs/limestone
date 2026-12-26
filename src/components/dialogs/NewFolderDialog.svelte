@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '#lib/focus.js';
 	import { FolderPlus } from '@lucide/svelte';
 	import { nameGuard } from '#lib/util/paths.js';
 	import { clickAway } from '#lib/overlays.svelte.js';
@@ -60,6 +61,7 @@
 			class="dialog"
 			onclick={(e) => e.stopPropagation()}
 			onkeydown={onKey}
+			use:modal
 			role="dialog"
 			tabindex="-1"
 		>

@@ -2,7 +2,7 @@
 name = "shrink"
 version = "0.1.0"
 edition = "2021"
-license-file = "../../../LICENSE.md"
+license = "AGPL-3.0-or-later"
 publish = false
 
 [dependencies]

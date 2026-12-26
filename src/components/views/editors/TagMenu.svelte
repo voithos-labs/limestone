@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { returnFocus } from '#lib/focus.js';
 	import { reportError } from '#lib/overlays.svelte.js';
 	import { mark } from '#lib/overlays.svelte.js';
 	import { untrack } from 'svelte';
@@ -302,6 +303,7 @@
 {#if open}
 	<div
 		class="menu"
+		use:returnFocus
 		class:busy
 		bind:this={menuEl}
 		style:top="{pos.top}px"

@@ -52,9 +52,11 @@
 		editor,
 		settings,
 		scope = null,
+		zoom = 1,
 		onOpenRow,
 		onActive,
 		onOpenUnit,
+		onNew,
 		onNewFolder,
 		onMakeProject
 	}: {
@@ -63,9 +65,11 @@
 		editor: EditorState;
 		settings: SettingsState;
 		scope?: FilterNode | null;
+		zoom?: number;
 		onOpenRow?: (rowId: string, newTab?: boolean | 'side') => void;
 		onActive?: (id: string | null) => void;
 		onOpenUnit?: (id: string, name: string, newTab?: boolean) => void;
+		onNew?: (field?: ViewField, value?: unknown) => void;
 		onNewFolder?: () => void;
 		onMakeProject?: (id: string, name: string) => void;
 	} = $props();
@@ -274,6 +278,7 @@
 
 	let arrangeOpen = $state(false);
 	let notesView: { reload(): unknown } | null = $state(null);
+	let todoView: { reload(): unknown } | null = $state(null);
 	let todoTotal = $state(-1);
 
 	// ── Folders: the project's subfolders, projects among them first ────────────
@@ -458,6 +463,7 @@
 
 	export function reload() {
 		void notesView?.reload();
+		void todoView?.reload();
 	}
 </script>
 
@@ -468,6 +474,7 @@
 			<FeedFace
 				bind:this={notesView}
 				composer={false}
+				{zoom}
 				{moveable}
 				{view}
 				face={notesFace}
@@ -478,7 +485,15 @@
 				{settings}
 			/>
 		{:else if notes === 'masonry'}
-			<MasonryFace bind:this={notesView} {moveable} {view} face={notesFace} {scope} {onOpenRow} />
+			<MasonryFace
+				bind:this={notesView}
+				{moveable}
+				{view}
+				face={notesFace}
+				{scope}
+				{zoom}
+				{onOpenRow}
+			/>
 		{:else}
 			<ListFace
 				bind:this={notesView}
@@ -562,6 +577,7 @@
 					{/if}
 				{:else if sec.id === 'todo'}
 					<ListFace
+						bind:this={todoView}
 						{view}
 						face={todoFace}
 						{onOpenRow}
@@ -570,6 +586,12 @@
 						reorderable={false}
 						{moveable}
 						limit={LIMIT}
+						onNew={onNew &&
+							(() =>
+								onNew(
+									view.fields.find((f) => f.id === doneId),
+									false
+								))}
 						onTotal={(n) => (todoTotal = n)}
 					/>
 				{:else if about}
@@ -667,6 +689,7 @@
 		padding: 0 4px 0 10px;
 		font-size: 12px;
 		color: var(--color-ui-muted);
+		zoom: var(--view-zoom, 1);
 	}
 
 	header button {
@@ -709,9 +732,10 @@
 	}
 
 	.todo :global(.row) {
-		gap: 10px;
-		height: 32px;
+		gap: calc(10px * var(--view-zoom, 1));
+		height: calc(32px * var(--view-zoom, 1));
 		margin: 0;
+		padding: 0 calc(10px * var(--view-zoom, 1));
 		border-radius: 6px;
 	}
 
@@ -769,6 +793,7 @@
 		-webkit-box-orient: vertical;
 		-webkit-line-clamp: 8;
 		line-clamp: 8;
+		zoom: var(--view-zoom, 1);
 	}
 
 	:global(:where([data-narrow~='860'])) .dash,

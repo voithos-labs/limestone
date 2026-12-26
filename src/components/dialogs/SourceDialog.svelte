@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '#lib/focus.js';
 	import { clickAway, describeError } from '#lib/overlays.svelte.js';
 	import {
 		createSource,
@@ -229,6 +230,7 @@
 			class="dialog"
 			onclick={(e) => e.stopPropagation()}
 			onkeydown={onKey}
+			use:modal
 			role="dialog"
 			tabindex="-1"
 		>

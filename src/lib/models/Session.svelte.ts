@@ -189,6 +189,10 @@ class Session {
 		return this.settings.get<boolean>('appearance.sidebar') ?? true;
 	}
 
+	toggleRail(): Promise<void> {
+		return this.settings.set('appearance.sidebar', !this.railed);
+	}
+
 	settlePlaces() {
 		const left = this.editors[0];
 		for (const tab of left.tabs) {

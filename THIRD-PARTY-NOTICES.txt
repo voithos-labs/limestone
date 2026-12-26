@@ -10,10 +10,10 @@ license for a component is the one on its own License line.
 
 This file is generated. To refresh it, run: npm run notices
 
-Rust crates:   660
-npm packages:  179
+Rust crates:   620
+npm packages:  180
 Vendored:      1
-License texts: 97
+License texts: 98
 
 ==============================================================================
 RUST CRATES
@@ -50,19 +50,19 @@ alloc-stdlib 0.3.0
   Copyright (c) Daniel Reiter Horn <danielrh@dropbox.com>
   Full text: [L-5213c96a]
 
-allocator-api2 0.2.21
+allocator-api2 0.2.22
   License: MIT OR Apache-2.0
   Source:  https://github.com/zakarumych/allocator-api2
   Full text: [L-05bf2c00] [L-d64f3bb4]
 
-android_system_properties 0.1.6
+android_system_properties 0.1.7
   License: MIT OR Apache-2.0
   Source:  https://github.com/nical/android_system_properties
   Copyright 2016 Nicolas Silva
   Copyright (c) 2013 Nicolas Silva
   Full text: [L-9f0c0b09] [L-fb278496]
 
-anyhow 1.0.104
+anyhow 1.0.105
   License: MIT OR Apache-2.0
   Source:  https://github.com/dtolnay/anyhow
   Full text: [L-05bf2c00] [L-d64f3bb4]
@@ -74,7 +74,7 @@ apple-native-keyring-store 1.0.3
   Copyright (c) 2016 keyring Developers
   Full text: [L-a0df7821] [L-d64f3bb4]
 
-arrayvec 0.7.8
+arrayvec 0.7.9
   License: MIT OR Apache-2.0
   Source:  https://github.com/bluss/arrayvec
   Copyright (c) Ulrik Sverdrup "bluss" 2015-2023
@@ -97,7 +97,7 @@ async-executor 1.14.1
   Source:  https://github.com/smol-rs/async-executor
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-async-io 2.6.0
+async-io 2.7.0
   License: Apache-2.0 OR MIT
   Source:  https://github.com/smol-rs/async-io
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
@@ -107,7 +107,7 @@ async-lock 3.5.0
   Source:  https://github.com/smol-rs/async-lock
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-async-process 2.5.0
+async-process 2.6.0
   License: Apache-2.0 OR MIT
   Source:  https://github.com/smol-rs/async-process
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
@@ -117,12 +117,12 @@ async-recursion 1.2.0
   Source:  https://github.com/dcchut/async-recursion
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-async-signal 0.2.14
+async-signal 0.2.15
   License: Apache-2.0 OR MIT
   Source:  https://github.com/smol-rs/async-signal
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-async-task 4.7.1
+async-task 4.8.0
   License: Apache-2.0 OR MIT
   Source:  https://github.com/smol-rs/async-task
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
@@ -132,12 +132,12 @@ async-trait 0.1.92
   Source:  https://github.com/dtolnay/async-trait
   Full text: [L-05bf2c00] [L-d64f3bb4]
 
-atk 0.18.2
+atk 0.19.0
   License: MIT
   Source:  https://github.com/gtk-rs/gtk3-rs
   Full text: [L-d64f3bb4]
 
-atk-sys 0.18.2
+atk-sys 0.19.0
   License: MIT
   Source:  https://github.com/gtk-rs/gtk3-rs
   Full text: [L-d64f3bb4]
@@ -161,7 +161,7 @@ atomicwrites 0.4.4
   Copyright (c) 2015 Markus Unterwaditzer
   Full text: [L-d64f3bb4]
 
-autocfg 1.5.1
+autocfg 1.5.2
   License: Apache-2.0 OR MIT
   Source:  https://github.com/cuviper/autocfg
   Copyright (c) 2018 Josh Stone
@@ -191,28 +191,10 @@ bit-set 0.11.1
   Copyright (c) 2023 The Rust Project Developers
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-bit-set 0.8.0
-  License: Apache-2.0 OR MIT
-  Source:  https://github.com/contain-rs/bit-set
-  Copyright (c) 2023 The Rust Project Developers
-  Full text: [L-b8ceb1ed] [L-d64f3bb4]
-
 bit-vec 0.10.2
   License: Apache-2.0 OR MIT
   Source:  https://github.com/contain-rs/bit-vec
   Copyright (c) 2023 The Rust Project Developers
-  Full text: [L-b8ceb1ed] [L-d64f3bb4]
-
-bit-vec 0.8.0
-  License: Apache-2.0 OR MIT
-  Source:  https://github.com/contain-rs/bit-vec
-  Copyright (c) 2023 The Rust Project Developers
-  Full text: [L-b8ceb1ed] [L-d64f3bb4]
-
-bitflags 1.3.2
-  License: MIT/Apache-2.0
-  Source:  https://github.com/bitflags/bitflags
-  Copyright (c) 2014 The Rust Project Developers
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
 bitflags 2.13.2
@@ -221,19 +203,13 @@ bitflags 2.13.2
   Copyright (c) 2014 The Rust Project Developers
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-blake3 1.8.7
+blake3 1.8.9
   License: CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception
   Source:  https://github.com/BLAKE3-team/BLAKE3
   Copyright 2019 Jack O'Connor and Samuel Neves
   Full text: [L-a0df7821] [L-a7d049d0] [L-f5b7dd1f]
 
-block-buffer 0.10.4
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/RustCrypto/utils
-  Copyright (c) 2018-2019 The RustCrypto Project Developers
-  Full text: [L-b8ceb1ed] [L-d64f3bb4]
-
-block-buffer 0.12.1
+block-buffer 0.12.3
   License: MIT OR Apache-2.0
   Source:  https://github.com/RustCrypto/utils
   Copyright (c) 2018-2025 The RustCrypto Project Developers
@@ -256,24 +232,18 @@ blocking 1.7.0
   Source:  https://github.com/smol-rs/blocking
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-brotli 9.1.3
+brotli 9.1.6
   License: BSD-3-Clause AND MIT
   Source:  https://github.com/dropbox/rust-brotli
   Copyright (c) 2016 Dropbox, Inc.
   Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors.
   Full text: [L-5213c96a] [L-d64f3bb4]
 
-brotli-decompressor 6.3.2
+brotli-decompressor 6.4.2
   License: BSD-3-Clause/MIT
   Source:  https://github.com/dropbox/rust-brotli-decompressor
   Copyright (c) 2016 Dropbox, Inc.
   Full text: [L-5213c96a]
-
-bs58 0.5.1
-  License: MIT/Apache-2.0
-  Source:  https://github.com/Nullus157/bs58-rs
-  Copyright (c) 2016 The roaring-rs developers.
-  Full text: [L-b8ceb1ed] [L-750260c3]
 
 bstr 1.14.0
   License: MIT OR Apache-2.0
@@ -293,7 +263,7 @@ bytemuck 1.25.2
   Copyright (c) 2019 Daniel "Lokathor" Gee.
   Full text: [L-b8ceb1ed] [L-2c474750] [L-63f312c7]
 
-byteorder 1.5.0
+byteorder 1.5.1
   License: Unlicense OR MIT
   Source:  https://github.com/BurntSushi/byteorder
   Copyright (c) 2015 Andrew Gallant
@@ -311,12 +281,12 @@ bytes 1.12.2
   Copyright (c) 2018 Carl Lerche
   Full text: [L-d64f3bb4]
 
-cairo-rs 0.18.5
+cairo-rs 0.22.11
   License: MIT
   Source:  https://github.com/gtk-rs/gtk-rs-core
   Full text: [L-d64f3bb4]
 
-cairo-sys-rs 0.18.2
+cairo-sys-rs 0.22.9
   License: MIT
   Source:  https://github.com/gtk-rs/gtk-rs-core
   Full text: [L-d64f3bb4]
@@ -326,7 +296,7 @@ camino 1.2.6
   Source:  https://github.com/camino-rs/camino
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-cargo_metadata 0.19.2
+cargo_metadata 0.23.1
   License: MIT
   Source:  https://github.com/oli-obk/cargo_metadata
   Full text: [L-d64f3bb4]
@@ -337,7 +307,7 @@ cargo_toml 1.0.1
   © Kornel Lesiński
   Full text: [L-b7f23d37]
 
-cargo-platform 0.1.9
+cargo-platform 0.3.5
   License: MIT OR Apache-2.0
   Source:  https://github.com/rust-lang/cargo
   Full text: [L-f200dbe3] [L-d64f3bb4]
@@ -373,7 +343,7 @@ cfg_aliases 0.2.2
   Copyright (c) 2020 Katharos Technology
   Full text: [L-750260c3] [L-7b901cf0]
 
-cfg-expr 0.15.8
+cfg-expr 0.20.11
   License: MIT OR Apache-2.0
   Source:  https://github.com/EmbarkStudios/cfg-expr
   Copyright (c) 2019 Embark Studios
@@ -391,7 +361,7 @@ chacha20 0.10.2
   Copyright (c) 2019-2026 The RustCrypto Project Developers
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-chrono 0.4.45
+chrono 0.4.46
   License: MIT OR Apache-2.0
   Source:  https://github.com/chronotope/chrono
   Copyright (c) 2014, Kang Seonghoon.
@@ -415,7 +385,7 @@ color_quant 1.1.0
   Copyright (c) 2016 PistonDevelopers
   Full text: [L-fb278496]
 
-combine 4.6.9
+combine 4.6.10
   License: MIT
   Source:  https://github.com/Marwes/combine
   Copyright (c) 2015 Markus Westerlind
@@ -444,17 +414,12 @@ const-random-macro 0.1.18
   Copyright (c) 2016 Amanieu d'Antras
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-constant_time_eq 0.4.2
-  License: CC0-1.0 OR MIT-0 OR Apache-2.0
-  Source:  https://github.com/cesarb/constant_time_eq
-  Full text: [L-05bf2c00] [L-f5b7dd1f] [L-1e34e7ae]
-
-constant_time_eq 0.6.1
+constant_time_eq 0.6.2
   License: CC0-1.0 OR MIT-0 OR Apache-2.0
   Source:  https://codeberg.org/cesarb/constant_time_eq
   Full text: [L-05bf2c00] [L-f5b7dd1f] [L-1e34e7ae]
 
-cookie 0.18.2
+cookie 0.18.4
   License: MIT OR Apache-2.0
   Source:  https://github.com/SergioBenitez/cookie-rs
   Copyright 2017 Sergio Benitez
@@ -470,12 +435,6 @@ core_maths 0.1.1
   Full text: [L-750260c3]
 
 core-foundation 0.10.1
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/servo/core-foundation-rs
-  Copyright (c) 2012-2013 Mozilla Foundation
-  Full text: [L-b8ceb1ed] [L-d64f3bb4]
-
-core-foundation 0.9.4
   License: MIT OR Apache-2.0
   Source:  https://github.com/servo/core-foundation-rs
   Copyright (c) 2012-2013 Mozilla Foundation
@@ -505,13 +464,7 @@ cpubits 0.1.1
   Copyright (c) 2023-2026 The RustCrypto Project Developers
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-cpufeatures 0.2.17
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/RustCrypto/utils
-  Copyright (c) 2020-2025 The RustCrypto Project Developers
-  Full text: [L-b8ceb1ed] [L-d64f3bb4]
-
-cpufeatures 0.3.1
+cpufeatures 0.3.2
   License: MIT OR Apache-2.0
   Source:  https://github.com/RustCrypto/utils
   Copyright (c) 2020-2026 The RustCrypto Project Developers
@@ -529,7 +482,7 @@ crc-catalog 2.5.0
   Copyright (c) Akhil Velagapudi <akhilvelagapudi@gmail.com>
   Full text: [L-750260c3]
 
-crc32fast 1.5.5
+crc32fast 1.5.6
   License: MIT OR Apache-2.0
   Source:  https://github.com/srijs/rust-crc32fast
   Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors
@@ -579,22 +532,11 @@ crunchy 0.2.4
   Copyright 2017-2023 Eira Fransham.
   Full text: [L-fb278496]
 
-crypto-common 0.1.6
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/RustCrypto/traits
-  Copyright (c) 2021 RustCrypto Developers
-  Full text: [L-b8ceb1ed] [L-d64f3bb4]
-
 crypto-common 0.2.2
   License: MIT OR Apache-2.0
   Source:  https://github.com/RustCrypto/traits
   Copyright (c) 2021-2026 RustCrypto Developers
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
-
-cssparser 0.37.0
-  License: MPL-2.0
-  Source:  https://github.com/servo/rust-cssparser
-  Full text: [L-a0184dbd]
 
 cssparser 0.38.0
   License: MPL-2.0
@@ -606,12 +548,12 @@ cssparser-macros 0.7.1
   Source:  https://github.com/servo/rust-cssparser
   Full text: [L-a0184dbd]
 
-ctor 1.0.14
+ctor 1.0.15
   License: Apache-2.0 OR MIT
   Source:  https://github.com/mmastrac/linktime
   Full text: [L-ee9409fe] [L-d64f3bb4]
 
-ctutils 0.4.8
+ctutils 0.4.9
   License: Apache-2.0 OR MIT
   Source:  https://github.com/RustCrypto/utils
   Copyright (c) 2025-2026 The RustCrypto Project Developers
@@ -660,12 +602,6 @@ derive_more-impl 2.1.1
   Source:  https://github.com/JelteF/derive_more
   Copyright (c) 2016 Jelte Fennema
   Full text: [L-fb278496]
-
-digest 0.10.7
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/RustCrypto/traits
-  Copyright (c) 2017 Artyom Pavlov
-  Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
 digest 0.11.3
   License: MIT OR Apache-2.0
@@ -721,13 +657,7 @@ document-features 0.2.12
   Copyright (c) 2020 Olivier Goffart <ogoffart@sixtyfps.io>
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-dom_query 0.28.0
-  License: MIT
-  Source:  https://github.com/niklak/dom_query
-  Copyright (c) 2023 Mykola Humanov
-  Full text: [L-8bc5b987]
-
-dom_query 0.29.0
+dom_query 0.30.0
   License: MIT
   Source:  https://github.com/niklak/dom_query
   Copyright (c) 2023 Mykola Humanov
@@ -815,7 +745,7 @@ equivalent 1.0.3
   Copyright (c) 2016--2023
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-erased-serde 0.4.11
+erased-serde 0.4.12
   License: MIT OR Apache-2.0
   Source:  https://github.com/dtolnay/erased-serde
   Full text: [L-05bf2c00] [L-d64f3bb4]
@@ -857,7 +787,7 @@ fdeflate 0.3.7
   Source:  https://github.com/image-rs/fdeflate
   Full text: [L-05bf2c00] [L-750260c3]
 
-field-offset 0.3.6
+field-offset 0.3.7
   License: MIT OR Apache-2.0
   Source:  https://github.com/Diggsey/rust-field-offset
   Copyright (c) 2016-2021 Diggory Blake, and other contributors.
@@ -876,7 +806,7 @@ filetime 0.2.30
   Copyright (c) 2014 Alex Crichton
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-find-msvc-tools 0.1.15
+find-msvc-tools 0.1.18
   License: MIT OR Apache-2.0
   Source:  https://github.com/rust-lang/cc-rs
   Copyright (c) 2014 Alex Crichton
@@ -935,7 +865,7 @@ foreign-types-shared 0.3.1
   Copyright (c) 2017 The foreign-types Developers
   Full text: [L-ee9409fe] [L-d64f3bb4]
 
-form_urlencoded 1.2.2
+form_urlencoded 1.2.3
   License: MIT OR Apache-2.0
   Source:  https://github.com/servo/rust-url
   Copyright (c) 2013-2016 The rust-url developers
@@ -975,7 +905,7 @@ futures-io 0.3.34
   Copyright (c) 2017 The Tokio Authors
   Full text: [L-a0df7821] [L-d64f3bb4]
 
-futures-lite 2.6.1
+futures-lite 2.7.0
   License: Apache-2.0 OR MIT
   Source:  https://github.com/smol-rs/futures-lite
   Copyright (c) 2016 Alex Crichton
@@ -1010,37 +940,37 @@ futures-util 0.3.34
   Copyright (c) 2017 The Tokio Authors
   Full text: [L-a0df7821] [L-d64f3bb4]
 
-gdk 0.18.2
+gdk 0.19.0
   License: MIT
   Source:  https://github.com/gtk-rs/gtk3-rs
   Full text: [L-d64f3bb4]
 
-gdk-pixbuf 0.18.5
+gdk-pixbuf 0.22.11
   License: MIT
   Source:  https://github.com/gtk-rs/gtk-rs-core
   Full text: [L-d64f3bb4]
 
-gdk-pixbuf-sys 0.18.0
+gdk-pixbuf-sys 0.22.9
   License: MIT
   Source:  https://github.com/gtk-rs/gtk-rs-core
   Full text: [L-d64f3bb4]
 
-gdk-sys 0.18.2
+gdk-sys 0.19.0
   License: MIT
   Source:  https://github.com/gtk-rs/gtk3-rs
   Full text: [L-d64f3bb4]
 
-gdkwayland-sys 0.18.2
+gdkwayland-sys 0.19.0
   License: MIT
   Source:  https://github.com/gtk-rs/gtk3-rs
   Full text: [L-d64f3bb4]
 
-gdkx11 0.18.2
+gdkx11 0.19.0
   License: MIT
   Source:  https://github.com/gtk-rs/gtk3-rs
   Full text: [L-d64f3bb4]
 
-gdkx11-sys 0.18.2
+gdkx11-sys 0.19.0
   License: MIT
   Source:  https://github.com/gtk-rs/gtk3-rs
   Full text: [L-d64f3bb4]
@@ -1065,7 +995,7 @@ getrandom 0.3.4
   Copyright (c) 2014 The Rust Project Developers
   Full text: [L-636f7b10] [L-d64f3bb4]
 
-getrandom 0.4.3
+getrandom 0.4.4
   License: MIT OR Apache-2.0
   Source:  https://github.com/rust-random/getrandom
   Copyright (c) 2018-2026 The rust-random Project Developers
@@ -1078,27 +1008,27 @@ gif 0.14.2
   Copyright (c) 2015 nwin
   Full text: [L-b8ceb1ed] [L-fb278496]
 
-gio 0.18.4
+gio 0.22.11
   License: MIT
   Source:  https://github.com/gtk-rs/gtk-rs-core
   Full text: [L-d64f3bb4]
 
-gio-sys 0.18.1
+gio-sys 0.22.11
   License: MIT
   Source:  https://github.com/gtk-rs/gtk-rs-core
   Full text: [L-d64f3bb4]
 
-glib 0.18.5
+glib 0.22.11
   License: MIT
   Source:  https://github.com/gtk-rs/gtk-rs-core
   Full text: [L-d64f3bb4]
 
-glib-macros 0.18.5
+glib-macros 0.22.11
   License: MIT
   Source:  https://github.com/gtk-rs/gtk-rs-core
   Full text: [L-d64f3bb4]
 
-glib-sys 0.18.1
+glib-sys 0.22.11
   License: MIT
   Source:  https://github.com/gtk-rs/gtk-rs-core
   Full text: [L-d64f3bb4]
@@ -1109,28 +1039,28 @@ glob 0.3.4
   Copyright (c) 2014 The Rust Project Developers
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-globset 0.4.21
+globset 0.4.22
   License: Unlicense OR MIT
   Source:  https://github.com/BurntSushi/ripgrep/tree/master/crates/globset
   Copyright (c) 2015 Andrew Gallant
   Full text: [L-c624b393] [L-fb278496] [L-e758eec4]
 
-gobject-sys 0.18.0
+gobject-sys 0.22.9
   License: MIT
   Source:  https://github.com/gtk-rs/gtk-rs-core
   Full text: [L-d64f3bb4]
 
-gtk 0.18.2
+gtk 0.19.0
   License: MIT
   Source:  https://github.com/gtk-rs/gtk3-rs
   Full text: [L-d64f3bb4]
 
-gtk-sys 0.18.2
+gtk-sys 0.19.0
   License: MIT
   Source:  https://github.com/gtk-rs/gtk3-rs
   Full text: [L-d64f3bb4]
 
-gtk3-macros 0.18.2
+gtk3-macros 0.19.0
   License: MIT
   Source:  https://github.com/gtk-rs/gtk3-rs
   Full text: [L-d64f3bb4]
@@ -1153,7 +1083,7 @@ hashbrown 0.16.1
   Copyright (c) 2016 Amanieu d'Antras
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-hashbrown 0.17.1
+hashbrown 0.17.2
   License: MIT OR Apache-2.0
   Source:  https://github.com/rust-lang/hashbrown
   Copyright (c) 2016 Amanieu d'Antras
@@ -1163,12 +1093,6 @@ hashlink 0.11.1
   License: MIT OR Apache-2.0
   Source:  https://github.com/djc/hashlink
   Full text: [L-b8ceb1ed] [L-29f1c2fc]
-
-heck 0.4.1
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/withoutboats/heck
-  Copyright (c) 2015 The Rust Project Developers
-  Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
 heck 0.5.0
   License: MIT OR Apache-2.0
@@ -1201,19 +1125,13 @@ hmac 0.13.0
   Copyright (c) 2017 Artyom Pavlov
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-html5ever 0.39.0
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/servo/html5ever
-  Copyright (c) 2014 The html5ever Project Developers
-  Full text: [L-b8ceb1ed] [L-d64f3bb4]
-
 html5ever 0.40.1
   License: MIT OR Apache-2.0
   Source:  https://github.com/servo/html5ever
   Copyright (c) 2014 The html5ever Project Developers
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-http 1.5.0
+http 1.6.0
   License: MIT OR Apache-2.0
   Source:  https://github.com/hyperium/http
   Copyright 2017 http-rs authors
@@ -1232,7 +1150,7 @@ http-body-util 0.1.5
   Copyright (c) 2019-2026 Sean McArthur & Hyper Contributors
   Full text: [L-d64f3bb4]
 
-http-range 0.1.6
+http-range 0.1.7
   License: MIT
   Source:  https://github.com/bancek/rust-http-range
   Copyright (c) 2016 Luka Zakrajšek
@@ -1244,26 +1162,26 @@ httparse 1.10.1
   Copyright (c) 2015-2025 Sean McArthur
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-hybrid-array 0.4.15
+hybrid-array 0.4.16
   License: MIT OR Apache-2.0
   Source:  https://github.com/RustCrypto/hybrid-array
   Copyright (c) 2022-2026 The RustCrypto Project Developers
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-hyper 1.12.0
+hyper 1.13.1
   License: MIT
   Source:  https://github.com/hyperium/hyper
   Copyright (c) 2014-2026 Sean McArthur
   Full text: [L-d64f3bb4]
 
-hyper-rustls 0.27.10
+hyper-rustls 0.27.11
   License: Apache-2.0 OR ISC OR MIT
   Source:  https://github.com/rustls/hyper-rustls
   Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>
   Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
   Full text: [L-b8ceb1ed] [L-19eaa475] [L-d64f3bb4]
 
-hyper-util 0.1.21
+hyper-util 0.1.22
   License: MIT
   Source:  https://github.com/hyperium/hyper-util
   Copyright (c) 2023-2025 Sean McArthur
@@ -1353,7 +1271,7 @@ image 0.25.10
   Source:  https://github.com/image-rs/image
   Full text: [L-05bf2c00] [L-750260c3]
 
-image-webp 0.2.4
+image-webp 0.2.5
   License: MIT OR Apache-2.0
   Source:  https://github.com/image-rs/image-webp
   Full text: [L-05bf2c00] [L-750260c3]
@@ -1364,7 +1282,7 @@ indexmap 1.9.3
   Copyright (c) 2016--2017
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-indexmap 2.14.2
+indexmap 2.15.0
   License: Apache-2.0 OR MIT
   Source:  https://github.com/indexmap-rs/indexmap
   Copyright (c) 2016--2017
@@ -1395,7 +1313,7 @@ inout 0.2.6
   Copyright (c) 2022 Artyom Pavlov
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-ipnet 2.12.2
+ipnet 2.12.3
   License: MIT OR Apache-2.0
   Source:  https://github.com/krisprice/ipnet
   Copyright 2017 Juniper Networks, Inc.
@@ -1418,74 +1336,32 @@ itoa 1.0.19
   Source:  https://github.com/dtolnay/itoa
   Full text: [L-05bf2c00] [L-d64f3bb4]
 
-javascriptcore-rs 1.1.2
+javascriptcore-rs 2.1.0
   License: MIT
   Source:  https://github.com/tauri-apps/javascriptcore-rs
   Copyright (c) 2013-2021, The Gtk-rs Project Developers.
   Copyright (c) 2021, Tauri Programme within The Commons Conservancy.
   Full text: [L-fb278496]
 
-javascriptcore-rs-sys 1.1.1
+javascriptcore-rs-sys 2.1.0
   License: MIT
   Source:  https://github.com/tauri-apps/javascriptcore-rs
   Copyright (c) 2013-2017, The Gtk-rs Project Developers.
   Full text: [L-fb278496]
 
-jiff 0.2.46
+jiff 1.1.1
   License: Unlicense OR MIT
   Source:  https://github.com/BurntSushi/jiff
   Copyright (c) 2015 Andrew Gallant
   Full text: [L-c624b393] [L-fb278496] [L-e758eec4]
 
-jiff 1.0.1
+jiff-core 1.1.1
   License: Unlicense OR MIT
   Source:  https://github.com/BurntSushi/jiff
   Copyright (c) 2015 Andrew Gallant
   Full text: [L-c624b393] [L-fb278496] [L-e758eec4]
 
-jiff-core 0.1.8
-  License: Unlicense OR MIT
-  Source:  https://github.com/BurntSushi/jiff
-  Copyright (c) 2015 Andrew Gallant
-  Full text: [L-c624b393] [L-fb278496] [L-e758eec4]
-
-jiff-core 1.0.1
-  License: Unlicense OR MIT
-  Source:  https://github.com/BurntSushi/jiff
-  Copyright (c) 2015 Andrew Gallant
-  Full text: [L-c624b393] [L-fb278496] [L-e758eec4]
-
-jiff-static 0.2.46
-  License: Unlicense OR MIT
-  Source:  https://github.com/BurntSushi/jiff
-  Copyright (c) 2015 Andrew Gallant
-  Full text: [L-c624b393] [L-fb278496] [L-e758eec4]
-
-jiff-static 1.0.1
-  License: Unlicense OR MIT
-  Source:  https://github.com/BurntSushi/jiff
-  Copyright (c) 2015 Andrew Gallant
-  Full text: [L-c624b393] [L-fb278496] [L-e758eec4]
-
-jiff-tzdb 0.1.10
-  License: Unlicense OR MIT
-  Source:  https://github.com/BurntSushi/jiff
-  Copyright (c) 2015 Andrew Gallant
-  Full text: [L-c624b393] [L-fb278496] [L-e758eec4]
-
-jiff-tzdb 1.0.0
-  License: Unlicense OR MIT
-  Source:  https://github.com/BurntSushi/jiff
-  Copyright (c) 2015 Andrew Gallant
-  Full text: [L-c624b393] [L-fb278496] [L-e758eec4]
-
-jiff-tzdb-platform 0.1.3
-  License: Unlicense OR MIT
-  Source:  https://github.com/BurntSushi/jiff
-  Copyright (c) 2015 Andrew Gallant
-  Full text: [L-c624b393] [L-fb278496] [L-e758eec4]
-
-jiff-tzdb-platform 1.0.0
+jiff-static 1.1.1
   License: Unlicense OR MIT
   Source:  https://github.com/BurntSushi/jiff
   Copyright (c) 2015 Andrew Gallant
@@ -1497,13 +1373,13 @@ jni 0.21.1
   Copyright (c) 2016 Prevoty, Inc. and jni-rs contributors
   Full text: [L-b8ceb1ed] [L-fb278496]
 
-jni 0.22.4
+jni 0.22.5
   License: MIT OR Apache-2.0
   Source:  https://github.com/jni-rs/jni-rs
   Copyright (c) jni team
   Full text: [L-750260c3]
 
-jni-macros 0.22.4
+jni-macros 0.22.5
   License: MIT OR Apache-2.0
   Source:  https://github.com/jni-rs/jni-rs
   Full text: [L-750260c3]
@@ -1532,13 +1408,13 @@ js-sys 0.3.107
   Copyright (c) 2014 Alex Crichton
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-json-patch 4.2.0
+json-patch 5.0.0
   License: MIT/Apache-2.0
   Source:  https://github.com/idubrov/json-patch
   Copyright (c) 2017 Ivan Dubrov
   Full text: [L-ee9409fe] [L-750260c3]
 
-jsonptr 0.7.1
+jsonptr 0.8.2
   License: MIT OR Apache-2.0
   Source:  https://github.com/chanced/jsonptr
   Copyright 2024 Chance Dinkins
@@ -1583,13 +1459,13 @@ kqueue-sys 1.1.2
   Copyright (c) 2016 William Orr <will@worrbase.com>
   Full text: [L-d64f3bb4]
 
-libappindicator 0.9.0
+libappindicator 0.10.0
   License: Apache-2.0 OR MIT
   Copyright (c) 2017-2021 qDot
   Copyright (c) 2021 Tauri Apps Contributors
   Full text: [L-b8ceb1ed] [L-750260c3]
 
-libappindicator-sys 0.9.0
+libappindicator-sys 0.10.0
   License: Apache-2.0 OR MIT
   Full text: [L-750260c3]
 
@@ -1606,7 +1482,7 @@ libdbus-sys 0.2.7
   Copyright (c) 2014-2018 David Henningsson <diwic@ubuntu.com> and other contributors
   Full text: [L-5eda687a] [L-d64f3bb4]
 
-libloading 0.7.4
+libloading 0.9.1
   License: ISC
   Source:  https://github.com/nagisa/rust_libloading/
   Copyright © 2015, Simonas Kazlauskas
@@ -1637,7 +1513,7 @@ libsqlite3-sys 0.40.0
   Copyright (c) 2014 The rusqlite developers
   Full text: [L-d64f3bb4]
 
-link-section 0.19.4
+link-section 0.19.5
   License: Apache-2.0 OR MIT
   Source:  https://github.com/mmastrac/linktime
   Full text: [L-ee9409fe] [L-d64f3bb4]
@@ -1676,12 +1552,6 @@ log 0.4.35
   Copyright (c) 2014 The Rust Project Developers
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-markup5ever 0.39.0
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/servo/html5ever
-  Copyright (c) 2014 The html5ever Project Developers
-  Full text: [L-b8ceb1ed] [L-d64f3bb4]
-
 markup5ever 0.40.0
   License: MIT OR Apache-2.0
   Source:  https://github.com/servo/html5ever
@@ -1697,7 +1567,7 @@ md-5 0.11.0
   Copyright (c) 2006-2009 Graydon Hoare
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-memchr 2.8.3
+memchr 2.8.4
   License: Unlicense OR MIT
   Source:  https://github.com/BurntSushi/memchr
   Copyright (c) 2015 Andrew Gallant
@@ -1723,13 +1593,13 @@ mime 0.3.18
   Copyright (c) 2014 Sean McArthur
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-minisign-verify 0.3.0
+minisign-verify 0.3.2
   License: MIT
   Source:  https://github.com/jedisct1/rust-minisign-verify
-  Copyright (c) 2019-2025 Frank Denis
+  Copyright (c) 2019-2026 Frank Denis
   Copyright (c) 2006-2009 Graydon Hoare
   Copyright (c) 2009-2013 Mozilla Foundation
-  Full text: [L-087ecc07]
+  Full text: [L-f5604709]
 
 miniz_oxide 0.8.9
   License: MIT OR Zlib OR Apache-2.0
@@ -1751,7 +1621,7 @@ miniz_oxide 0.9.1
   Copyright (c) 2020 Frommi
   Full text: [L-750260c3] [L-05bf2c00] [L-750260c3] [L-63f312c7]
 
-mio 1.2.5
+mio 1.2.6
   License: MIT
   Source:  https://github.com/tokio-rs/mio
   Copyright (c) 2014 Carl Lerche and other MIO contributors
@@ -1764,7 +1634,7 @@ moxcms 0.8.1
   Copyright (c) Radzivon Bartoshyk. All rights reserved.
   Full text: [L-a0df7821] [L-ac8f56f3]
 
-muda 0.20.0
+muda 0.22.3
   License: Apache-2.0 OR MIT
   Source:  https://github.com/tauri-apps/muda
   Copyright (c) 2022-2022 Tauri Programme within The Commons Conservancy
@@ -1819,7 +1689,7 @@ notify-types 2.3.1
   Copyright (c) 2023 Notify Contributors
   Full text: [L-a0df7821] [L-d64f3bb4]
 
-noyalib 0.0.5
+noyalib 0.0.65
   License: MIT OR Apache-2.0
   Source:  https://github.com/sebastienrousseau/noyalib
   Copyright 2026 Sebastien Rousseau
@@ -1979,6 +1849,11 @@ objc2-ui-kit 0.3.2
   Source:  https://github.com/madsmtm/objc2
   Full text: [L-750260c3]
 
+objc2-uniform-type-identifiers 0.3.2
+  License: Zlib OR Apache-2.0 OR MIT
+  Source:  https://github.com/madsmtm/objc2
+  Full text: [L-750260c3]
+
 objc2-user-notifications 0.3.2
   License: Zlib OR Apache-2.0 OR MIT
   Source:  https://github.com/madsmtm/objc2
@@ -2028,12 +1903,12 @@ osakit 0.3.1
   Copyright (c) 2024 Marat Dulin
   Full text: [L-05bf2c00] [L-d64f3bb4]
 
-pango 0.18.3
+pango 0.22.9
   License: MIT
   Source:  https://github.com/gtk-rs/gtk-rs-core
   Full text: [L-d64f3bb4]
 
-pango-sys 0.18.0
+pango-sys 0.22.11
   License: MIT
   Source:  https://github.com/gtk-rs/gtk-rs-core
   Full text: [L-d64f3bb4]
@@ -2062,19 +1937,7 @@ percent-encoding 2.3.2
   Copyright (c) 2013-2025 The rust-url developers
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-phf 0.13.1
-  License: MIT
-  Source:  https://github.com/rust-phf/rust-phf
-  Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
-  Full text: [L-fb278496]
-
 phf 0.14.0
-  License: MIT
-  Source:  https://github.com/rust-phf/rust-phf
-  Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
-  Full text: [L-fb278496]
-
-phf_codegen 0.13.1
   License: MIT
   Source:  https://github.com/rust-phf/rust-phf
   Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
@@ -2086,19 +1949,7 @@ phf_codegen 0.14.0
   Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
   Full text: [L-fb278496]
 
-phf_generator 0.13.1
-  License: MIT
-  Source:  https://github.com/rust-phf/rust-phf
-  Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
-  Full text: [L-fb278496]
-
 phf_generator 0.14.0
-  License: MIT
-  Source:  https://github.com/rust-phf/rust-phf
-  Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
-  Full text: [L-fb278496]
-
-phf_macros 0.13.1
   License: MIT
   Source:  https://github.com/rust-phf/rust-phf
   Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
@@ -2110,19 +1961,13 @@ phf_macros 0.14.0
   Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
   Full text: [L-fb278496]
 
-phf_shared 0.13.1
-  License: MIT
-  Source:  https://github.com/rust-phf/rust-phf
-  Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
-  Full text: [L-fb278496]
-
 phf_shared 0.14.0
   License: MIT
   Source:  https://github.com/rust-phf/rust-phf
   Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
   Full text: [L-fb278496]
 
-pin-project-lite 0.2.18
+pin-project-lite 0.2.19
   License: Apache-2.0 OR MIT
   Source:  https://github.com/taiki-e/pin-project-lite
   Full text: [L-05bf2c00] [L-d64f3bb4]
@@ -2150,7 +1995,7 @@ png 0.18.1
   Copyright (c) 2015 nwin
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-polling 3.11.0
+polling 3.12.0
   License: Apache-2.0 OR MIT
   Source:  https://github.com/smol-rs/polling
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
@@ -2184,34 +2029,10 @@ precomputed-hash 0.1.1
   Copyright (c) 2017 Emilio Cobos Álvarez
   Full text: [L-750260c3]
 
-proc-macro-crate 1.3.1
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/bkchr/proc-macro-crate
-  Full text: [L-f200dbe3] [L-d64f3bb4]
-
-proc-macro-crate 2.0.2
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/bkchr/proc-macro-crate
-  Full text: [L-f200dbe3] [L-d64f3bb4]
-
 proc-macro-crate 3.5.0
   License: MIT OR Apache-2.0
   Source:  https://github.com/bkchr/proc-macro-crate
   Full text: [L-f200dbe3] [L-d64f3bb4]
-
-proc-macro-error 1.0.4
-  License: MIT OR Apache-2.0
-  Source:  https://gitlab.com/CreepySkeleton/proc-macro-error
-  Copyright 2019-2020 CreepySkeleton <creepy-skeleton@yandex.ru>
-  Copyright (c) 2019-2020 CreepySkeleton
-  Full text: [L-a0df7821] [L-750260c3]
-
-proc-macro-error-attr 1.0.4
-  License: MIT OR Apache-2.0
-  Source:  https://gitlab.com/CreepySkeleton/proc-macro-error
-  Copyright 2019-2020 CreepySkeleton <creepy-skeleton@yandex.ru>
-  Copyright (c) 2019-2020 CreepySkeleton
-  Full text: [L-a0df7821] [L-750260c3]
 
 proc-macro2 1.0.107
   License: MIT OR Apache-2.0
@@ -2247,12 +2068,12 @@ r-efi 5.3.0
   Source:  https://github.com/r-efi/r-efi
   Full text: [L-750260c3]
 
-r-efi 6.0.0
+r-efi 7.2.0
   License: MIT OR Apache-2.0 OR LGPL-2.1-or-later
   Source:  https://github.com/r-efi/r-efi
   Full text: [L-750260c3]
 
-rand 0.10.4
+rand 0.10.5
   License: MIT OR Apache-2.0
   Source:  https://github.com/rust-random/rand
   Copyright 2018 Developers of the Rand project
@@ -2296,16 +2117,6 @@ redox_users 0.5.3
   Copyright (c) 2017 Jose Narvaez
   Full text: [L-fb278496]
 
-ref-cast 1.0.27
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/dtolnay/ref-cast
-  Full text: [L-05bf2c00] [L-d64f3bb4]
-
-ref-cast-impl 1.0.27
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/dtolnay/ref-cast
-  Full text: [L-05bf2c00] [L-d64f3bb4]
-
 regex 1.13.2
   License: MIT OR Apache-2.0
   Source:  https://github.com/rust-lang/regex
@@ -2331,7 +2142,7 @@ reqwest 0.13.5
   Copyright (c) 2016-2026 Sean McArthur
   Full text: [L-a0df7821] [L-d64f3bb4]
 
-rfd 0.17.2
+rfd 0.18.0
   License: MIT
   Source:  https://github.com/PolyMeilex/rfd
   Copyright (c) 2022 Bartłomiej Maryńczak
@@ -2363,7 +2174,7 @@ rustc_version 0.4.1
   Copyright (c) 2016 The Rust Project Developers
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-rustc-hash 2.1.3
+rustc-hash 2.1.5
   License: Apache-2.0 OR MIT
   Source:  https://github.com/rust-lang/rustc-hash
   Full text: [L-05bf2c00] [L-d64f3bb4]
@@ -2378,7 +2189,7 @@ rustix 1.1.6
   Source:  https://github.com/bytecodealliance/rustix
   Full text: [L-b8ceb1ed] [L-a92604bf] [L-d64f3bb4]
 
-rustls 0.23.46
+rustls 0.23.49
   License: Apache-2.0 OR ISC OR MIT
   Source:  https://github.com/rustls/rustls
   Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>
@@ -2421,31 +2232,24 @@ rustversion 1.0.23
   Source:  https://github.com/dtolnay/rustversion
   Full text: [L-05bf2c00] [L-d64f3bb4]
 
+ryu 1.0.23
+  License: Apache-2.0 OR BSL-1.0
+  Source:  https://github.com/dtolnay/ryu
+  Full text: [L-05bf2c00] [L-db41cb84]
+
 same-file 1.0.6
   License: Unlicense/MIT
   Source:  https://github.com/BurntSushi/same-file
   Copyright (c) 2017 Andrew Gallant
   Full text: [L-c624b393] [L-fb278496] [L-e758eec4]
 
-schannel 0.1.30
+schannel 0.1.31
   License: MIT
   Source:  https://github.com/steffengy/schannel-rs
   Copyright (c) 2015 steffengy
-  Full text: [L-d64f3bb4]
+  Full text: [L-40e4a0be]
 
 schemars 0.8.22
-  License: MIT
-  Source:  https://github.com/GREsau/schemars
-  Copyright (c) 2019 Graham Esau
-  Full text: [L-750260c3]
-
-schemars 0.9.0
-  License: MIT
-  Source:  https://github.com/GREsau/schemars
-  Copyright (c) 2019 Graham Esau
-  Full text: [L-750260c3]
-
-schemars 1.2.3
   License: MIT
   Source:  https://github.com/GREsau/schemars
   Copyright (c) 2019 Graham Esau
@@ -2481,12 +2285,6 @@ security-framework-sys 2.17.0
   Copyright (c) 2015 Steven Fackler
   Full text: [L-b8ceb1ed] [L-fb278496]
 
-selectors 0.38.0
-  License: MPL-2.0
-  Source:  https://github.com/servo/stylo
-  Copyright (c) The Servo Project Developers
-  Full text: [L-a0184dbd]
-
 selectors 0.41.0
   License: MPL-2.0
   Source:  https://github.com/servo/stylo
@@ -2498,17 +2296,17 @@ semver 1.0.28
   Source:  https://github.com/dtolnay/semver
   Full text: [L-05bf2c00] [L-d64f3bb4]
 
-serde 1.0.229
+serde 1.0.230
   License: MIT OR Apache-2.0
   Source:  https://github.com/serde-rs/serde
   Full text: [L-05bf2c00] [L-d64f3bb4]
 
-serde_core 1.0.229
+serde_core 1.0.230
   License: MIT OR Apache-2.0
   Source:  https://github.com/serde-rs/serde
   Full text: [L-05bf2c00] [L-d64f3bb4]
 
-serde_derive 1.0.229
+serde_derive 1.0.230
   License: MIT OR Apache-2.0
   Source:  https://github.com/serde-rs/serde
   Full text: [L-05bf2c00] [L-d64f3bb4]
@@ -2518,7 +2316,12 @@ serde_derive_internals 0.29.1
   Source:  https://github.com/serde-rs/serde
   Full text: [L-05bf2c00] [L-d64f3bb4]
 
-serde_json 1.0.154
+serde_ignored 0.1.14
+  License: MIT OR Apache-2.0
+  Source:  https://github.com/dtolnay/serde-ignored
+  Full text: [L-05bf2c00] [L-d64f3bb4]
+
+serde_json 1.0.157
   License: MIT OR Apache-2.0
   Source:  https://github.com/serde-rs/json
   Full text: [L-05bf2c00] [L-d64f3bb4]
@@ -2527,12 +2330,6 @@ serde_repr 0.1.21
   License: MIT OR Apache-2.0
   Source:  https://github.com/dtolnay/serde-repr
   Full text: [L-05bf2c00] [L-d64f3bb4]
-
-serde_spanned 0.6.9
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/toml-rs/toml
-  Copyright (c) Individual contributors
-  Full text: [L-ee9409fe] [L-d64f3bb4]
 
 serde_spanned 1.1.3
   License: MIT OR Apache-2.0
@@ -2552,11 +2349,6 @@ serde_with_macros 3.25.0
   Copyright (c) 2015
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-serde_yml 0.0.13
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/sebastienrousseau/serde_yml
-  Full text: [L-05bf2c00] [L-d64f3bb4]
-
 serde-untagged 0.1.9
   License: MIT OR Apache-2.0
   Source:  https://github.com/dtolnay/serde-untagged
@@ -2573,11 +2365,6 @@ serialize-to-javascript-impl 0.1.2
   Source:  https://github.com/chippers/serialize-to-javascript
   Copyright (c) 2021 Chip Reed
   Full text: [L-b8ceb1ed] [L-750260c3]
-
-servo_arc 0.4.3
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/servo/stylo
-  Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
 servo_arc 0.5.0
   License: MIT OR Apache-2.0
@@ -2601,15 +2388,7 @@ sha1_smol 1.0.1
   Copyright (c) 2009-2013 Mozilla Foundation
   Full text: [L-60b5c32c]
 
-sha2 0.10.9
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/RustCrypto/hashes
-  Copyright (c) 2006-2009 Graydon Hoare
-  Copyright (c) 2009-2013 Mozilla Foundation
-  Copyright (c) 2016 Artyom Pavlov
-  Full text: [L-b8ceb1ed] [L-d64f3bb4]
-
-sha2 0.11.1
+sha2 0.11.3
   License: MIT OR Apache-2.0
   Source:  https://github.com/RustCrypto/hashes
   Copyright (c) 2016-2026 The RustCrypto Project Developers
@@ -2626,15 +2405,16 @@ shlex 2.0.1
   Full text: [L-9f0c0b09] [L-fb278496]
 
 shrink 0.1.0
+  License: AGPL-3.0-or-later
   Full text: see the source listed above
 
-signal-hook-registry 1.4.8
+signal-hook-registry 1.4.9
   License: MIT OR Apache-2.0
   Source:  https://github.com/vorner/signal-hook
   Copyright (c) 2017 tokio-jsonrpc developers
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-simd_cesu8 1.2.0
+simd_cesu8 1.2.1
   License: Apache-2.0 OR MIT
   Source:  https://github.com/seancroach/simd_cesu8
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
@@ -2675,25 +2455,19 @@ smallvec 1.16.6
   Copyright (c) 2018 The Servo Project Developers
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-socket2 0.6.5
+socket2 0.6.7
   License: MIT OR Apache-2.0
   Source:  https://github.com/rust-lang/socket2
   Copyright (c) 2014 Alex Crichton
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-softbuffer 0.4.8
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/rust-windowing/softbuffer
-  Copyright 2022 Kirill Chibisov
-  Full text: [L-5eda687a] [L-d64f3bb4]
-
-soup3 0.5.0
+soup3 0.9.0
   License: MIT
   Source:  https://gitlab.gnome.org/World/Rust/soup3-rs
   Copyright (c) 2013-2017, The Gtk-rs Project Developers.
   Full text: [L-fb278496]
 
-soup3-sys 0.5.0
+soup3-sys 0.9.0
   License: MIT
   Source:  https://gitlab.gnome.org/World/Rust/soup3-rs
   Copyright (c) 2013-2017, The Gtk-rs Project Developers.
@@ -2765,19 +2539,7 @@ string_cache 0.11.0
   Copyright (c) 2012-2013 Mozilla Foundation
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-string_cache 0.9.0
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/servo/string-cache
-  Copyright (c) 2012-2013 Mozilla Foundation
-  Full text: [L-b8ceb1ed] [L-d64f3bb4]
-
 string_cache_codegen 0.11.2
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/servo/string-cache
-  Copyright (c) 2012-2013 Mozilla Foundation
-  Full text: [L-b8ceb1ed] [L-d64f3bb4]
-
-string_cache_codegen 0.6.1
   License: MIT OR Apache-2.0
   Source:  https://github.com/servo/string-cache
   Copyright (c) 2012-2013 Mozilla Foundation
@@ -2811,11 +2573,6 @@ swift-rs 1.0.9
   Copyright (c) 2023 The swift-rs Developers
   Full text: [L-5eda687a] [L-d64f3bb4]
 
-syn 1.0.109
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/dtolnay/syn
-  Full text: [L-b8ceb1ed] [L-d64f3bb4]
-
 syn 2.0.119
   License: MIT OR Apache-2.0
   Source:  https://github.com/dtolnay/syn
@@ -2826,7 +2583,7 @@ syn 3.0.10
   Source:  https://github.com/dtolnay/syn
   Full text: [L-05bf2c00] [L-d64f3bb4]
 
-sync_wrapper 1.0.2
+sync_wrapper 1.0.3
   License: Apache-2.0
   Source:  https://github.com/Actyx/sync_wrapper
   Full text: [L-05bf2c00]
@@ -2837,7 +2594,7 @@ synstructure 0.14.0
   Copyright 2016 Nika Layzell
   Full text: [L-d64f3bb4]
 
-system-configuration 0.7.0
+system-configuration 0.8.0
   License: MIT OR Apache-2.0
   Source:  https://github.com/mullvad/system-configuration-rs
   Copyright (c) 2024 Mullvad VPN AB
@@ -2849,12 +2606,17 @@ system-configuration-sys 0.6.0
   Copyright (c) 2024 Mullvad VPN AB
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-system-deps 6.2.2
+system-deps 7.0.8
   License: MIT OR Apache-2.0
   Source:  https://github.com/gdesmott/system-deps
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-tao 0.37.3
+system-deps 9.0.1
+  License: MIT OR Apache-2.0
+  Source:  https://github.com/gdesmott/system-deps
+  Full text: [L-b8ceb1ed] [L-d64f3bb4]
+
+tao 0.38.0
   License: Apache-2.0
   Source:  https://github.com/tauri-apps/tao
   Full text: [L-ee9409fe] [L-1527351a]
@@ -2865,42 +2627,42 @@ tao-macros 0.1.4
   Copyright (c) 2022 - Present Tauri Apps Contributors
   Full text: [L-b8ceb1ed] [L-750260c3] [L-189faecb]
 
-tar 0.4.46
+tar 0.4.47
   License: MIT OR Apache-2.0
   Source:  https://github.com/composefs/tar-rs
   Copyright (c) The tar-rs Project Contributors
   Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
-target-lexicon 0.12.16
+target-lexicon 0.13.5
   License: Apache-2.0 WITH LLVM-exception
   Source:  https://github.com/bytecodealliance/target-lexicon
   Full text: [L-a92604bf]
 
-tauri 2.12.7
+tauri 2.13.1
   License: Apache-2.0 OR MIT
   Source:  https://github.com/tauri-apps/tauri
   Copyright (c) 2017 - Present Tauri Apps Contributors
   Full text: [L-05bf2c00] [L-750260c3]
 
-tauri-build 2.7.6
+tauri-build 2.8.1
   License: Apache-2.0 OR MIT
   Source:  https://github.com/tauri-apps/tauri
   Copyright (c) 2017 - Present Tauri Apps Contributors
   Full text: [L-05bf2c00] [L-750260c3]
 
-tauri-codegen 2.7.6
+tauri-codegen 2.8.1
   License: Apache-2.0 OR MIT
   Source:  https://github.com/tauri-apps/tauri
   Copyright (c) 2017 - Present Tauri Apps Contributors
   Full text: [L-05bf2c00] [L-750260c3]
 
-tauri-macros 2.7.6
+tauri-macros 2.8.1
   License: Apache-2.0 OR MIT
   Source:  https://github.com/tauri-apps/tauri
   Copyright (c) 2017 - Present Tauri Apps Contributors
   Full text: [L-05bf2c00] [L-750260c3]
 
-tauri-plugin 2.7.4
+tauri-plugin 2.8.1
   License: Apache-2.0 OR MIT
   Source:  https://github.com/tauri-apps/tauri
   Copyright (c) Tauri Programme within The Commons Conservancy
@@ -2912,13 +2674,13 @@ tauri-plugin-deep-link 2.6.3
   Copyright (c) 2017 - Present Tauri Apps Contributors
   Full text: [L-05bf2c00] [L-750260c3] [L-94632640]
 
-tauri-plugin-dialog 2.8.4
+tauri-plugin-dialog 2.9.0
   License: Apache-2.0 OR MIT
   Source:  https://github.com/tauri-apps/plugins-workspace
   Copyright (c) 2017 - Present Tauri Apps Contributors
   Full text: [L-05bf2c00] [L-750260c3] [L-94632640]
 
-tauri-plugin-fs 2.7.1
+tauri-plugin-fs 2.8.0
   License: Apache-2.0 OR MIT
   Source:  https://github.com/tauri-apps/plugins-workspace
   Copyright (c) 2017 - Present Tauri Apps Contributors
@@ -2954,25 +2716,25 @@ tauri-plugin-updater 2.14.1
   Copyright (c) 2017 - Present Tauri Apps Contributors
   Full text: [L-05bf2c00] [L-750260c3] [L-94632640]
 
-tauri-plugin-window-state 2.5.0
+tauri-plugin-window-state 2.5.1
   License: Apache-2.0 OR MIT
   Source:  https://github.com/tauri-apps/plugins-workspace
   Copyright (c) 2017 - Present Tauri Apps Contributors
   Full text: [L-05bf2c00] [L-750260c3] [L-94632640]
 
-tauri-runtime 2.12.4
+tauri-runtime 2.13.1
   License: Apache-2.0 OR MIT
   Source:  https://github.com/tauri-apps/tauri
   Copyright (c) 2017 - Present Tauri Apps Contributors
   Full text: [L-05bf2c00] [L-750260c3]
 
-tauri-runtime-wry 2.12.5
+tauri-runtime-wry 2.14.0
   License: Apache-2.0 OR MIT
   Source:  https://github.com/tauri-apps/tauri
   Copyright (c) 2017 - Present Tauri Apps Contributors
   Full text: [L-05bf2c00] [L-750260c3]
 
-tauri-utils 2.10.4
+tauri-utils 2.11.1
   License: Apache-2.0 OR MIT
   Source:  https://github.com/tauri-apps/tauri
   Copyright (c) 2017 - Present Tauri Apps Contributors
@@ -3084,23 +2846,11 @@ tokio-util 0.7.20
   Copyright (c) Tokio Contributors
   Full text: [L-750260c3]
 
-toml 0.8.2
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/toml-rs/toml
-  Copyright (c) Individual contributors
-  Full text: [L-ee9409fe] [L-d64f3bb4]
-
-toml 1.2.1+spec-1.1.0
+toml 1.2.3+spec-1.1.0
   License: MIT OR Apache-2.0
   Source:  https://github.com/toml-rs/toml
   Copyright (c) Individual contributors
   Full text: [L-38298b7f] [L-d64f3bb4]
-
-toml_datetime 0.6.3
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/toml-rs/toml
-  Copyright (c) 2014 Alex Crichton
-  Full text: [L-b8ceb1ed] [L-d64f3bb4]
 
 toml_datetime 1.1.3+spec-1.1.0
   License: MIT OR Apache-2.0
@@ -3108,25 +2858,13 @@ toml_datetime 1.1.3+spec-1.1.0
   Copyright (c) Individual contributors
   Full text: [L-38298b7f] [L-d64f3bb4]
 
-toml_edit 0.19.15
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/toml-rs/toml
-  Copyright (c) Individual contributors
-  Full text: [L-ee9409fe] [L-d64f3bb4]
-
-toml_edit 0.20.2
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/toml-rs/toml
-  Copyright (c) Individual contributors
-  Full text: [L-ee9409fe] [L-d64f3bb4]
-
-toml_edit 0.25.19+spec-1.1.0
+toml_edit 0.25.22+spec-1.1.0
   License: MIT OR Apache-2.0
   Source:  https://github.com/toml-rs/toml
   Copyright (c) Individual contributors
   Full text: [L-38298b7f] [L-d64f3bb4]
 
-toml_parser 1.1.5+spec-1.1.0
+toml_parser 1.1.7+spec-1.1.0
   License: MIT OR Apache-2.0
   Source:  https://github.com/toml-rs/toml
   Copyright (c) Individual contributors
@@ -3162,31 +2900,31 @@ tower-service 0.3.3
   Copyright (c) 2019 Tower Contributors
   Full text: [L-d64f3bb4]
 
-tracing 0.1.44
+tracing 0.1.45
   License: MIT
   Source:  https://github.com/tokio-rs/tracing
   Copyright (c) 2019 Tokio Contributors
   Full text: [L-d64f3bb4]
 
-tracing-attributes 0.1.31
+tracing-attributes 0.1.32
   License: MIT
   Source:  https://github.com/tokio-rs/tracing
   Copyright (c) 2019 Tokio Contributors
   Full text: [L-d64f3bb4]
 
-tracing-core 0.1.36
+tracing-core 0.1.37
   License: MIT
   Source:  https://github.com/tokio-rs/tracing
   Copyright (c) 2019 Tokio Contributors
   Full text: [L-d64f3bb4]
 
-trash 5.4.0
+trash 5.4.2
   License: MIT
-  Source:  https://github.com/ArturKovacs/trash
+  Source:  https://github.com/Byron/trash-rs
   Copyright 2019 Artúr Barnabás Kovács
   Full text: [L-d64f3bb4]
 
-tray-icon 0.25.1
+tray-icon 0.27.0
   License: MIT OR Apache-2.0
   Source:  https://github.com/tauri-apps/tray-icon
   Copyright (c) 2022-2022 Tauri Programme within The Commons Conservancy
@@ -3254,7 +2992,7 @@ unicode-properties 0.1.5
   Copyright © 1991-2026 Unicode, Inc.
   Full text: [L-b8ceb1ed] [L-d64f3bb4] [L-8e84d2a6]
 
-unicode-segmentation 1.13.3
+unicode-segmentation 1.14.0
   License: MIT OR Apache-2.0
   Source:  https://github.com/unicode-rs/unicode-segmentation
   Copyright (c) 2015 The Rust Project Developers
@@ -3265,7 +3003,7 @@ untrusted 0.9.0
   Source:  https://github.com/briansmith/untrusted
   Full text: [L-9aa77a6e]
 
-url 2.5.8
+url 2.5.9
   License: MIT OR Apache-2.0
   Source:  https://github.com/servo/rust-url
   Copyright (c) 2013-2025 The rust-url developers
@@ -3313,7 +3051,7 @@ version_check 0.9.5
   Copyright (c) 2017-2018 Sergio Benitez
   Full text: [L-b8ceb1ed] [L-fb278496]
 
-version-compare 0.2.1
+version-compare 0.2.2
   License: MIT
   Source:  https://gitlab.com/timvisee/version-compare
   Copyright (c) 2017 Tim Visée
@@ -3331,7 +3069,7 @@ vswhom-sys 0.1.3
   Copyright (c) 2019 nabijaczleweli
   Full text: [L-fb278496]
 
-walkdir 2.5.0
+walkdir 2.5.1
   License: Unlicense/MIT
   Source:  https://github.com/BurntSushi/walkdir
   Copyright (c) 2015 Andrew Gallant
@@ -3388,12 +3126,6 @@ wasm-streams 0.5.0
   Source:  https://github.com/MattiasBuelens/wasm-streams/
   Full text: [L-05bf2c00] [L-d64f3bb4]
 
-web_atoms 0.2.6
-  License: MIT OR Apache-2.0
-  Source:  https://github.com/servo/html5ever
-  Copyright (c) 2014 The html5ever Project Developers
-  Full text: [L-b8ceb1ed] [L-d64f3bb4]
-
 web_atoms 0.3.0
   License: MIT OR Apache-2.0
   Source:  https://github.com/servo/html5ever
@@ -3413,7 +3145,7 @@ web-time 1.1.0
   Copyright (c) 2023 dAxpeDDa
   Full text: [L-a0df7821] [L-750260c3]
 
-webkit2gtk 2.0.2
+webkit2gtk 3.1.0
   License: MIT
   Source:  https://github.com/tauri-apps/webkit2gtk-rs
   Copyright (c) 2016 Boucher, Antoni <bouanto@zoho.com>
@@ -3421,7 +3153,7 @@ webkit2gtk 2.0.2
   Copyright (c) 2021, Tauri Programme within The Commons Conservancy
   Full text: [L-d64f3bb4]
 
-webkit2gtk-sys 2.0.2
+webkit2gtk-sys 3.1.0
   License: MIT
   Source:  https://github.com/tauri-apps/webkit2gtk-rs
   Copyright (c) 2016 Boucher, Antoni <bouanto@zoho.com>
@@ -3662,6 +3394,18 @@ windows-interface 0.59.3
   Copyright (c) Microsoft Corporation.
   Full text: [L-a0df7821] [L-ae102cdd]
 
+windows-link 0.100.0
+  License: MIT OR Apache-2.0
+  Source:  https://github.com/microsoft/windows-rs
+  Copyright (c) Microsoft Corporation.
+  Full text: [L-a0df7821] [L-ae102cdd]
+
+windows-link 0.101.0
+  License: MIT OR Apache-2.0
+  Source:  https://github.com/microsoft/windows-rs
+  Copyright (c) Microsoft Corporation.
+  Full text: [L-a0df7821] [L-ae102cdd]
+
 windows-link 0.2.1
   License: MIT OR Apache-2.0
   Source:  https://github.com/microsoft/windows-rs
@@ -3681,7 +3425,19 @@ windows-numerics 0.3.1
   Copyright (c) Microsoft Corporation.
   Full text: [L-a0df7821] [L-ae102cdd]
 
+windows-registry 0.101.0
+  License: MIT OR Apache-2.0
+  Source:  https://github.com/microsoft/windows-rs
+  Copyright (c) Microsoft Corporation.
+  Full text: [L-a0df7821] [L-ae102cdd]
+
 windows-registry 0.6.1
+  License: MIT OR Apache-2.0
+  Source:  https://github.com/microsoft/windows-rs
+  Copyright (c) Microsoft Corporation.
+  Full text: [L-a0df7821] [L-ae102cdd]
+
+windows-result 0.101.0
   License: MIT OR Apache-2.0
   Source:  https://github.com/microsoft/windows-rs
   Copyright (c) Microsoft Corporation.
@@ -3693,7 +3449,19 @@ windows-result 0.4.1
   Copyright (c) Microsoft Corporation.
   Full text: [L-a0df7821] [L-ae102cdd]
 
+windows-strings 0.101.0
+  License: MIT OR Apache-2.0
+  Source:  https://github.com/microsoft/windows-rs
+  Copyright (c) Microsoft Corporation.
+  Full text: [L-a0df7821] [L-ae102cdd]
+
 windows-strings 0.5.1
+  License: MIT OR Apache-2.0
+  Source:  https://github.com/microsoft/windows-rs
+  Copyright (c) Microsoft Corporation.
+  Full text: [L-a0df7821] [L-ae102cdd]
+
+windows-sys 0.101.0
   License: MIT OR Apache-2.0
   Source:  https://github.com/microsoft/windows-rs
   Copyright (c) Microsoft Corporation.
@@ -3759,11 +3527,6 @@ windows-version 0.1.7
   Copyright (c) Microsoft Corporation.
   Full text: [L-a0df7821] [L-ae102cdd]
 
-winnow 0.5.40
-  License: MIT
-  Source:  https://github.com/winnow-rs/winnow
-  Full text: [L-d64f3bb4]
-
 winnow 1.0.5
   License: MIT
   Source:  https://github.com/winnow-rs/winnow
@@ -3786,7 +3549,7 @@ writeable 0.6.4
   Copyright © 2020-2024 Unicode, Inc.
   Full text: [L-2a83df72]
 
-wry 0.57.3
+wry 0.58.2
   License: Apache-2.0 OR MIT
   Source:  https://github.com/tauri-apps/wry
   Copyright (c) 2020-2023 Ngo Iok Ui & Tauri Programme within The Commons Conservancy
@@ -3845,7 +3608,7 @@ zbus-secret-service-keyring-store 1.0.1
   Copyright (c) 2016 keyring Developers
   Full text: [L-a0df7821] [L-d64f3bb4]
 
-zcheapstr 1.3.0
+zcheapstr 1.4.0
   License: MIT
   Source:  https://github.com/z-galaxy/zcheapstr/
   Copyright (c) 2026 Zeeshan Ali Khan & zcheapstr contributors
@@ -3899,7 +3662,7 @@ zip 9.8.0
   Copyright (c) 2014 Mathijs van de Nes
   Full text: [L-fb278496]
 
-zlib-rs 0.6.8
+zlib-rs 0.6.10
   License: Zlib
   Source:  https://github.com/trifectatechfoundation/zlib-rs
   (C) 2024 Trifecta Tech Foundation
@@ -3949,9 +3712,9 @@ NPM PACKAGES
   Copyright (c) 2021 Anthony Fu <https://github.com/antfu>
   Full text: [L-750260c3]
 
-@automerge/automerge 3.5.0
+@automerge/automerge 3.6.0
   License: MIT
-  Source:  github:automerge/automerge
+  Source:  https://github.com/automerge/automerge
   Copyright 2022, Ink & Switch LLC
   Full text: [L-750260c3]
 
@@ -3972,13 +3735,13 @@ NPM PACKAGES
   Copyright 2018 The Gaegu Project Authors Gaegu-Regular.ttf: Copyright 2018 The Gaegu Project Authors Gaegu-Bold.ttf: Copyright 2018 The Gaegu Project Authors
   Full text: [L-38fae1db]
 
-@fontsource/inter 5.3.0
+@fontsource/inter 5.3.2
   License: OFL-1.1
   Source:  https://github.com/fontsource/font-files
   Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter) Inter-Italic[opsz,wght].ttf: Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
   Full text: [L-38fae1db]
 
-@fontsource/jetbrains-mono 5.3.0
+@fontsource/jetbrains-mono 5.3.1
   License: OFL-1.1
   Source:  https://github.com/fontsource/font-files
   Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) JetBrainsMono-Italic[wght].ttf: Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
@@ -4012,7 +3775,7 @@ NPM PACKAGES
   Copyright 2001 The Silkscreen Project Authors (https://github.com/googlefonts/silkscreen) Silkscreen-Bold.ttf: Copyright 2001 The Silkscreen Project Authors (https://github.com/googlefonts/silkscreen)
   Full text: [L-38fae1db]
 
-@iconify-json/material-symbols 1.2.101
+@iconify-json/material-symbols 1.2.103
   License: Apache-2.0
   Source:  https://icon-sets.iconify.design/material-symbols/
   Full text: [L-f200dbe3]
@@ -4023,7 +3786,7 @@ NPM PACKAGES
   Copyright (c) 2021 - 2022 Vjacheslav Trushkin / Iconify OÜ
   Full text: [L-750260c3]
 
-@iconify/utils 3.1.7
+@iconify/utils 3.1.8
   License: MIT
   Source:  https://github.com/iconify/iconify
   Copyright (c) 2021-PRESENT Vjacheslav Trushkin
@@ -4059,7 +3822,7 @@ NPM PACKAGES
   Copyright 2024 Justin Ridgewell <justin@ridgewell.name>
   Full text: [L-d64f3bb4]
 
-@lucide/svelte 1.76.0
+@lucide/svelte 1.94.0
   License: ISC
   Source:  https://github.com/lucide-icons/lucide
   Copyright (c) 2026 Lucide Icons and Contributors
@@ -4141,18 +3904,18 @@ NPM PACKAGES
   Copyright (c) 2025 The Svelte Team
   Full text: [L-750260c3]
 
-@tauri-apps/api 2.12.5
+@tauri-apps/api 2.13.0
   License: Apache-2.0 OR MIT
   Source:  https://github.com/tauri-apps/tauri
   Copyright (c) 2017 - Present Tauri Apps Contributors
   Full text: [L-05bf2c00] [L-750260c3]
 
-@tauri-apps/plugin-dialog 2.8.4
+@tauri-apps/plugin-dialog 2.9.0
   License: MIT OR Apache-2.0
   Source:  https://github.com/tauri-apps/plugins-workspace
   Full text: [L-94632640]
 
-@tauri-apps/plugin-fs 2.7.1
+@tauri-apps/plugin-fs 2.8.0
   License: MIT OR Apache-2.0
   Source:  https://github.com/tauri-apps/plugins-workspace
   Full text: [L-94632640]
@@ -4388,67 +4151,72 @@ NPM PACKAGES
   Copyright (c) 2021 Samuel Gratzl
   Full text: [L-750260c3]
 
-@voithos-labs/aragonite 0.12.0
+@voithos-labs/aragonite 0.12.1
   License: MPL-2.0
   Source:  https://github.com/voithos-labs/aragonite
   Full text: [L-d7a325d1]
 
-@voithos-labs/aragonite-admonitions 0.12.0
+@voithos-labs/aragonite-admonitions 0.12.1
   License: MPL-2.0
   Source:  https://github.com/voithos-labs/aragonite
   Full text: [L-d7a325d1]
 
-@voithos-labs/aragonite-details 0.12.0
+@voithos-labs/aragonite-carousel 0.12.1
   License: MPL-2.0
   Source:  https://github.com/voithos-labs/aragonite
   Full text: [L-d7a325d1]
 
-@voithos-labs/aragonite-emoji 0.12.0
+@voithos-labs/aragonite-details 0.12.1
   License: MPL-2.0
   Source:  https://github.com/voithos-labs/aragonite
   Full text: [L-d7a325d1]
 
-@voithos-labs/aragonite-footnotes 0.12.0
+@voithos-labs/aragonite-emoji 0.12.1
   License: MPL-2.0
   Source:  https://github.com/voithos-labs/aragonite
   Full text: [L-d7a325d1]
 
-@voithos-labs/aragonite-highlight 0.12.0
+@voithos-labs/aragonite-footnotes 0.12.1
   License: MPL-2.0
   Source:  https://github.com/voithos-labs/aragonite
   Full text: [L-d7a325d1]
 
-@voithos-labs/aragonite-latex 0.12.0
+@voithos-labs/aragonite-highlight 0.12.1
   License: MPL-2.0
   Source:  https://github.com/voithos-labs/aragonite
   Full text: [L-d7a325d1]
 
-@voithos-labs/aragonite-mermaid 0.12.0
+@voithos-labs/aragonite-latex 0.12.1
   License: MPL-2.0
   Source:  https://github.com/voithos-labs/aragonite
   Full text: [L-d7a325d1]
 
-@voithos-labs/aragonite-parrot 0.12.0
+@voithos-labs/aragonite-mermaid 0.12.1
   License: MPL-2.0
   Source:  https://github.com/voithos-labs/aragonite
   Full text: [L-d7a325d1]
 
-@voithos-labs/aragonite-slash-commands 0.12.0
+@voithos-labs/aragonite-parrot 0.12.1
   License: MPL-2.0
   Source:  https://github.com/voithos-labs/aragonite
   Full text: [L-d7a325d1]
 
-@voithos-labs/aragonite-spellcheck 0.12.0
+@voithos-labs/aragonite-slash-commands 0.12.1
   License: MPL-2.0
   Source:  https://github.com/voithos-labs/aragonite
   Full text: [L-d7a325d1]
 
-@voithos-labs/aragonite-toc 0.12.0
+@voithos-labs/aragonite-spellcheck 0.12.1
   License: MPL-2.0
   Source:  https://github.com/voithos-labs/aragonite
   Full text: [L-d7a325d1]
 
-acorn 8.19.0
+@voithos-labs/aragonite-toc 0.12.1
+  License: MPL-2.0
+  Source:  https://github.com/voithos-labs/aragonite
+  Full text: [L-d7a325d1]
+
+acorn 8.19.2
   License: MIT
   Source:  https://github.com/acornjs/acorn
   Copyright (C) 2012-2022 by various contributors (see AUTHORS)
@@ -4751,13 +4519,13 @@ delaunator 5.1.0
   Copyright (c) 2026, Mapbox
   Full text: [L-50136223]
 
-devalue 5.9.4
+devalue 6.0.4
   License: MIT
   Source:  sveltejs/devalue
   Copyright (c) 2018-19 [these people](https://github.com/rich-harris/devalue/graphs/contributors)
   Full text: [L-d64f3bb4]
 
-dompurify 3.4.18
+dompurify 3.5.1
   License: (MPL-2.0 OR Apache-2.0)
   Source:  git://github.com/cure53/DOMPurify
   Full text: [L-b8ceb1ed] [L-a0184dbd]
@@ -4792,7 +4560,7 @@ hachure-fill 0.5.2
   Copyright (c) 2023 Preet Shihn
   Full text: [L-750260c3]
 
-highlight.js 11.12.0
+highlight.js 11.13.0
   License: BSD-3-Clause
   Source:  git://github.com/highlightjs/highlight.js
   Copyright (c) 2006, Ivan Sagalaev.
@@ -4828,7 +4596,7 @@ is-reference 3.0.3
   Copyright (c) Rich Harris
   Full text: [L-750260c3]
 
-js-yaml 5.5.0
+js-yaml 5.6.0
   License: MIT
   Source:  nodeca/js-yaml
   Copyright (C) 2011-2015 by Vitaly Puzrin
@@ -4952,10 +4720,10 @@ stylis 4.4.0
   Copyright (c) 2016-present Sultan Tarimo
   Full text: [L-750260c3]
 
-svelte 5.58.0
+svelte 5.61.1
   License: MIT
   Source:  https://github.com/sveltejs/svelte
-  Copyright (c) 2016-2025 [Svelte Contributors](https://github.com/sveltejs/svelte/graphs/contributors)
+  Copyright (c) 2016-2026 [Svelte Contributors](https://github.com/sveltejs/svelte/graphs/contributors)
   Full text: [L-d64f3bb4]
 
 tinyexec 1.3.1
@@ -5265,65 +5033,6 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
 OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
 EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-------------------------------------------------------------------------------
-[L-087ecc07]  MIT
-------------------------------------------------------------------------------
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
---
-
-Code in the src/crypto folder is derived from the rust-crypto project:
-https://github.com/DaGenix/rust-crypto
-
-Original ISC license follows:
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
 [L-10e688fd]  MIT
@@ -6358,6 +6067,18 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 <LICENSE-MIT or http://opensource.org/licenses/MIT>, at your
 option. All files in the project carrying such notice may not be
 copied, modified, or distributed except according to those terms.
+
+------------------------------------------------------------------------------
+[L-40e4a0be]  MIT
+------------------------------------------------------------------------------
+
+Portions of `src/link.rs` copyright (c) Microsoft Corporation.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
 [L-419ff927]  MIT
@@ -12718,6 +12439,69 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
+
+------------------------------------------------------------------------------
+[L-f5604709]  MIT
+------------------------------------------------------------------------------
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+--
+
+The sha512.rs, sha256.rs and slh_dsa.rs files in the src/crypto folder
+are covered by the license above.
+
+The other files in the src/crypto folder (blake2b.rs, cryptoutil.rs,
+curve25519.rs and ed25519.rs) are derived from the rust-crypto project:
+https://github.com/DaGenix/rust-crypto
+
+Original ISC license follows:
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
 [L-f5b7dd1f]  CC0-1.0

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { returnFocus } from '#lib/focus.js';
 	import { untrack } from 'svelte';
 	import { ChevronLeft, ChevronRight, Clock, Repeat, X } from '@lucide/svelte';
 	import { repeatLabel } from '#lib/views/repeat.js';
@@ -561,6 +562,7 @@
 {#if open}
 	<div
 		class="pop"
+		use:returnFocus
 		bind:this={popEl}
 		style:top="{pos.top}px"
 		style:left="{pos.left}px"

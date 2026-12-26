@@ -103,6 +103,11 @@ export function keyTokens(spec: string): string[] {
 	return [...mods, keyLabel];
 }
 
+function openPage(session: Session, kind: 'settings' | 'account' | 'sources') {
+	session.activate(session.editors[0], true);
+	session.editors[0].focusTab({ kind });
+}
+
 export const actions: Action[] = [
 	{
 		id: 'palette.open',
@@ -234,6 +239,18 @@ export const actions: Action[] = [
 		run: (session) => session.active.openHome()
 	},
 	{
+		id: 'nav.today',
+		title: 'Open today',
+		category: 'navigation',
+		run: (session) => session.active.openToday()
+	},
+	{
+		id: 'nav.shared',
+		title: 'Open shared',
+		category: 'navigation',
+		run: (session) => session.active.openShared()
+	},
+	{
 		id: 'nav.deleted',
 		title: 'Open deleted notes',
 		category: 'navigation',
@@ -249,10 +266,19 @@ export const actions: Action[] = [
 		// not Mod+I: the editor uses it for italic, and a key the editor takes never reaches this
 		// handler while a document has focus. any other key has to be one the editor leaves alone
 		defaultKeys: ['mod+,'],
-		run: (session) => {
-			session.activate(session.editors[0], true);
-			session.editors[0].focusTab({ kind: 'settings' });
-		}
+		run: (session) => openPage(session, 'settings')
+	},
+	{
+		id: 'nav.account',
+		title: 'Open account',
+		category: 'navigation',
+		run: (session) => openPage(session, 'account')
+	},
+	{
+		id: 'nav.sources',
+		title: 'Open sources',
+		category: 'navigation',
+		run: (session) => openPage(session, 'sources')
 	},
 	{
 		id: 'view.search',
@@ -267,12 +293,18 @@ export const actions: Action[] = [
 			input.select();
 		}
 	},
+	{
+		id: 'sidebar.toggle',
+		title: 'Show or hide sidebar',
+		category: 'sidebar',
+		defaultKeys: ['mod+shift+|'],
+		run: (session) => session.toggleRail()
+	},
 	...Array.from({ length: 9 }, (_, i): Action => ({
 		id: `sidebar.item_${i + 1}`,
 		title: `Sidebar item ${i + 1}`,
 		category: 'sidebar',
 		defaultKeys: [isMac ? `ctrl+${i + 1}` : `alt+${i + 1}`],
-		when: (session) => session.railed,
 		run: () => document.querySelectorAll<HTMLElement>('.rail .items .item:not(.add)')[i]?.click()
 	}))
 ];
@@ -306,7 +338,7 @@ export function registerDocumentEditor(instance: EditorInstance): () => void {
 
 // ── Shortcuts the app adds inside a document ─────────────────────────────────
 
-export type AppEditorShortcut = 'zoom-in' | 'zoom-out';
+export type AppEditorShortcut = 'zoom-in' | 'zoom-out' | 'zoom-reset';
 
 /**
  * Zoom, which DocumentEditor handles itself and runs from this same answer. The editor knows
@@ -316,6 +348,7 @@ export function appEditorShortcut(e: KeyboardEvent): AppEditorShortcut | null {
 	if (!(e.ctrlKey || e.metaKey)) return null;
 	if (e.key === '=' || e.key === '+') return 'zoom-in';
 	if (e.key === '-') return 'zoom-out';
+	if (e.key === '0') return 'zoom-reset';
 	return null;
 }
 
@@ -338,7 +371,7 @@ export function editorTakesKey(e: KeyboardEvent): boolean {
 
 /**
  * two of aragonite's own class names. neither is promised API, but focus has to be tested against
- * something. `.editor` is also used by the `EDITABLE` selector in `+page.svelte`
+ * something. `.editor` is also used by the `EDITABLE` selector in `#lib/focus`
  */
 const EDITOR_ROOT = '.editor';
 const EDITOR_HEADER = '.editor-header';

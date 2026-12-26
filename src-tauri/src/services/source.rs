@@ -35,7 +35,7 @@
 use crate::services::body::{fold_tag, lookalikes, LOOKALIKE_MAX_PAIRS};
 use crate::services::frontmatter;
 use crate::services::fs::{
-    atomic_write, birth_ms, clean_location, doc_dir, docs_root, has_history, mtime_ms, read_meta,
+    atomic_write, birth_ms, clean_location, doc_dir, docs_root, mtime_ms, outlives_file, read_meta,
     repath_meta, rewrite_meta, touch_meta, META_FILE,
 };
 use crate::services::metadata::{self, Head};
@@ -668,7 +668,7 @@ pub async fn apply_plan(
     let now = Utc::now().timestamp_millis();
     let mut unlinked_tags: Vec<String> = Vec::new();
     for id in &plan.delete_ids {
-        if has_history(&doc_dir(source_path, id)) {
+        if outlives_file(&doc_dir(source_path, id)) {
             sqlx::query("UPDATE documents SET deleted_at = ?1 WHERE id = ?2")
                 .bind(now)
                 .bind(id)

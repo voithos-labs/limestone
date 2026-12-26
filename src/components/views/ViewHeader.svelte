@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { returnFocus } from '#lib/focus.js';
 	import { reportError } from '#lib/overlays.svelte.js';
 	import { mark } from '#lib/overlays.svelte.js';
 	import type View from '#lib/models/View.svelte.js';
@@ -758,7 +759,7 @@
 {#snippet saveButton()}
 	<span class="save-actions">
 		<button
-			class="save-view"
+			class="save-view focus-line"
 			type="button"
 			onclick={() =>
 				view.save().catch((e) => reportError(e, "This view's changes couldn't be saved."))}
@@ -768,7 +769,7 @@
 		{#if view.isDirty}
 			<span class="save-sep" aria-hidden="true">|</span>
 			<button
-				class="save-view"
+				class="save-view focus-line"
 				type="button"
 				onclick={() => {
 					view.revert();
@@ -826,6 +827,7 @@
 	{#if filtersOpen}
 		<div
 			class="pop filters-pop"
+			use:returnFocus
 			bind:this={filtersPopEl}
 			style:top="{filtersPos.top}px"
 			style:left="{filtersPos.left}px"
@@ -989,7 +991,7 @@
 			{#if place}
 				{#if place.action}
 					{@const a = place.action}
-					<button class="place-action" type="button" title={a.label} onclick={a.run}>
+					<button class="place-action focus-line" type="button" title={a.label} onclick={a.run}>
 						<a.icon size={15} strokeWidth={1.75} />
 						<span>{a.label}</span>
 					</button>

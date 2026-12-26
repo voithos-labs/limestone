@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '#lib/focus.js';
 	import { clickAway, describeError } from '#lib/overlays.svelte.js';
 	import { open as openDialog } from '@tauri-apps/plugin-dialog';
 	import {
@@ -149,6 +150,7 @@
 			class:drag={dragOver}
 			onclick={(e) => e.stopPropagation()}
 			onkeydown={onKey}
+			use:modal
 			role="dialog"
 			tabindex="-1"
 		>

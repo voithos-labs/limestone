@@ -14,31 +14,15 @@
 	import NoteDialog from '../views/NoteDialog.svelte';
 	import catAsleep from '#assets/art/cat-asleep.txt?raw';
 	import { reportError } from '#lib/overlays.svelte.js';
-	import {
-		Calendar,
-		Clock,
-		EllipsisVertical,
-		FolderInput,
-		Image as ImageIcon,
-		Minus,
-		Plus
-	} from '@lucide/svelte';
+	import { Calendar, Clock, EllipsisVertical, Image as ImageIcon, Minus } from '@lucide/svelte';
 	import { onMount, untrack } from 'svelte';
 
 	import type EditorState from '#lib/models/EditorState.svelte.js';
 	import { TabState } from '#lib/models/EditorState.svelte.js';
 	import type { SettingsState } from '#lib/models/Settings.svelte.js';
 	import Doc from '#lib/models/Doc.js';
-	import View, {
-		ANNOTATION,
-		TODO,
-		coverArt,
-		type CoverArt,
-		type FilterNode
-	} from '#lib/models/View.svelte.js';
+	import View, { ANNOTATION, TODO, type FilterNode } from '#lib/models/View.svelte.js';
 
-	import { getViewIcon } from '#lib/views/filterDisplay.js';
-	import { openProjectSetup } from '#lib/views/project.svelte.js';
 	import { PageCover } from '#lib/views/pageCover.svelte.js';
 	import NoteBar from '../views/NoteBar.svelte';
 	import MasonryFace from '../views/faces/MasonryFace.svelte';
@@ -46,17 +30,13 @@
 	import PageBanner from '../ui/PageBanner.svelte';
 	import CoverTools from '../ui/CoverTools.svelte';
 	import ClockHero from '../ui/ClockHero.svelte';
+	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import CoverSourceDialog from '../dialogs/CoverSourceDialog.svelte';
 
-	let {
-		editor,
-		settings,
-		onAddSource
-	}: { editor: EditorState; settings: SettingsState; onAddSource?: () => void } = $props();
-
-	const railed = $derived(settings.get<boolean>('appearance.sidebar') ?? true);
+	let { editor, settings }: { editor: EditorState; settings: SettingsState } = $props();
 
 	const header = $derived(settings.get<string>('home.header') ?? 'date');
+	let scrollEl: HTMLElement | null = $state(null);
 	let homeEl: HTMLElement | null = $state(null);
 	const cover = new PageCover(
 		untrack(() => settings),
@@ -106,18 +86,13 @@
 
 	let grid: MasonryFace | null = $state(null);
 	let projects: View[] = $state([]);
-	let covers: Record<string, CoverArt> = $state({});
 
 	onMount(() => {
 		View.listSaved()
-			.then(async (all) => {
+			.then((all) => {
 				projects = all
 					.filter((v) => !v.builtin)
 					.sort((a, b) => b.accessedAt.getTime() - a.accessedAt.getTime());
-				const art = await Promise.all(
-					projects.filter((v) => v.cover).map(async (v) => [v.id, await coverArt(v.unit, v.cover)])
-				);
-				covers = Object.fromEntries(art.filter(([, a]) => a));
 			})
 			.catch((e) => console.error('home projects failed', e));
 	});
@@ -128,7 +103,8 @@
 	function openRow(id: string, how: boolean | 'side' = false) {
 		Doc.load(id)
 			.then((d) => {
-				if (how === 'side') editor.beside().openDetail(TabState.docContent(d), 'Home');
+				if (how === 'side' || (!how && editor.peer))
+					editor.beside().openDetail(TabState.docContent(d), 'Home');
 				else if (!how && d instanceof MarkdownHandle && !d.deletedAt && noteDialog)
 					noteDialog.open(d);
 				else editor.openDoc(d);
@@ -147,7 +123,8 @@
 	onpointerleave={() => (cover.nearTop = false)}
 >
 	{#if cover.full}<PageBanner {cover} />{/if}
-	<div class="scroll">
+	<ScrollThumb scroller={scrollEl} top={cover.url && !cover.full ? 208 : 63} />
+	<div class="scroll" bind:this={scrollEl}>
 		{#if cover.url && !cover.full}<PageBanner {cover} />{/if}
 		<div
 			class="tools"
@@ -187,37 +164,6 @@
 				onFiled={() => grid?.reload()}
 				onOpenNote={openRow}
 			/>
-
-			{#if !railed}
-				<div class="chips">
-					{#each projects.slice(0, 6) as v (v.id)}
-						{@const Icon = getViewIcon(v)}
-						{@const art = covers[v.id]}
-						<button class="chip" type="button" onclick={() => editor.openView(v)}>
-							{#if art}
-								<span
-									class="cover"
-									style:background-image="url('{art.url}')"
-									style:background-position="{art.x}% {art.y}%"
-									style:background-size="{art.z * 100}%"
-								></span>
-							{/if}
-							{#if v.emoji}
-								<span class="chip-emoji">{v.emoji}</span>
-							{:else}
-								<Icon size={15} strokeWidth={1.75} />
-							{/if}
-							<span class="chip-name">{v.slug}</span>
-						</button>
-					{/each}
-					<button class="chip" type="button" onclick={() => openProjectSetup(editor)}>
-						<Plus size={15} strokeWidth={1.75} /><span class="chip-name">New project</span>
-					</button>
-					<button class="chip" type="button" onclick={() => onAddSource?.()}>
-						<FolderInput size={15} strokeWidth={1.75} /><span class="chip-name">Add source</span>
-					</button>
-				</div>
-			{/if}
 
 			<div class="notes">
 				<MasonryFace
@@ -287,10 +233,6 @@
 		--quiet-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
 	}
 
-	.full .chip {
-		background: var(--color-surface);
-	}
-
 	.tools {
 		position: absolute;
 		top: calc(13px - var(--cover-gap));
@@ -339,7 +281,6 @@
 
 	.adjusting .masthead,
 	.adjusting :global(.note-bar),
-	.full.adjusting .chips,
 	.full.adjusting .notes {
 		opacity: 0.35;
 	}
@@ -416,75 +357,5 @@
 		padding: 7px 16px;
 		border-radius: 999px;
 		background: var(--color-surface);
-	}
-
-	.chips {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-		gap: 10px;
-	}
-
-	.chip {
-		position: relative;
-		isolation: isolate;
-		overflow: hidden;
-		display: flex;
-		align-items: center;
-		gap: 9px;
-		height: 48px;
-		padding: 0 12px;
-		border: none;
-		border-radius: 8px;
-		background: var(--chip-bg);
-		font: inherit;
-		font-size: 13px;
-		color: inherit;
-		text-align: left;
-		cursor: pointer;
-		transition: background-color 80ms ease;
-	}
-
-	.chip:hover {
-		background: var(--chip-bg-hover);
-	}
-
-	.chip :global(svg) {
-		flex-shrink: 0;
-		color: var(--color-ui-muted);
-	}
-
-	.chip-emoji {
-		width: 16px;
-		text-align: center;
-		font-size: 14px;
-		line-height: 1;
-	}
-
-	.chip-name {
-		min-width: 0;
-		overflow: hidden;
-		white-space: nowrap;
-		text-overflow: ellipsis;
-	}
-
-	.cover {
-		position: absolute;
-		inset: 0;
-		z-index: -1;
-		background-repeat: no-repeat;
-		-webkit-mask-image: linear-gradient(
-			to right,
-			transparent 0%,
-			rgba(0, 0, 0, 0.15) 40%,
-			rgba(0, 0, 0, 0.65) 70%,
-			#000 100%
-		);
-		mask-image: linear-gradient(
-			to right,
-			transparent 0%,
-			rgba(0, 0, 0, 0.15) 40%,
-			rgba(0, 0, 0, 0.65) 70%,
-			#000 100%
-		);
 	}
 </style>

@@ -1,4 +1,5 @@
 <script module lang="ts">
+	import { modal } from '#lib/focus.js';
 	import type { MenuEntry } from '#lib/overlays.svelte.js';
 	import type { ViewFace } from '#lib/models/View.svelte.js';
 
@@ -460,6 +461,7 @@
 			class="dialog"
 			class:dragging={!!dragId}
 			bind:this={popEl}
+			use:modal
 			role="dialog"
 			tabindex="-1"
 			onclick={(e) => e.stopPropagation()}

@@ -1,8 +1,16 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import type Session from '#lib/models/Session.svelte.js';
 	import { TabState } from '#lib/models/EditorState.svelte.js';
 	import View, { onAppViewChange, onViewFileChange } from '#lib/models/View.svelte.js';
-	import { ctxMenu, mark, palette, reportError, type CtxEntry } from '#lib/overlays.svelte.js';
+	import {
+		contextMenu,
+		ctxMenu,
+		mark,
+		palette,
+		reportError,
+		type CtxEntry
+	} from '#lib/overlays.svelte.js';
 	import { folderIdPath, folderIdSource } from '#lib/models/Folder.js';
 	import { getViewIcon } from '#lib/views/filterDisplay.js';
 	import {
@@ -20,17 +28,22 @@
 	import {
 		GripVertical,
 		LayoutGridCircles,
-		Users,
 		FolderInput,
 		Plus,
 		Settings,
 		CircleUser,
+		PanelLeftClose,
+		PanelLeftOpen,
 		Pin,
 		PinOff,
 		Sun
 	} from '@lucide/svelte';
 
-	let { session, grip }: { session: Session; grip: boolean } = $props();
+	let {
+		session,
+		grip,
+		peek = $bindable()
+	}: { session: Session; grip: boolean; peek: boolean | 'held' | null } = $props();
 
 	const editor = $derived(session.editors[0]);
 	const shown = $derived(editor.shownPlace);
@@ -38,7 +51,11 @@
 	let projects: View[] = $state([]);
 	const groups = $derived(groupProjects(projects, shown));
 	const pinned = $derived(groups.pinned);
-	const others = $derived(groups.recent);
+	const others = $derived(
+		pinned.length
+			? projects.filter((v) => !v.pinned && (v.id === shown || v.id === inside))
+			: groups.recent
+	);
 	const inside = $derived.by(() => {
 		const content = session.active.focusedTab?.content;
 		let sourceId: string;
@@ -203,9 +220,69 @@
 				label: v.pinned ? 'Unpin' : 'Pin',
 				icon: v.pinned ? PinOff : Pin,
 				action: () => void togglePin(v)
+			},
+			{ divider: true },
+			...barMenu()
+		];
+	}
+
+	function barMenu(): CtxEntry[] {
+		return [
+			{
+				label: session.railed ? 'Hide sidebar' : 'Keep sidebar open',
+				icon: session.railed ? PanelLeftClose : PanelLeftOpen,
+				action: () => void session.toggleRail()
 			}
 		];
 	}
+
+	const REACH = 32;
+	const SLACK = 24;
+	const OPEN_MS = 0;
+	const CLOSE_MS = 150;
+	let railEl: HTMLElement | null = $state(null);
+	let docked = false;
+
+	$effect(() => {
+		if (session.railed) {
+			docked = true;
+			return;
+		}
+		let wanted = untrack(() => railEl?.matches(':hover') ?? false);
+		if (wanted) peek = 'held';
+		else if (docked) peek = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const want = (next: boolean) => {
+			if (next === wanted) return;
+			wanted = next;
+			clearTimeout(timer);
+			if (next !== !!peek) timer = setTimeout(() => (peek = next), next ? OPEN_MS : CLOSE_MS);
+		};
+		const track = (e: MouseEvent) => {
+			if (contextMenu.open || (e.type === 'pointermove' && e.buttons)) return;
+			const at = e.target instanceof Element ? e.target : null;
+			const { offsetTop = 0, offsetWidth = 0 } = railEl ?? {};
+			const near = peek
+				? e.clientX < offsetWidth + SLACK
+				: e.clientX < REACH &&
+					e.clientY > offsetTop &&
+					!at?.closest('.overlay, .layer.lifted, [aria-modal]');
+			want(near);
+		};
+		const leave = () => {
+			if (!contextMenu.open) want(false);
+		};
+		window.addEventListener('pointermove', track);
+		window.addEventListener('dragover', track);
+		document.documentElement.addEventListener('mouseleave', leave);
+		return () => {
+			clearTimeout(timer);
+			peek = null;
+			window.removeEventListener('pointermove', track);
+			window.removeEventListener('dragover', track);
+			document.documentElement.removeEventListener('mouseleave', leave);
+		};
+	});
 
 	$effect(() => {
 		void cloudStatus.signedIn;
@@ -243,7 +320,7 @@
 	}
 
 	function drag(e: MouseEvent) {
-		if ((e.target as HTMLElement).closest('button')) return;
+		if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
 		getCurrentWindow().startDragging();
 	}
 </script>
@@ -266,11 +343,23 @@
 		ondrop={(e) => onMoveDrop(e, v)}
 		{...press(() => show(TabState.forView(v)), i >= 0 ? (e) => armDrag(e, v) : undefined)}
 	>
-		{#if v.emoji}<span class="emoji">{v.emoji}</span>{:else}<Icon size={16} />{/if}
+		<span class="mark">
+			{#if v.emoji}<span class="emoji">{v.emoji}</span>{:else}<Icon size={16} />{/if}
+		</span>
 	</button>
 {/snippet}
 
-<aside class="rail" onmousedown={drag} role="presentation">
+<aside
+	class="rail"
+	class:floating={!session.railed}
+	class:peek={!!peek}
+	bind:this={railEl}
+	use:ctxMenu={barMenu}
+	aria-label="Places and projects"
+	data-arrows=".item"
+	onmousedown={drag}
+	role="navigation"
+>
 	{#if grip}
 		<div class="grip"><GripVertical size={16} /></div>
 	{/if}
@@ -283,7 +372,7 @@
 			tabindex="-1"
 			{...press(() => show(TabState.forHome()))}
 		>
-			<LayoutGridCircles size={16} />
+			<span class="mark"><LayoutGridCircles size={16} /></span>
 			{#if shown === 'home'}<span class="notch"></span>{/if}
 		</button>
 		<button
@@ -293,16 +382,7 @@
 			tabindex="-1"
 			{...press(() => show(TabState.forToday()))}
 		>
-			<Sun size={16} />
-		</button>
-		<button
-			class="item"
-			class:active={shown === 'shared'}
-			title="Shared"
-			tabindex="-1"
-			{...press(() => show(TabState.forShared()))}
-		>
-			<Users size={16} />
+			<span class="mark"><Sun size={16} /></span>
 		</button>
 		<div class="rule"></div>
 		{#each pinned as v, i (v.id)}
@@ -318,7 +398,7 @@
 			tabindex="-1"
 			onclick={() => palette.showProjects()}
 		>
-			<Plus size={16} />
+			<span class="mark"><Plus size={16} /></span>
 		</button>
 	</div>
 	<div class="fixed">
@@ -329,7 +409,7 @@
 			tabindex="-1"
 			{...press(() => openPage('sources'))}
 		>
-			<FolderInput size={16} />
+			<span class="mark"><FolderInput size={16} /></span>
 		</button>
 		<button
 			class="item"
@@ -338,11 +418,13 @@
 			tabindex="-1"
 			{...press(() => openPage('account'))}
 		>
-			{#if account}
-				<Avatar seed={account.id} name={name || account.email} size={22} />
-			{:else}
-				<CircleUser size={17} />
-			{/if}
+			<span class="mark">
+				{#if account}
+					<Avatar seed={account.id} name={name || account.email} size={22} />
+				{:else}
+					<CircleUser size={17} />
+				{/if}
+			</span>
 		</button>
 		<button
 			class="item"
@@ -351,7 +433,18 @@
 			tabindex="-1"
 			{...press(() => openPage('settings'))}
 		>
-			<Settings size={16} />
+			<span class="mark"><Settings size={16} /></span>
+		</button>
+		<div class="rule"></div>
+		<button
+			class="item"
+			title={session.railed ? 'Hide sidebar' : 'Keep sidebar open'}
+			tabindex="-1"
+			{...press(() => void session.toggleRail())}
+		>
+			<span class="mark">
+				{#if session.railed}<PanelLeftClose size={16} />{:else}<PanelLeftOpen size={16} />{/if}
+			</span>
 		</button>
 	</div>
 </aside>
@@ -367,14 +460,49 @@
 		padding-bottom: 26px;
 	}
 
+	.rail.floating {
+		position: fixed;
+		z-index: 50;
+		top: var(--nav-bar-height);
+		bottom: 0;
+		left: 0;
+		width: var(--rail-width);
+		visibility: hidden;
+		opacity: 0;
+		transform: translateX(calc(12px - 100%));
+		transition:
+			transform var(--peek-time) ease-out,
+			opacity var(--peek-time) ease-out,
+			visibility var(--peek-time);
+	}
+
+	.rail.floating.peek {
+		visibility: visible;
+		opacity: 1;
+		transform: none;
+	}
+
+	.rail.floating::after {
+		content: '';
+		position: absolute;
+		top: calc(28vh - var(--nav-bar-height));
+		bottom: 28vh;
+		left: calc(100% + 4px);
+		width: 2px;
+		border-radius: 1px;
+		background: var(--color-border);
+		pointer-events: none;
+	}
+
 	.grip {
 		display: flex;
 		align-items: center;
 		justify-content: center;
 		flex-shrink: 0;
-		width: 100%;
+		align-self: flex-start;
+		width: 48px;
 		height: var(--nav-bar-height);
-		padding-top: 4px;
+		padding-top: 2px;
 		color: var(--color-ui-muted);
 		cursor: grab;
 	}
@@ -412,9 +540,8 @@
 		margin-left: 6px;
 		display: flex;
 		align-items: center;
-		justify-content: center;
 		flex-shrink: 0;
-		width: 34px;
+		width: calc(100% - 14px);
 		height: 32px;
 		padding: 0;
 		border: none;
@@ -425,6 +552,14 @@
 		cursor: pointer;
 		position: relative;
 		pointer-events: auto;
+	}
+
+	.mark {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		flex-shrink: 0;
+		width: 34px;
 	}
 
 	.item:hover {
@@ -446,9 +581,7 @@
 	}
 
 	.item.active {
-		align-self: flex-end;
-		width: 42px;
-		padding-right: 8px;
+		width: calc(100% - 6px);
 		border-radius: 6px 0 0 6px;
 		background: var(--color-surface);
 		color: var(--color-text-secondary);
@@ -522,7 +655,7 @@
 
 	.rule {
 		flex-shrink: 0;
-		width: 18px;
+		width: calc(100% - 30px);
 		height: 1px;
 		margin: 4px 0 4px 14px;
 		background: var(--color-border);
@@ -531,5 +664,19 @@
 	.rule.top {
 		margin-top: 0;
 		margin-bottom: 10px;
+	}
+
+	.item:focus-visible {
+		box-shadow: none;
+		background:
+			var(--focus-mark) 0 50% / 2px 14px no-repeat,
+			var(--chip-bg-hover);
+		color: var(--color-text-primary);
+	}
+
+	.item.active:focus-visible {
+		background:
+			var(--focus-mark) 3px 50% / 2px 14px no-repeat,
+			var(--color-surface);
 	}
 </style>

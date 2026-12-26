@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::commands::source_commands::find_source;
 use crate::services::fs::{
     atomic_write, doc_dir, docs_root, has_history, move_dir, newest_change_ms, read_meta,
-    set_meta_sync, set_meta_theirs, write_meta, DocMeta, META_FILE,
+    rewrite_meta, set_meta_sync, set_meta_theirs, write_meta, DocMeta, META_FILE,
 };
 use crate::services::Source;
 use crate::AppData;
@@ -63,7 +63,7 @@ pub fn history_load(
     app: AppHandle,
     source_id: String,
     doc_id: String,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<(String, String)>, String> {
     let dir = dir_of(&source_root(&app, &source_id)?, &doc_id)?;
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
@@ -73,10 +73,12 @@ pub fn history_load(
     let mut out = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
-        if !is_chunk(&entry.file_name().to_string_lossy()) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_chunk(&name) {
             continue;
         }
-        out.push(B64.encode(fs::read(entry.path()).map_err(|e| e.to_string())?));
+        let bytes = fs::read(entry.path()).map_err(|e| e.to_string())?;
+        out.push((name, B64.encode(bytes)));
     }
     Ok(out)
 }
@@ -98,9 +100,13 @@ pub async fn history_append(
     let dir = dir_of(&root, &doc_id)?;
     let bytes = B64.decode(data.as_bytes()).map_err(|e| e.to_string())?;
     atomic_write(&dir.join(hash), &bytes).map_err(|e| e.to_string())?;
+    ensure_meta(&app_data.db, &dir, &doc_id).await
+}
+
+async fn ensure_meta(pool: &sqlx::SqlitePool, dir: &Path, doc_id: &str) -> Result<(), String> {
     if !dir.join(META_FILE).exists() {
-        if let Some(meta) = seed_meta(&app_data.db, &doc_id).await? {
-            write_meta(&dir, &meta).map_err(|e| e.to_string())?;
+        if let Some(meta) = seed_meta(pool, doc_id).await? {
+            write_meta(dir, &meta).map_err(|e| e.to_string())?;
         }
     }
     Ok(())
@@ -128,20 +134,28 @@ pub fn history_copy(
 }
 
 #[tauri::command(async)]
-pub fn history_drop(
+pub fn history_pack(
     app: AppHandle,
     source_id: String,
     doc_id: String,
-    hashes: Vec<String>,
+    hash: String,
+    data: String,
+    replaces: Vec<String>,
 ) -> Result<(), String> {
     let root = source_root(&app, &source_id)?;
     ensure_writable(&root)?;
     let dir = dir_of(&root, &doc_id)?;
-    for hash in hashes {
-        if !is_chunk(&hash) {
-            return Err(format!("invalid history change hash: {hash:?}"));
-        }
-        match fs::remove_file(dir.join(hash)) {
+    let bytes = B64.decode(data.as_bytes()).map_err(|e| e.to_string())?;
+    replace_chunks(&dir, &hash, &bytes, &replaces)
+}
+
+fn replace_chunks(dir: &Path, hash: &str, bytes: &[u8], replaces: &[String]) -> Result<(), String> {
+    if !is_chunk(hash) || !replaces.iter().all(|name| is_chunk(name)) {
+        return Err("invalid history change hash".to_string());
+    }
+    atomic_write(&dir.join(hash), bytes).map_err(|e| e.to_string())?;
+    for name in replaces.iter().filter(|name| *name != hash) {
+        match fs::remove_file(dir.join(name)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
             _ => {}
         }
@@ -167,6 +181,44 @@ async fn seed_meta(pool: &sqlx::SqlitePool, doc_id: &str) -> Result<Option<DocMe
 pub struct DocSync {
     sync: Value,
     theirs: Vec<String>,
+    page: Value,
+}
+
+fn page_of(meta: &DocMeta) -> Value {
+    meta.fields.get("page").cloned().unwrap_or_default()
+}
+
+#[tauri::command(async)]
+pub fn page_style_load(app: AppHandle, source_id: String, doc_id: String) -> Result<Value, String> {
+    let dir = dir_of(&source_root(&app, &source_id)?, &doc_id)?;
+    Ok(read_meta(&dir)
+        .map(|meta| page_of(&meta))
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+pub async fn page_style_save(
+    app_data: State<'_, AppData>,
+    app: AppHandle,
+    source_id: String,
+    doc_id: String,
+    rel_path: String,
+    style: Value,
+) -> Result<(), String> {
+    let root = source_root(&app, &source_id)?;
+    ensure_writable(&root)?;
+    let dir = dir_of(&root, &doc_id)?;
+    ensure_meta(&app_data.db, &dir, &doc_id).await?;
+    rewrite_meta(&root, &doc_id, &rel_path, |fields| {
+        if let Some(obj) = fields.as_object_mut() {
+            if style.as_object().is_none_or(|s| s.is_empty()) {
+                obj.shift_remove("page");
+            } else {
+                obj.insert("page".to_string(), style);
+            }
+        }
+    })
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
@@ -181,10 +233,11 @@ pub fn sync_load(app: AppHandle, source_id: String) -> Result<HashMap<String, Do
         let Some(meta) = read_meta(&entry.path()) else {
             continue;
         };
-        if !meta.sync.is_null() || !meta.theirs.is_empty() {
+        let page = page_of(&meta);
+        if !meta.sync.is_null() || !meta.theirs.is_empty() || !page.is_null() {
             let id = entry.file_name().to_string_lossy().into_owned();
             let DocMeta { sync, theirs, .. } = meta;
-            out.insert(id, DocSync { sync, theirs });
+            out.insert(id, DocSync { sync, theirs, page });
         }
     }
     Ok(out)
@@ -651,7 +704,7 @@ pub(crate) async fn sweep_orphans(app: &AppHandle, pool: &sqlx::SqlitePool, sour
 
 #[cfg(test)]
 mod tests {
-    use super::{legacy_path_key, migrate_layout};
+    use super::{legacy_path_key, migrate_layout, replace_chunks};
     use crate::services::fs::doc_dir;
     use std::fs;
     use std::path::PathBuf;
@@ -661,6 +714,27 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn packing_writes_the_pack_and_removes_only_what_it_replaces() {
+        let dir = sandbox("pack");
+        let name = |c: &str| c.repeat(64);
+        for c in ["a", "b", "c"] {
+            fs::write(dir.join(name(c)), c).unwrap();
+        }
+        fs::write(dir.join("meta.json"), "{}").unwrap();
+
+        assert!(replace_chunks(&dir, &name("d"), b"p", &["meta.json".to_string()]).is_err());
+        assert!(!dir.join(name("d")).exists());
+
+        let replaces = [name("a"), name("b"), name("d"), name("e")];
+        replace_chunks(&dir, &name("d"), b"pack", &replaces).unwrap();
+        assert_eq!(fs::read(dir.join(name("d"))).unwrap(), b"pack");
+        assert_eq!(fs::read(dir.join(name("c"))).unwrap(), b"c");
+        assert!(dir.join("meta.json").exists());
+        assert!(!dir.join(name("a")).exists() && !dir.join(name("b")).exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

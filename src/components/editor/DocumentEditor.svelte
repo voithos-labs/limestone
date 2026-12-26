@@ -32,7 +32,7 @@
 	import { EDITOR_PLUGINS, EDITOR_SYNTAX, logPluginError } from './editor-plugins';
 	import { noteEditor } from './note-editor-plugin';
 	import { avatarHue } from '#lib/util/avatarHue.js';
-	import ScrollMarks, { type ScrollMark } from '../ui/ScrollMarks.svelte';
+	import ScrollMarks, { type ScrollMark, type ScrollSection } from '../ui/ScrollMarks.svelte';
 	import { changesIn, historyNames, placeChanges } from './history-marks';
 	import { ARRIVED, liveCarets } from './live-carets';
 
@@ -77,7 +77,7 @@
 	// this folder's editor wiring (links, tags, images, pastes, history marks, back and forward)
 	import type { ActivateDetail } from './wikilinks';
 	import { followLinks, followTag, followWikiLink, OPEN_AT_HEADING } from './follow-link';
-	import { findHeading } from './note-links';
+	import { findHeading, noteHeadings, type NoteHeading } from './note-links';
 	import { bodyTags, createTagStepper, type BodyTag } from './body-tags';
 	import { isImageTarget } from './image-embeds';
 	import { createPasteImportLedger } from './paste-imports';
@@ -89,7 +89,9 @@
 	import AnnotationPassage from '../pdf/AnnotationPassage.svelte';
 	import { annotationRgb } from '../pdf/colors.js';
 	import { type GoneAction } from '../pages/GoneActions.svelte';
+	import { edgeColumn } from '#lib/focus.js';
 	import DocumentHero from './DocumentHero.svelte';
+	import { pageStyles } from '#lib/services/pageStyle.svelte.js';
 	import DocNotices from './DocNotices.svelte';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import HistoryPanel from './HistoryPanel.svelte';
@@ -182,7 +184,7 @@
 	/*                              Loading the note                              */
 	/* -------------------------------------------------------------------------- */
 
-	let handle = $derived(tab.handle);
+	let handle = $derived(tab?.handle);
 	// the text last handed to the editor, a new object every time: the editor only rereads `source`
 	// when it changes, and a new object counts as a change even when the text is the same
 	let editorText = $state.raw({ text: '' });
@@ -228,6 +230,7 @@
 
 	async function open(h: MarkdownHandle) {
 		let c = '';
+		const styled = pageStyles.load(h).catch((e) => console.error('page style failed', e));
 		try {
 			c = await readBody(h).catch(async (e) => {
 				const moved =
@@ -245,6 +248,7 @@
 			}
 			h.adoptAsDraft();
 		}
+		await styled;
 		if (h !== handle) return;
 		had.push(c);
 		setEditorText(c);
@@ -904,6 +908,8 @@
 	let textTags = $state<BodyTag[]>([]);
 	// clicking the same text tag again goes on to the next place it's written
 	const nextTagPlace = createTagStepper();
+	let headings = $state.raw<NoteHeading[]>([]);
+	let sections = $state.raw<ScrollSection[]>([]);
 
 	$effect(() => {
 		const inst = instance;
@@ -915,7 +921,10 @@
 		};
 		const read = () => {
 			cancel();
-			untrack(() => (textTags = bodyTags(inst.doc)));
+			untrack(() => {
+				textTags = bodyTags(inst.doc);
+				if (!flow) headings = noteHeadings(inst.doc);
+			});
 		};
 		read();
 		const offEdit = inst.on('edit', () => {
@@ -929,6 +938,30 @@
 			offEdit();
 			offSwap();
 		};
+	});
+
+	$effect(() => {
+		const inst = instance;
+		const el = scrollEl;
+		const found = headings;
+		if (!inst || !el || !found.length) {
+			sections = [];
+			return;
+		}
+		const frame = requestAnimationFrame(() => {
+			const places = placeChanges(
+				inst,
+				el,
+				found.map(({ from }) => ({ from, to: from }))
+			);
+			sections = places.map(({ top }, i) => ({
+				at: top / el.scrollHeight,
+				level: found[i].level,
+				label: found[i].text,
+				go: () => void inst.view.reveal(found[i].from, { align: 'start' })
+			}));
+		});
+		return () => cancelAnimationFrame(frame);
 	});
 
 	async function findTextTag(slug: string): Promise<void> {
@@ -983,9 +1016,8 @@
 	/*                            Zoom, mode and font                             */
 	/* -------------------------------------------------------------------------- */
 
-	let zoom = $state(
-		untrack(() => tab.state.zoom ?? settings.get<number>('editor.font_size') ?? 16)
-	);
+	const defaultZoom = () => settings.get<number>('editor.font_size') ?? 16;
+	let zoom = $state(untrack(() => tab.state.zoom ?? defaultZoom()));
 
 	// The mode and font are global, not the tab's: every open document follows the setting as it
 	// changes.
@@ -999,22 +1031,49 @@
 				? 'source'
 				: 'live'
 	);
-	let font = $derived(settings.get<string>('editor.font') ?? 'sans-serif');
+	let font = $derived(
+		(handle && pageStyles.font(handle.id)) ?? settings.get<string>('editor.font') ?? 'sans-serif'
+	);
+	const pageWidth = $derived(flow || !handle ? null : pageStyles.width(handle.id));
 
 	function setZoom(next: number) {
+		const el = scroller();
+		const list = wrapperEl?.querySelector('.block-list');
+		const top =
+			el && list && list.getBoundingClientRect().top > el.getBoundingClientRect().top
+				? el.scrollTop
+				: null;
 		zoom = Math.max(10, Math.min(40, next));
 		tab.state.zoom = zoom;
+		if (!el || !list || top === null) return;
+		const hold = new ResizeObserver(() => (el.scrollTop = top));
+		hold.observe(list);
+		requestAnimationFrame(() => requestAnimationFrame(() => hold.disconnect()));
 	}
 
 	function onKeydown(e: KeyboardEvent) {
 		// The same match the window handler stands down on, so the two cannot disagree.
 		const shortcut = appEditorShortcut(e);
-		if (!shortcut) return;
+		if (!shortcut) return e.key === 'ArrowDown' ? onArrow(e) : undefined;
 		// The hero's title input sits inside the editor's header, so without this, typing a rename
 		// would flip the mode. Blocks are contenteditable, not form fields, so they are unaffected.
 		if ((e.target as HTMLElement | null)?.closest('input, textarea, select')) return;
 		e.preventDefault();
-		setZoom(shortcut === 'zoom-in' ? zoom + 1 : zoom - 1);
+		if (shortcut === 'zoom-reset') setZoom(defaultZoom());
+		else setZoom(shortcut === 'zoom-in' ? zoom + 1 : zoom - 1);
+	}
+
+	let hero: DocumentHero | undefined = $state();
+
+	function onArrow(e: KeyboardEvent) {
+		const column = edgeColumn(e, wrapperEl);
+		if (!hero || column === null) return;
+		const up = e.key === 'ArrowUp';
+		if (up && !(!metaHost && hero.focusProps()) && !hero.focusTitle(column)) return;
+		e.preventDefault();
+		if (up) return;
+		e.stopPropagation();
+		if (metaHost) hero.focusProps();
 	}
 
 	/* -------------------------------------------------------------------------- */
@@ -1461,6 +1520,7 @@
 {#snippet documentHeader()}
 	{#if handle}
 		<DocumentHero
+			bind:this={hero}
 			{handle}
 			onDelete={deleteDoc}
 			onDuplicated={(d) => editor?.openDoc(d)}
@@ -1478,11 +1538,13 @@
 			{onOpenFolder}
 			{showOpenFolder}
 			{showSync}
+			styled
 			{textTags}
 			onTextTag={findTextTag}
 			onRemoveTextTag={removeTextTag}
 			onUntag={dropAnnotation}
 			onEnter={focusStart}
+			onEnd={focusEnd}
 			onError={reportProblem}
 		/>
 		{@render docNotices()}
@@ -1509,12 +1571,15 @@
 	bind:this={wrapperEl}
 	{@attach followLinks(() => editor, onActivate)}
 	style="--editor-font-size: {zoom}px; --font-editor: {font}; --font-code: var(--font-mono)"
+	style:--page-max-width={pageWidth}
 	onkeydowncapture={onKeydown}
+	onkeydown={(e) => e.key === 'ArrowUp' && onArrow(e)}
 	onclick={onClickBelow}
 	role="presentation"
 >
 	{#if flow && handle && !bare}
 		<DocumentHero
+			bind:this={hero}
 			{handle}
 			onDelete={deleteDoc}
 			onDuplicated={(d) => editor?.openDoc(d)}
@@ -1537,6 +1602,7 @@
 			onRemoveTextTag={removeTextTag}
 			onUntag={dropAnnotation}
 			onEnter={focusStart}
+			onEnd={focusEnd}
 			onError={reportProblem}
 		/>
 	{/if}
@@ -1581,7 +1647,12 @@
 	{/if}
 	{#if !flow}
 		<ScrollThumb scroller={scrollEl} top={THUMB_TOP_PX} />
-		<ScrollMarks scroller={scrollEl} marks={changeMarks} top={THUMB_TOP_PX} />
+		<ScrollMarks
+			scroller={scrollEl}
+			marks={changeMarks}
+			sections={historyOpen ? [] : sections}
+			top={THUMB_TOP_PX}
+		/>
 	{/if}
 	{#if historyOpen && history}
 		<div class="history-dock" use:portal={flow ? dockTarget : null}>

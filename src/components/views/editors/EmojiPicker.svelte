@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { returnFocus } from '#lib/focus.js';
 	import { untrack } from 'svelte';
 	import groups from 'unicode-emoji-json/data-by-group.json';
 	import { Search } from '@lucide/svelte';
@@ -183,6 +184,7 @@
 {#if open}
 	<div
 		class="ep"
+		use:returnFocus
 		bind:this={popEl}
 		style:top="{pos.top}px"
 		style:left="{pos.left}px"

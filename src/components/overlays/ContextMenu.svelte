@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { byKeyboard, returnFocus, typing } from '#lib/focus.js';
 	import { contextMenu, isCtxItem, type CtxEntry, type CtxItem } from '#lib/overlays.svelte.js';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { Check, ChevronRight } from '@lucide/svelte';
 
 	let menuEl: HTMLDivElement | null = $state(null);
@@ -91,11 +92,78 @@
 		contextMenu.close();
 	}
 
+	$effect(() => {
+		if (!contextMenu.open || !menuEl || typing()) return;
+		(byKeyboard() ? stops(menuEl)[0] : menuEl)?.focus({ preventScroll: true });
+	});
+
+	function stops(root: HTMLElement | null): HTMLElement[] {
+		return Array.from(
+			root?.querySelectorAll<HTMLElement>('.ctx-item:not(:disabled), .swatch') ?? []
+		);
+	}
+
+	async function enterFly() {
+		await tick();
+		stops(flyEl)[0]?.focus({ preventScroll: true });
+	}
+
+	function walk(root: HTMLElement | null, from: HTMLElement | null, dir: 1 | -1) {
+		const swatch = from?.matches('.swatch');
+		const all = stops(root).filter(
+			(el) => el === from || !el.matches('.swatch') || (!swatch && !el.previousElementSibling)
+		);
+		const at = from ? all.indexOf(from) + dir : dir === 1 ? 0 : all.length - 1;
+		all[(at + all.length) % all.length]?.focus();
+	}
+
 	function onKey(e: KeyboardEvent) {
-		if (contextMenu.open && e.key === 'Escape') {
-			e.preventDefault();
-			contextMenu.close();
-		}
+		if (!contextMenu.open) return;
+		const a = document.activeElement as HTMLElement | null;
+		const root = flyEl?.contains(a) ? flyEl : menuEl;
+		const held = !!root?.contains(a);
+		const from = held ? (a?.closest<HTMLElement>('.ctx-item, .swatch') ?? null) : null;
+		const back = root === flyEl && flyFor !== null ? flyFor : null;
+		const parent = () =>
+			menuEl?.querySelector<HTMLElement>(`[data-i="${back}"]`)?.focus({ preventScroll: true });
+
+		if (e.key === 'Escape') {
+			if (back !== null) {
+				parent();
+				flyFor = null;
+			} else contextMenu.close();
+		} else if (!held) return;
+		else if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) walk(root, from, 1);
+		else if (e.key === 'ArrowUp' || e.key === 'Tab') walk(root, from, -1);
+		else if (e.key === 'Home') stops(root)[0]?.focus();
+		else if (e.key === 'End') stops(root).at(-1)?.focus();
+		else if (from?.matches('.swatch') && (e.key === 'ArrowRight' || e.key === 'ArrowLeft'))
+			(
+				(e.key === 'ArrowRight'
+					? from.nextElementSibling
+					: from.previousElementSibling) as HTMLElement | null
+			)?.focus();
+		else if (e.key === 'ArrowRight' && from) {
+			if (from.matches('[aria-haspopup]')) {
+				openFly(Number(from.dataset.i), from);
+				void enterFly();
+			} else from.querySelector<HTMLElement>('.ctx-aux')?.focus();
+		} else if (e.key === 'ArrowLeft' && from) {
+			if (a !== from) from.focus();
+			else if (back !== null) {
+				parent();
+				flyFor = null;
+			}
+		} else if ((e.key === 'Enter' || e.key === ' ') && a !== from) a?.click();
+		else return;
+		e.preventDefault();
+		e.stopPropagation();
+	}
+
+	function onPointerMove() {
+		const a = document.activeElement;
+		if (a !== menuEl && (menuEl?.contains(a) || flyEl?.contains(a)))
+			menuEl?.focus({ preventScroll: true });
 	}
 
 	onMount(() => {
@@ -104,12 +172,12 @@
 		const onBlur = () => contextMenu.close();
 		window.addEventListener('contextmenu', suppress);
 		window.addEventListener('pointerdown', onPointerDown, true);
-		window.addEventListener('keydown', onKey);
+		window.addEventListener('keydown', onKey, true);
 		window.addEventListener('blur', onBlur);
 		return () => {
 			window.removeEventListener('contextmenu', suppress);
 			window.removeEventListener('pointerdown', onPointerDown, true);
-			window.removeEventListener('keydown', onKey);
+			window.removeEventListener('keydown', onKey, true);
 			window.removeEventListener('blur', onBlur);
 		};
 	});
@@ -118,6 +186,8 @@
 {#if contextMenu.open}
 	<div
 		class="ctx-menu"
+		use:returnFocus
+		onpointermove={onPointerMove}
 		bind:this={menuEl}
 		style:top="{(pos ?? { top: contextMenu.y, left: contextMenu.x }).top}px"
 		style:left="{(pos ?? { top: contextMenu.y, left: contextMenu.x }).left}px"
@@ -132,6 +202,7 @@
 	{#if flyFor !== null && flyItems.length > 0}
 		<div
 			class="ctx-menu fly"
+			onpointermove={onPointerMove}
 			bind:this={flyEl}
 			style:top="{flyPos?.top ?? 0}px"
 			style:left="{flyPos?.left ?? 0}px"
@@ -153,10 +224,18 @@
 			class:danger={entry.danger}
 			class:open={!inFly && flyFor === i}
 			type="button"
+			role={entry.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+			aria-checked={entry.checked}
+			aria-haspopup={entry.children ? 'menu' : undefined}
+			aria-expanded={entry.children ? !inFly && flyFor === i : undefined}
+			data-i={inFly ? undefined : i}
+			tabindex="-1"
 			disabled={entry.disabled}
 			onclick={(e) => {
-				if (entry.children) openFly(i, e.currentTarget as HTMLElement);
-				else select(entry);
+				if (entry.children) {
+					openFly(i, e.currentTarget as HTMLElement);
+					if (e.detail === 0) void enterFly();
+				} else select(entry);
 			}}
 			onpointerenter={(e) => {
 				if (!inFly) openFly(i, e.currentTarget as HTMLElement);
@@ -198,6 +277,7 @@
 			{#each Array(16) as _, c}
 				<button
 					class="swatch tag-c{c}"
+					tabindex="-1"
 					class:active={entry.swatches.active === c}
 					type="button"
 					aria-label="Color {c}"
@@ -217,6 +297,7 @@
 
 <style>
 	.ctx-menu {
+		outline: none;
 		position: fixed;
 		z-index: 2000;
 		/* measured at its natural width: nothing wraps because the pointer was near an edge */
@@ -249,7 +330,10 @@
 	}
 
 	.ctx-item:hover,
+	.ctx-item:focus-within,
+	.ctx-item:focus,
 	.ctx-item.open {
+		box-shadow: none;
 		background: var(--menu-item-hover);
 	}
 
@@ -305,11 +389,11 @@
 			background-color 80ms ease;
 	}
 
-	.ctx-item:hover .ctx-aux {
+	.ctx-item:is(:hover, :focus-within) .ctx-aux {
 		opacity: 1;
 	}
 
-	.ctx-aux:hover {
+	.ctx-aux:is(:hover, :focus) {
 		background: var(--chip-bg-hover);
 		color: var(--color-text-primary);
 	}
@@ -369,5 +453,11 @@
 		height: 1px;
 		margin: 4px 6px;
 		background: var(--color-border);
+	}
+
+	.swatch:focus-visible {
+		box-shadow:
+			0 0 0 2px var(--color-bg),
+			0 0 0 3.5px var(--focus-ring);
 	}
 </style>

@@ -37,7 +37,8 @@
 		onOpenRow,
 		onNew,
 		scope = null,
-		editable = true
+		editable = true,
+		zoom = 1
 	}: {
 		view: View;
 		face: ViewFace;
@@ -45,6 +46,7 @@
 		onNew?: (field?: ViewField, value?: unknown) => void;
 		scope?: FilterNode | null;
 		editable?: boolean;
+		zoom?: number;
 	} = $props();
 
 	const rows = new FaceRows(
@@ -376,7 +378,9 @@
 	let boardEl: HTMLDivElement | null = $state(null);
 	let boardH = $state(0);
 	let avail = $state(Infinity);
-	const need = $derived(columns.reduce((w, c) => w + (collapsed.has(c.key) ? 36 : 220) + 8, -8));
+	const need = $derived(
+		columns.reduce((w, c) => w + (collapsed.has(c.key) ? 36 : 220) * zoom + 8, -8)
+	);
 	const tight = $derived(need > avail);
 	let bodyEls: Record<string, HTMLElement> = $state({});
 
@@ -859,74 +863,6 @@
 		return out;
 	}
 
-	// ── Keyboard: up/down walk a column, left/right hop columns, Enter opens, Space ticks ──
-	function keyboardBusy(): boolean {
-		const a = document.activeElement as HTMLElement | null;
-		if (a && (a.matches('input, textarea, select') || a.isContentEditable)) return true;
-		return !!document.querySelector('.menu, .pop, .overlay, .ctx-menu, [role="dialog"]');
-	}
-
-	function focusCard(el: HTMLElement | undefined | null) {
-		if (!el) return;
-		el.focus({ preventScroll: true });
-		el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-	}
-
-	function onBoardKey(e: KeyboardEvent) {
-		if (keyboardBusy() || !boardEl) return;
-		const a = document.activeElement as HTMLElement | null;
-		const cur = a?.closest<HTMLElement>('.card[data-id]') ?? null;
-		const colBodies = Array.from(boardEl.querySelectorAll<HTMLElement>('.col-body'));
-		const cardsIn = (b: HTMLElement) =>
-			Array.from(b.querySelectorAll<HTMLElement>('.card[data-id]'));
-		const body = cur?.closest<HTMLElement>('.col-body') ?? null;
-		const siblings = body ? cardsIn(body) : [];
-		const i = cur ? siblings.indexOf(cur) : -1;
-		const ci = body ? colBodies.indexOf(body) : -1;
-		const hop = (dir: 1 | -1) => {
-			for (let k = ci + dir; k >= 0 && k < colBodies.length; k += dir) {
-				const cards = cardsIn(colBodies[k]);
-				if (cards.length) return cards[Math.min(Math.max(i, 0), cards.length - 1)];
-			}
-			return null;
-		};
-		switch (e.key) {
-			case 'ArrowDown':
-				e.preventDefault();
-				if (!cur) focusCard(boardEl.querySelector<HTMLElement>('.card[data-id]'));
-				else focusCard(siblings[i + 1]);
-				break;
-			case 'ArrowUp':
-				e.preventDefault();
-				if (cur) focusCard(siblings[i - 1]);
-				break;
-			case 'ArrowRight':
-				e.preventDefault();
-				if (!cur) focusCard(boardEl.querySelector<HTMLElement>('.card[data-id]'));
-				else focusCard(hop(1));
-				break;
-			case 'ArrowLeft':
-				e.preventDefault();
-				if (cur) focusCard(hop(-1));
-				break;
-			case 'Enter':
-				if (!cur) return;
-				e.preventDefault();
-				onOpenRow?.(cur.dataset.id!);
-				break;
-			case ' ': {
-				if (!cur || !checkField) return;
-				e.preventDefault();
-				const row = rows.rows.find((r) => r.id === cur.dataset.id);
-				if (row && rows.memberOf(row, checkField)) rows.toggle(row, checkField);
-				break;
-			}
-			case 'Escape':
-				a?.blur();
-				break;
-		}
-	}
-
 	export function reload() {
 		void rows.load(true);
 	}
@@ -945,7 +881,7 @@
 			style:height="{boardH}px"
 			role="list"
 			tabindex="-1"
-			onkeydown={onBoardKey}
+			data-arrows=".card[data-id], .new-row"
 			onwheel={onWheel}
 			onpointerdowncapture={onBoardPointerDown}
 			onclickcapture={onBoardClickCapture}
@@ -1002,7 +938,7 @@
 											/>
 										{:else}
 											<button
-												class="head"
+												class="head focus-out"
 												type="button"
 												onpointerdown={(e) => armColDrag(e, col)}
 												onclick={(e) => {
@@ -1078,7 +1014,7 @@
 											<span>New</span>
 										</button>
 									{/if}
-									<ScrollThumb scroller={bodyEls[col.key]} top={40} />
+									<ScrollThumb scroller={bodyEls[col.key]} top={Math.round(40 * zoom)} />
 								</section>
 							{/if}
 						{/if}
@@ -1194,8 +1130,8 @@
 		flex: 0 1 auto;
 		display: flex;
 		flex-direction: column;
-		width: 272px;
-		min-width: 220px;
+		width: calc(272px * var(--view-zoom, 1));
+		min-width: calc(220px * var(--view-zoom, 1));
 		min-height: 0;
 		max-height: 100%;
 		border-radius: 12px;
@@ -1204,8 +1140,16 @@
 	.col.collapsed {
 		background: hsl(var(--tag-h, 0) var(--tag-s, 0%) var(--tag-bg-l, 90%) / var(--area-alpha, 0.4));
 		flex-shrink: 0;
-		width: 36px;
+		width: calc(36px * var(--view-zoom, 1));
 		min-width: 0;
+	}
+
+	.col-head,
+	.new-row,
+	.strip,
+	.empty,
+	.foot {
+		zoom: var(--view-zoom, 1);
 	}
 
 	.col-hole {

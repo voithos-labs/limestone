@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '#lib/focus.js';
 	import { moveConflict, shareMove, type ConflictChoice } from '#lib/views/move.svelte.js';
 	import { mark } from '#lib/overlays.svelte.js';
 	import { TabState } from '#lib/models/EditorState.svelte.js';
@@ -58,7 +59,7 @@
 
 {#if conflict}
 	<div class="overlay dialog-layer" onkeydown={onKey} role="presentation">
-		<div class="dialog" onkeydown={onKey} role="dialog" tabindex="-1">
+		<div class="dialog" onkeydown={onKey} use:modal role="dialog" tabindex="-1">
 			<h3 class="title">Name already in use</h3>
 			<p class="what">
 				<MarkText

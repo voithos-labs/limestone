@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '#lib/focus.js';
 	import { untrack } from 'svelte';
 	import { ChevronDown, X } from '@lucide/svelte';
 	import { clickAway, settingsRequest, type MenuEntry } from '#lib/overlays.svelte.js';
@@ -220,6 +221,7 @@
 			class="dialog"
 			onclick={(e) => e.stopPropagation()}
 			onkeydown={onKey}
+			use:modal
 			role="dialog"
 			aria-label="Share {name}"
 			tabindex="-1"

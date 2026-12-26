@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { floatingOpen } from '#lib/focus.js';
 	import { untrack } from 'svelte';
 	import type Session from '#lib/models/Session.svelte.js';
 	import type EditorState from '#lib/models/EditorState.svelte.js';
@@ -19,12 +20,10 @@
 
 	let {
 		editor,
-		session,
-		onAddSource
+		session
 	}: {
 		editor: EditorState;
 		session: Session;
-		onAddSource: () => void;
 	} = $props();
 
 	const BREAKPOINTS = [1040, 860, 680, 560];
@@ -32,7 +31,7 @@
 	const tab = $derived(editor.focusedTab);
 	const active = $derived(session.active === editor);
 	const railed = $derived(
-		(session.settings.get<boolean>('appearance.sidebar') ?? true) &&
+		session.railed &&
 			resolveWindowStyle(session.settings.get<string>('appearance.window_style') ?? null) !==
 				'macos'
 	);
@@ -67,6 +66,15 @@
 	});
 </script>
 
+<svelte:window
+	onkeydown={(e) => {
+		if (e.key !== 'Enter' || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+		if (!active || !docEditor || document.activeElement !== document.body || floatingOpen()) return;
+		e.preventDefault();
+		void docEditor.focusCaret();
+	}}
+/>
+
 <main
 	class="content-area"
 	class:active
@@ -86,7 +94,7 @@
 			{:else if tab.content.type === 'pdf'}
 				<PdfViewer {tab} {editor} />
 			{:else if tab.content.type === 'home'}
-				<HomePage {editor} settings={session.settings} {onAddSource} />
+				<HomePage {editor} settings={session.settings} />
 			{:else if tab.content.type === 'today'}
 				<TodayPage {editor} settings={session.settings} />
 			{:else if tab.content.type === 'shared'}

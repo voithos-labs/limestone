@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '#lib/focus.js';
 	import { untrack } from 'svelte';
 	import {
 		ChevronDown,
@@ -304,6 +305,7 @@
 	<div class="overlay dialog-layer" role="presentation" onclick={clickAway(() => (open = false))}>
 		<div
 			class="dialog"
+			use:modal
 			role="dialog"
 			aria-label="{verb} {name}"
 			tabindex="-1"

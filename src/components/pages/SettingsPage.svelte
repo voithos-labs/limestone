@@ -84,6 +84,7 @@
 	import { open as openDialog } from '@tauri-apps/plugin-dialog';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import type { MenuEntry, MenuItem } from '#lib/overlays.svelte.js';
+	import { fontItems, fontName, loadFonts } from '#lib/services/fonts.svelte.js';
 	import type Session from '#lib/models/Session.svelte.js';
 	import type { ThemeEntry, ViewTab } from '#lib/models/Session.svelte.js';
 	import {
@@ -119,7 +120,6 @@
 		RotateCw,
 		Scale,
 		Plus,
-		UserRound,
 		KeyRound,
 		LogOut,
 		ArrowRight,
@@ -144,7 +144,7 @@
 		page
 	}: { viewTab: ViewTab; session: Session; page?: 'account' | 'sources' } = $props();
 
-	// sent here to add a source (the bookmark menu). An effect rather than a flag read at mount:
+	// sent here to add a source. An effect rather than a flag read at mount:
 	// the page may already be open, in which case there is no mount to read it
 	$effect(() => {
 		if (!addSourceRequest.pending || !hosts(SOURCES)) return;
@@ -161,12 +161,10 @@
 	const CUSTOM = 'custom';
 	const registryTabs = SETTINGS_REGISTRY.filter((c) => c.id !== SOURCES);
 	const sourcesCategory = SETTINGS_REGISTRY.find((c) => c.id === SOURCES);
-	const sectionIds = [GENERAL, ...registryTabs.map((c) => c.id), SHORTCUTS, SOURCES, ACCOUNT];
-	const railed = $derived(settings.get<boolean>('appearance.sidebar') ?? true);
+	const sectionIds = [GENERAL, ...registryTabs.map((c) => c.id), SHORTCUTS];
 
 	function hosts(section: string): boolean {
-		if (page) return page === section;
-		return !(railed && (section === SOURCES || section === ACCOUNT));
+		return page ? page === section : sectionIds.includes(section);
 	}
 
 	let activeSection = $state('');
@@ -227,18 +225,15 @@
 		searchGroups.reduce((n, g) => n + g.defs.length, 0) + (themeMatches ? 2 : 0)
 	);
 
-	const allSections: MenuItem[] = [
+	const sectionItems: MenuItem[] = [
 		{ value: GENERAL, label: 'General', icon: SlidersHorizontal },
 		...registryTabs.map((c) => ({
 			value: c.id,
 			label: c.label,
 			icon: c.id === 'appearance' ? Palette : c.id === 'editor' ? PenLine : undefined
 		})),
-		{ value: SHORTCUTS, label: 'Shortcuts', icon: Keyboard },
-		{ value: SOURCES, label: 'Sources', icon: FolderInput },
-		{ value: ACCOUNT, label: 'Account', icon: UserRound }
+		{ value: SHORTCUTS, label: 'Shortcuts', icon: Keyboard }
 	];
-	const sectionItems = $derived(allSections.filter((i) => hosts(i.value)));
 
 	let currentItem = $derived(sectionItems.find((i) => i.value === activeSection));
 
@@ -616,8 +611,7 @@
 		themes = await session.listThemes();
 		accentSetting = (await getSetting<string>('appearance.accent')) ?? 'default';
 		const saved = viewTab.state?.activeSection;
-		activeSection =
-			page ?? (saved && sectionIds.includes(saved) && hosts(saved) ? saved : sectionIds[0]);
+		activeSection = page ?? (saved && hosts(saved) ? saved : sectionIds[0]);
 		loadSources();
 		loadGeneral();
 		loadAccount();
@@ -626,7 +620,7 @@
 	$effect(() => {
 		if (!settingsRequest.section || !activeSection || !hosts(settingsRequest.section)) return;
 		const section = settingsRequest.take();
-		if (section && sectionIds.includes(section)) untrack(() => selectSection(section));
+		if (section) untrack(() => selectSection(section));
 	});
 
 	const DEFAULT_SERVER = 'https://api.limestone.app';
@@ -1262,48 +1256,13 @@
 		themes.filter((t) => t.type === themeType).map((t) => ({ value: t.key, label: t.name }))
 	);
 
-	let installedFonts: string[] = $state([]);
-	invoke<string[]>('list_fonts')
-		.then((names) => (installedFonts = names.filter(fontLoads)))
-		.catch((e) => console.error('list fonts failed', e));
-
-	function fontLoads(name: string): boolean {
-		const pen = document.createElement('canvas').getContext('2d');
-		if (!pen) return true;
-		const width = (family: string) => {
-			pen.font = `40px ${family}`;
-			return pen.measureText('mmmwwiillQg&@1234').width;
-		};
-		return ['monospace', 'serif'].some((g) => width(`'${name}', ${g}`) !== width(g));
-	}
-
-	const fontStack = (name: string) => `'${name}', system-ui, sans-serif`;
-
-	function fontItems(def: SettingDef): MenuEntry[] {
-		const presets = (def.options ?? []).map((o) => ({
-			value: String(o.value),
-			label: o.label,
-			font: String(o.value)
-		}));
-		const listed = new Set(presets.map((p) => p.label));
-		const current = String(settings.get(def.key));
-		const others = installedFonts
-			.filter((name) => !listed.has(name) && !/['\\]/.test(name))
-			.map((name) => ({ value: fontStack(name), label: name, font: fontStack(name) }));
-		if (![...presets, ...others].some((o) => o.value === current))
-			presets.push({ value: current, label: selectLabel(def), font: current });
-		return others.length
-			? [...presets, { kind: 'divider', section: 'On this computer' }, ...others]
-			: presets;
-	}
+	loadFonts();
 
 	function selectLabel(def: SettingDef): string {
 		const value = settings.get(def.key);
 		const option = def.options?.find((o) => o.value === value);
 		if (option) return option.label;
-		return def.installedFonts
-			? String(value).split(',')[0].replace(/['"]/g, '').trim()
-			: String(value);
+		return def.installedFonts ? fontName(String(value)) : String(value);
 	}
 
 	let selectMenuOpen = $state(false);
@@ -1313,7 +1272,7 @@
 	const openSelectItems = $derived.by((): MenuEntry[] => {
 		const def = openSelectDef;
 		if (!def) return [];
-		if (def.installedFonts) return fontItems(def);
+		if (def.installedFonts) return fontItems(def.options ?? [], String(settings.get(def.key)));
 		const items: MenuEntry[] = (def.options ?? []).map((o) => ({
 			value: String(o.value),
 			label: o.label
@@ -1530,7 +1489,7 @@
 {/snippet}
 
 {#snippet sourcesBar()}
-	{#if page}<span class="who-name">Sources</span>{/if}
+	<span class="who-name">Sources</span>
 	{@render searchChip(
 		'Search sources',
 		() => sourceQuery,
@@ -1869,9 +1828,6 @@
 					</section>
 				{/each}
 			{:else if activeSection === SOURCES}
-				{#if !page}
-					<div class="who-inline">{@render sourcesBar()}</div>
-				{/if}
 				{#if sourceError}
 					<p class="source-error">{sourceError}</p>
 				{/if}
@@ -2182,9 +2138,6 @@
 						</form>
 					</div>
 				{:else if account}
-					{#if !page}
-						<div class="who-inline">{@render identity()}</div>
-					{/if}
 					<div class="account">
 						<div class="account-main">
 							{#if statusError}
@@ -2350,12 +2303,16 @@
 							<section>
 								<h2 class="label">Account</h2>
 								{#if status}
-									<button class="line act" type="button" onclick={() => (nameOpen = true)}>
+									<button
+										class="line act focus-line"
+										type="button"
+										onclick={() => (nameOpen = true)}
+									>
 										<PenLine size={15} strokeWidth={1.75} />
 										{nameSaved ? 'Edit name' : 'Add a name'}
 									</button>
 									<button
-										class="line act"
+										class="line act focus-line"
 										type="button"
 										title="Changing it signs out your other devices"
 										onclick={() => (passwordOpen = true)}
@@ -2368,7 +2325,7 @@
 									{/if}
 									{#if sessions.length > 1}
 										<button
-											class="line act"
+											class="line act focus-line"
 											type="button"
 											disabled={manageBusy}
 											onclick={() => endSessions()}
@@ -2378,12 +2335,21 @@
 										</button>
 									{/if}
 								{/if}
-								<button class="line act" type="button" disabled={authBusy} onclick={signOutAction}>
+								<button
+									class="line act focus-line"
+									type="button"
+									disabled={authBusy}
+									onclick={signOutAction}
+								>
 									<LogOut size={15} strokeWidth={1.75} />
 									Sign out
 								</button>
 								{#if status}
-									<button class="line act danger" type="button" onclick={() => (deleteOpen = true)}>
+									<button
+										class="line act danger focus-line"
+										type="button"
+										onclick={() => (deleteOpen = true)}
+									>
 										<Trash2 size={15} strokeWidth={1.75} />
 										Delete account
 									</button>
@@ -3076,8 +3042,7 @@
 		border-bottom: 1px solid var(--color-bg);
 	}
 
-	.who-inner,
-	.who-inline {
+	.who-inner {
 		display: flex;
 		align-items: center;
 		gap: 9px;
@@ -3088,10 +3053,6 @@
 		width: var(--page-width);
 		height: 100%;
 		margin: 0 auto;
-	}
-
-	.who-inline {
-		margin: 14px 0 28px;
 	}
 
 	.who-name {
@@ -3681,12 +3642,12 @@
 		gap: 16px;
 	}
 
-	:is(.who-inner, .who-inline) .search-chip {
+	.who-inner .search-chip {
 		height: 30px;
 		flex-basis: 190px;
 	}
 
-	:is(.who-inner, .who-inline) .search-chip + .pill-btn {
+	.who-inner .search-chip + .pill-btn {
 		margin-left: 0;
 	}
 
@@ -3868,5 +3829,11 @@
 	.capture .keycap {
 		background: var(--color-bg);
 		color: var(--color-text-primary);
+	}
+
+	.accent-swatch:focus-visible {
+		box-shadow:
+			0 0 0 2px var(--color-surface),
+			0 0 0 3.5px var(--focus-ring);
 	}
 </style>

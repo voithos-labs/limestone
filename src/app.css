@@ -70,7 +70,8 @@ input[type='number']::-webkit-outer-spin-button {
 	--tag-fg-l: 30%;
 
 	/* keyboard focus ring */
-	--focus-ring: rgba(0, 0, 0, 0.3);
+	--focus-ring: rgba(0, 0, 0, 0.5);
+	--focus-mark: linear-gradient(var(--focus-ring), var(--focus-ring));
 	--focus-border: var(--color-ui-muted);
 }
 
@@ -84,7 +85,7 @@ input[type='number']::-webkit-outer-spin-button {
 	--color-text-primary-rgb: 237 237 237;
 	--tag-bg-l: 26%;
 	--tag-fg-l: 82%;
-	--focus-ring: rgba(255, 255, 255, 0.34);
+	--focus-ring: rgba(255, 255, 255, 0.5);
 	--error-fg: var(--color-error, #ff5f57);
 	--chip-bg: rgba(255, 255, 255, 0.055);
 	--chip-bg-hover: rgba(255, 255, 255, 0.085);
@@ -137,18 +138,45 @@ input[type='number']::-webkit-outer-spin-button {
 	outline: none;
 }
 
-/* umm uhh gotta work on this */
-button:focus-visible,
-a:focus-visible,
-[role='button']:focus-visible,
-[role='menuitem']:focus-visible,
-[role='tab']:focus-visible,
-select:focus-visible,
-summary:focus-visible {
-	box-shadow:
-		0 0 0 2px var(--color-bg),
-		0 0 0 3.5px var(--focus-ring);
+:where(:focus-visible) {
 	border-radius: 5px;
+}
+
+:is(button, a, [role='button'], [role='tab'], select, summary):focus-visible {
+	box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+}
+
+:is(a, .text-btn, .focus-line):focus-visible {
+	box-shadow: none;
+	color: var(--color-text-primary);
+	text-decoration: underline;
+	text-decoration-thickness: 1.5px;
+	text-underline-offset: 3px;
+}
+
+.focus-out:focus-visible {
+	box-shadow: none;
+	outline: 1.5px solid var(--focus-ring);
+	outline-offset: 3px;
+}
+
+.primary:focus-visible {
+	box-shadow:
+		0 0 0 1.5px var(--focus-fill, var(--color-accent)),
+		inset 0 0 0 1.5px var(--color-surface);
+}
+
+.primary.danger {
+	--focus-fill: var(--error-fg);
+}
+
+.check:focus-visible {
+	box-shadow: none;
+}
+
+.check:focus-visible .box {
+	border-color: var(--color-text-primary);
+	box-shadow: 0 0 0 1.5px var(--focus-ring);
 }
 
 html,

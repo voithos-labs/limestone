@@ -12,6 +12,7 @@
 </script>
 
 <script lang="ts">
+	import { focusItem, itemKey } from '#lib/focus.js';
 	import { SvelteSet } from 'svelte/reactivity';
 	import type View from '#lib/models/View.svelte.js';
 	import type {
@@ -488,14 +489,10 @@
 	}
 
 	// ── Keyboard ───────────────────────────────────────────────────────────────
-	// Arrows move between items (rows: up/down; cards: all four, a row at a time vertically),
-	// Home/End jump, Enter opens, Space ticks the checkbox, Escape lets go. Any open menu or
-	// popover owns the keyboard instead, as does any text field. With nothing focused, the first
-	// list on the page takes the first arrow press and focuses its first (or last) item
 	let listEl: HTMLDivElement | null = $state(null);
-	let focusIdx = $state(-1);
 
 	const ITEM = '[data-id].row, [data-id].card';
+	const ARROWS = `${ITEM}, .step:enabled, button:is(.new, .new-card, .slot)`;
 
 	function items(): HTMLElement[] {
 		return Array.from(listEl?.querySelectorAll<HTMLElement>(ITEM) ?? []);
@@ -509,7 +506,7 @@
 		const a = document.activeElement as HTMLElement | null;
 		const free = !a || a === document.body || !!a.closest('.view-body');
 		if (!free || a?.closest('input, textarea, [contenteditable], .editor')) return;
-		tick().then(() => focusItem(0));
+		tick().then(() => focusItem(items()[0]));
 	});
 
 	// ── Reorder: drag a row (no handle) and the others make room; the row's own click is
@@ -814,101 +811,6 @@
 		if (a && listEl?.contains(a) && a.matches('.row, .card')) a.blur();
 	}
 
-	function focusItem(i: number) {
-		const els = items();
-		if (els.length === 0) return;
-		focusIdx = Math.max(0, Math.min(els.length - 1, i));
-		els[focusIdx].focus({ preventScroll: true });
-		els[focusIdx].scrollIntoView({ block: 'nearest' });
-	}
-
-	// how many cards share the first card's row: that's the vertical stride
-	function perRow(): number {
-		const els = items();
-		if (els.length < 2) return 1;
-		const top = els[0].offsetTop;
-		let n = 1;
-		while (n < els.length && els[n].offsetTop === top) n++;
-		return n;
-	}
-
-	function keyboardBusy(): boolean {
-		const a = document.activeElement as HTMLElement | null;
-		if (a && (a.matches('input, textarea, select') || a.isContentEditable)) return true;
-		return !!document.querySelector('.menu, .pop, .overlay, .ctx-menu, [role="dialog"]');
-	}
-
-	function onListKey(e: KeyboardEvent) {
-		if (keyboardBusy() || renamingId) return;
-		const id = items()[focusIdx]?.dataset.id;
-		const row = rows.rows.find((r) => r.id === id);
-		const grid = layout === 'grid';
-		const stride = grid ? perRow() : 1;
-		switch (e.key) {
-			case 'ArrowDown':
-				e.preventDefault();
-				focusItem(focusIdx + stride);
-				break;
-			case 'ArrowUp':
-				e.preventDefault();
-				focusItem(focusIdx - stride);
-				break;
-			case 'ArrowRight':
-				if (!grid) return;
-				e.preventDefault();
-				focusItem(focusIdx + 1);
-				break;
-			case 'ArrowLeft':
-				if (!grid) return;
-				e.preventDefault();
-				focusItem(focusIdx - 1);
-				break;
-			case 'Home':
-				e.preventDefault();
-				focusItem(0);
-				break;
-			case 'End':
-				e.preventDefault();
-				focusItem(items().length - 1);
-				break;
-			case 'Enter':
-				if (!row) return;
-				e.preventDefault();
-				onOpenRow?.(row.id);
-				break;
-			case ' ':
-				if (!row || !checkField) return;
-				e.preventDefault();
-				if (rows.memberOf(row, checkField)) rows.toggle(row, checkField);
-				break;
-			case 'Escape':
-				(document.activeElement as HTMLElement | null)?.blur();
-				focusIdx = -1;
-				break;
-		}
-	}
-
-	// the page's first list catches an arrow press when nothing that uses arrows has focus:
-	// the body, a scroller, a container clicked into. Otherwise the browser scrolls the page
-	function onDocKey(e: KeyboardEvent) {
-		if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-		if (e.defaultPrevented || keyboardBusy()) return;
-		const a = document.activeElement as HTMLElement | null;
-		if (a && a !== document.body && a !== document.documentElement) {
-			if (a.matches('button, a, [role="button"], [role="menuitem"], [tabindex="0"]')) return;
-			if (a.closest('.list-face, .grid')) return;
-		}
-		const first = document.querySelector<HTMLElement>(`.content-area.active :is(${ITEM})`);
-		if (!first || !listEl?.contains(first)) return;
-		e.preventDefault();
-		focusItem(e.key === 'ArrowDown' ? 0 : items().length - 1);
-	}
-
-	$effect(() => {
-		document.addEventListener('keydown', onDocKey);
-		return () => document.removeEventListener('keydown', onDocKey);
-	});
-
 	// ── Create: an inline row at the bottom, Enter to add ───────────────────────
 	let newTitle = $state('');
 	let newEl: HTMLInputElement | null = $state(null);
@@ -986,7 +888,6 @@
 		<button
 			class="add"
 			type="button"
-			tabindex="-1"
 			aria-label="{checkField ? 'New todo' : 'New note'} in {g.label}"
 			title={checkField ? 'New todo' : 'New note'}
 			onclick={() => startIn(g.key)}
@@ -1072,7 +973,13 @@
 
 {#snippet moreRows()}
 	{#key visible}
-		<button class="more" type="button" disabled={rows.loadingMore} use:autoMore onclick={showMore}>
+		<button
+			class="more focus-line"
+			type="button"
+			disabled={rows.loadingMore}
+			use:autoMore
+			onclick={showMore}
+		>
 			<ChevronDown size={14} strokeWidth={1.75} />
 			<span>{rows.loadingMore ? 'Loading' : `${rows.total - rows.rows.length} more`}</span>
 		</button>
@@ -1087,9 +994,9 @@
 	<div
 		class="grid"
 		role="list"
+		data-arrows={ARROWS}
 		bind:this={listEl}
 		tabindex="-1"
-		onkeydown={onListKey}
 		onpointermove={onListPointerMove}
 	>
 		{#each groups as g (g.key)}
@@ -1109,7 +1016,6 @@
 			{#if !collapsedGroups.has(g.key)}
 				{#each g.items as row (row.id)}
 					<NoteCard
-						onFocus={() => (focusIdx = items().findIndex((el) => el.dataset.id === row.id))}
 						{row}
 						{rows}
 						{editors}
@@ -1151,8 +1057,8 @@
 		class:grouping={!!groupDragKey}
 		bind:this={listEl}
 		role="list"
+		data-arrows={ARROWS}
 		tabindex="-1"
-		onkeydown={onListKey}
 		onpointermove={onListPointerMove}
 		onclickcapture={onListClickCapture}
 		onpointerdowncapture={onListPointerDown}
@@ -1220,7 +1126,13 @@
 							onauxclick={(e) => {
 								if (e.button === 1) onOpenRow?.(row.id, true);
 							}}
-							onfocus={(e) => (focusIdx = items().indexOf(e.currentTarget))}
+							aria-label={row.title || 'untitled'}
+							onkeydown={(e) =>
+								itemKey(
+									e,
+									(how) => onOpenRow?.(row.id, how),
+									member && checkField && (() => rows.toggle(row, checkField))
+								)}
 							oncontextmenu={(e) => editors.menu(e, row.id)}
 						>
 							{#if row.document_type === 'pdf'}
@@ -1422,7 +1334,7 @@
 	.grid {
 		outline: none;
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+		grid-template-columns: repeat(auto-fill, minmax(calc(260px * var(--view-zoom, 1)), 1fr));
 		gap: 12px;
 		margin: 0 24px;
 		font-family: var(--font-ui);
@@ -1461,13 +1373,23 @@
 		position: relative;
 		display: flex;
 		align-items: center;
-		gap: 12px;
-		height: 36px;
+		gap: calc(12px * var(--view-zoom, 1));
+		height: calc(36px * var(--view-zoom, 1));
 		margin: 0 -10px;
 		padding: 0 10px;
 		border-radius: 8px;
 		cursor: pointer;
 		transition: background-color 80ms ease;
+	}
+
+	.row > :global(*),
+	.group-head > :global(*),
+	.day-head,
+	.new-card,
+	.slot,
+	.empty,
+	.more {
+		zoom: var(--view-zoom, 1);
 	}
 
 	.dated {
@@ -1476,7 +1398,7 @@
 
 	.dated .group {
 		position: relative;
-		padding: 8px 0 8px calc(var(--day) + 22px);
+		padding: 8px 0 8px calc((var(--day) + 22px) * var(--view-zoom, 1));
 	}
 
 	.dated .group + .group {
@@ -1507,12 +1429,12 @@
 	}
 
 	.dated .group:has(small) {
-		min-height: 63px;
+		min-height: calc(47px * var(--view-zoom, 1) + 16px);
 		box-sizing: border-box;
 	}
 
 	.dated > .row.new {
-		margin-left: calc(var(--day) + 12px);
+		margin-left: calc((var(--day) + 22px) * var(--view-zoom, 1) - 10px);
 	}
 
 	.in-project {
@@ -1531,11 +1453,11 @@
 		}
 
 		.dated .group {
-			padding-left: calc(var(--day) + 14px);
+			padding-left: calc((var(--day) + 14px) * var(--view-zoom, 1));
 		}
 
 		.dated > .row.new {
-			margin-left: calc(var(--day) + 4px);
+			margin-left: calc((var(--day) + 14px) * var(--view-zoom, 1) - 10px);
 		}
 	}
 
@@ -1649,7 +1571,9 @@
 	}
 
 	.row:focus-visible {
-		background: var(--chip-bg);
+		background:
+			var(--focus-mark) 0 50% / 2px 16px no-repeat,
+			var(--chip-bg);
 	}
 
 	.row:hover,
@@ -1665,9 +1589,13 @@
 		top: 0;
 		bottom: 0;
 		left: 100%;
-		width: 26px;
+		width: calc(26px * var(--view-zoom, 1));
 		border-radius: 0 8px 8px 0;
 		background: inherit;
+	}
+
+	.row:focus-visible::before {
+		background: var(--chip-bg);
 	}
 
 	.check,

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '#lib/focus.js';
 	import { reportError } from '#lib/overlays.svelte.js';
 	import { mark } from '#lib/overlays.svelte.js';
 	import { tick, untrack } from 'svelte';
@@ -38,7 +39,7 @@
 	import Folder, { folderId, folderIdPath, folderIdSource } from '#lib/models/Folder.js';
 	import { foldersHidden } from '#lib/models/Settings.svelte.js';
 	import View, { listSavedViewJSON, sanitizeName } from '#lib/models/View.svelte.js';
-	import { actions, isMac, type Action } from '#lib/shortcuts.js';
+	import { actions, isMac, keysFor, keyTokens, type Action } from '#lib/shortcuts.js';
 	import { highlightTitle, highlightSnippet } from '#lib/util/dom.js';
 	import { palette, type ShareTarget } from '#lib/overlays.svelte.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
@@ -150,11 +151,16 @@
 		'palette.open',
 		'doc.new'
 	]);
+	function shortcutHint(a: Action): string | undefined {
+		const spec = keysFor(a, session.settings)[0];
+		return spec && keyTokens(spec).join(isMac ? '' : '+');
+	}
+
 	function actionItem(a: Action): Item {
 		return {
 			id: `act:${a.id}`,
 			label: a.title,
-			hint: a.defaultKeys?.[0]?.replace('mod', '⌘').replace('arrowleft', '←'),
+			hint: shortcutHint(a),
 			icon: SlashSquare,
 			kind: 'command',
 			run: () => a.run(session)
@@ -170,7 +176,9 @@
 	};
 	const appCommands = $derived([
 		sourceCommand,
-		...actions.filter((a) => !SKIP_ACTIONS.has(a.id) && a.category !== 'sidebar').map(actionItem)
+		...actions
+			.filter((a) => !SKIP_ACTIONS.has(a.id) && !a.id.startsWith('sidebar.item_'))
+			.map(actionItem)
 	]);
 
 	// ── Search results into items ─────────────────────────────────────────────
@@ -467,13 +475,22 @@
 		const items = hits.map(resultItem);
 		// a handful of each: the palette is for the thing you have in mind, not a listing
 		const places = items.filter((i) => i.kind !== 'doc').slice(0, 5);
-		const docs = items.filter((i) => i.kind === 'doc').slice(0, 8);
-		if (places.length) out.push({ title: 'Places', items: places });
-		if (docs.length) out.push({ title: 'Documents', items: docs });
 		const cmds = [...createCommands, ...appCommands].filter((c) =>
 			c.label.toLowerCase().includes(q)
 		);
-		if (cmds.length) out.push({ title: 'Commands', items: cmds.slice(0, 4) });
+		const named = cmds.filter(
+			(c) =>
+				q.length > 2 &&
+				c.label
+					.toLowerCase()
+					.replace(/^open /, '')
+					.startsWith(q)
+		);
+		const docs = items.filter((i) => i.kind === 'doc').slice(0, cmds.length ? 5 : 8);
+		if (named.length) out.push({ title: 'Commands', items: named.slice(0, 3) });
+		if (places.length) out.push({ title: 'Places', items: places });
+		if (docs.length) out.push({ title: 'Documents', items: docs });
+		if (cmds.length && !named.length) out.push({ title: 'Commands', items: cmds.slice(0, 4) });
 		return out;
 	});
 
@@ -708,6 +725,7 @@
 						? palette.picker?.label
 						: 'Search and commands'}
 			tabindex="-1"
+			use:modal
 			onmousedown={(e) => e.stopPropagation()}
 			onkeydown={onKey}
 		>
@@ -719,6 +737,11 @@
 				{/if}
 				<input
 					class="input"
+					role="combobox"
+					aria-expanded="true"
+					aria-controls="palette-list"
+					aria-activedescendant={flat[active] ? `palette-${active}` : undefined}
+					aria-label="Search"
 					bind:this={inputEl}
 					bind:value={query}
 					placeholder={projectMode
@@ -734,7 +757,7 @@
 				<kbd class="esc">esc</kbd>
 			</div>
 
-			<div class="list" bind:this={listEl}>
+			<div class="list" id="palette-list" role="listbox" bind:this={listEl}>
 				{#if flat.length === 0 && (!pickMode || pickedFor !== null)}
 					<div class="empty">
 						{pickMode
@@ -758,6 +781,10 @@
 							{@const Icon = item.icon}
 							<button
 								class="row"
+								id="palette-{i}"
+								role="option"
+								aria-selected={i === active}
+								tabindex="-1"
 								class:active={i === active}
 								class:deleted={item.deleted}
 								data-active={i === active ? '' : undefined}

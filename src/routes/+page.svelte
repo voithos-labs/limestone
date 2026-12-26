@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
 	import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -20,6 +20,7 @@
 	import ContextMenu from '../components/overlays/ContextMenu.svelte';
 	import { actionForKey, keyCapture } from '#lib/shortcuts.js';
 	import { editorTakesKey } from '#lib/shortcuts.js';
+	import { arrowKey, browserKey, escapeKey, inEditable, tabKey, trackFocus } from '#lib/focus.js';
 	import { runStartupUpdateCheck, notePostUpdate } from '#lib/services/updater.svelte.js';
 	import { toasts } from '#lib/overlays.svelte.js';
 	import { startWatching, onSourceReconciled } from '#lib/models/Source.js';
@@ -37,18 +38,42 @@
 
 	$effect(() => {
 		if (addSourceRequest.pending) {
-			untrack(() => session?.editors[0].focusTab({ kind: rail ? 'sources' : 'settings' }));
+			untrack(() => session?.editors[0].focusTab({ kind: 'sources' }));
 		}
 	});
 
 	$effect(() => {
 		const section = settingsRequest.section;
 		if (!section) return;
-		const kind = rail && (section === 'account' || section === 'sources') ? section : 'settings';
+		const kind = section === 'account' || section === 'sources' ? section : 'settings';
 		untrack(() => session?.editors[0].focusTab({ kind }));
 	});
 
 	const rail = $derived(session?.railed ?? false);
+	let peek: boolean | 'held' | null = $state(null);
+
+	$effect.pre(() => {
+		void rail;
+		const middle = (pane: Element) => {
+			const { left, width } = pane.getBoundingClientRect();
+			return left + width / 2;
+		};
+		const panes = [...document.querySelectorAll('.content-area')].map((el) => ({
+			el,
+			from: middle(el)
+		}));
+		void tick().then(() => {
+			if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+			for (const { el, from } of panes) {
+				const dx = from - middle(el);
+				if (Math.abs(dx) < 1) continue;
+				el.firstElementChild?.animate(
+					[{ transform: `translateX(${dx}px)` }, { transform: 'none' }],
+					{ duration: 80, easing: 'ease-out' }
+				);
+			}
+		});
+	});
 	const isMac = $derived(
 		resolveWindowStyle(session?.settings.get<string>('appearance.window_style') ?? null) === 'macos'
 	);
@@ -219,6 +244,8 @@
 	});
 
 	function onKeydown(e: KeyboardEvent) {
+		window.removeEventListener('keydown', onUnclaimedKey);
+		window.addEventListener('keydown', onUnclaimedKey);
 		if (!session || e.repeat || e.defaultPrevented || keyCapture.active) return;
 		// Before the lookup: this handler captures, so anything it takes never reaches the
 		// document, even a shortcut the reader has bound to an app action.
@@ -231,18 +258,6 @@
 	}
 
 	const SCROLL_STEP = 48;
-	// `.editor` is aragonite's own class, not a promised API, but it earns its place: focus can
-	// rest on the editor root, which is neither a form field nor contenteditable, and without it
-	// arrow keys would scroll the page while the reader is only moving the caret. `#lib/shortcuts`
-	// depends on it too.
-	const EDITABLE =
-		'input, textarea, select, [contenteditable=""], [contenteditable="true"], .editor';
-
-	function inEditable(e: KeyboardEvent): boolean {
-		const t = e.target as HTMLElement | null;
-		const a = document.activeElement as HTMLElement | null;
-		return !!(t?.closest(EDITABLE) || a?.closest(EDITABLE));
-	}
 
 	function activeScroller(): HTMLElement | null {
 		const area = document.querySelector('.content-area.active');
@@ -262,8 +277,16 @@
 		return null;
 	}
 
-	function onArrowScroll(e: KeyboardEvent) {
+	function onUnclaimedKey(e: KeyboardEvent) {
 		if (e.defaultPrevented || keyCapture.active) return;
+		if (tabKey(e) || arrowKey(e) || escapeKey(e) || browserKey(e, isMac)) e.preventDefault();
+		else onArrowScroll(e);
+	}
+
+	onMount(trackFocus);
+	onMount(() => () => window.removeEventListener('keydown', onUnclaimedKey));
+
+	function onArrowScroll(e: KeyboardEvent) {
 		if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
 		if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
 		if (inEditable(e)) return;
@@ -279,12 +302,11 @@
 	// the last tab closes.
 	$effect(() => {
 		if (!session) return;
-		if (rail) session.settlePlaces();
+		session.settlePlaces();
 		for (const ed of session.editors) {
-			const railHome = rail && ed === session.editors[0];
+			const railHome = ed === session.editors[0];
 			if (ed.strip.length === 0 && !railHome) {
-				if (session.editors.length > 1) session.closeEditor(ed);
-				else ed.openHome();
+				session.closeEditor(ed);
 				return;
 			}
 			const f = ed.focused;
@@ -295,8 +317,7 @@
 				(f?.kind === 'tab' && ed.tabs.some((t) => t.id === f.id));
 			if (!valid) {
 				if (railHome) ed.showPlace(TabState.forHome());
-				else if (rail) ed.focusTab({ kind: 'tab', id: ed.strip[0].id });
-				else ed.openHome();
+				else ed.focusTab({ kind: 'tab', id: ed.strip[0].id });
 			}
 		}
 	});
@@ -315,30 +336,26 @@
 	}
 </script>
 
-<svelte:window
-	onkeydowncapture={onKeydown}
-	onkeydown={onArrowScroll}
-	onfocus={reapplyMica}
-	onresize={reapplyMica}
-/>
+<svelte:window onkeydowncapture={onKeydown} onfocus={reapplyMica} onresize={reapplyMica} />
 
 {#if session}
 	{@const [first, second] = session.editors}
 	<div
 		class="app-layout"
 		class:railed={rail}
+		class:held={peek === 'held'}
+		class:peek={peek === true}
+		class:unpeek={peek === false}
 		class:mac={isMac}
 		style:--pane-cols={second
 			? session.editors.map((e) => `minmax(0, ${e.flex}fr)`).join(' ')
 			: '1fr'}
 	>
-		{#if rail}
-			<Rail {session} grip={!isMac} />
-		{/if}
-		<TopBar {session} onAddSource={addSource}></TopBar>
+		<Rail {session} grip={rail && !isMac} bind:peek />
+		<TopBar {session} />
 		<div class="panes">
 			{#each session.editors as editor (editor)}
-				<Pane {editor} {session} onAddSource={addSource} />
+				<Pane {editor} {session} />
 			{/each}
 			{#if second}
 				<div
@@ -365,39 +382,76 @@
 
 <style>
 	.app-layout {
-		display: flex;
-		flex-direction: column;
+		--rail-width: 48px;
+		--peek-time: 0ms;
+		display: grid;
+		grid-template-columns: 0 minmax(0, 1fr);
+		grid-template-rows: auto minmax(0, 1fr);
 		height: 100vh;
 		background: transparent;
 	}
 
 	.app-layout.railed {
-		display: grid;
-		grid-template-columns: 48px minmax(0, 1fr);
-		grid-template-rows: auto minmax(0, 1fr);
+		grid-template-columns: var(--rail-width) minmax(0, 1fr);
 		--pane-inset-left: 0px;
 	}
 
-	.app-layout.railed > :global(.rail) {
+	@media (prefers-reduced-motion: no-preference) {
+		.app-layout {
+			--peek-time: 80ms;
+		}
+	}
+
+	.app-layout.held :global(.content-area:first-of-type) {
+		clip-path: inset(0 0 0 calc(var(--rail-width) - 12px) round var(--pane-radius));
+	}
+
+	.app-layout.peek :global(.content-area:first-of-type) {
+		animation: tuck var(--peek-time) ease-out both;
+	}
+
+	.app-layout.unpeek :global(.content-area:first-of-type) {
+		animation: untuck var(--peek-time) ease-out;
+	}
+
+	@keyframes tuck {
+		from {
+			clip-path: inset(0 round var(--pane-radius));
+		}
+		to {
+			clip-path: inset(0 0 0 calc(var(--rail-width) - 12px) round var(--pane-radius));
+		}
+	}
+
+	@keyframes untuck {
+		from {
+			clip-path: inset(0 0 0 calc(var(--rail-width) - 12px) round var(--pane-radius));
+		}
+		to {
+			clip-path: inset(0 round var(--pane-radius));
+		}
+	}
+
+	.app-layout > :global(.rail) {
 		grid-column: 1;
 		grid-row: 1 / 3;
 	}
 
-	.app-layout.railed > :global(.nav-bar) {
+	.app-layout > :global(.nav-bar) {
 		grid-column: 2;
 		grid-row: 1;
 	}
 
-	.app-layout.railed > .panes {
+	.app-layout > .panes {
 		grid-column: 2;
 		grid-row: 2;
 	}
 
-	.app-layout.railed.mac > :global(.rail) {
+	.app-layout.mac > :global(.rail) {
 		grid-row: 2;
 	}
 
-	.app-layout.railed.mac > :global(.nav-bar) {
+	.app-layout.mac > :global(.nav-bar) {
 		grid-column: 1 / 3;
 	}
 
@@ -406,7 +460,6 @@
 		display: grid;
 		grid-template-columns: var(--pane-cols);
 		grid-template-rows: minmax(0, 1fr);
-		flex: 1;
 		min-height: 0;
 	}
 

@@ -2,9 +2,9 @@
 
 Copyright 2026 Voithos Labs. All rights reserved.
 
-The source code in this repository is source-available under the Functional
-Source License (see [LICENSE.md](LICENSE.md)). **The brand assets described here
-are not.** They are excluded from that grant and are licensed only as set out
+The source code in this repository is free software under the GNU Affero General
+Public License, version 3 or later (see [LICENSE](LICENSE)). **The brand assets
+described here are not.** They are excluded from that grant and are licensed only as set out
 below.
 
 ## What this covers
@@ -28,7 +28,7 @@ Because the icons are build inputs, a fork cannot compile without them. So we
 grant one narrow permission:
 
 - You **may** reproduce the Brand Assets to the limited extent necessary to
-  build and run the software locally for a Permitted Purpose under the FSL.
+  build and run the software locally.
 - You **may** refer to the project by name to describe or discuss it, including
   stating accurately that your work is derived from or compatible with
   Limestone. This is ordinary nominative use and needs no permission.

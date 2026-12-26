@@ -1,7 +1,9 @@
 <script lang="ts">
+	import { itemKey } from '#lib/focus.js';
 	import { onMount, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import {
+		Cat,
 		Check,
 		ChevronDown,
 		CircleCheckBig,
@@ -89,6 +91,7 @@
 	import DateValueEditor from '../views/editors/DateValueEditor.svelte';
 	import Menu from '../ui/Menu.svelte';
 	import CoverTools from '../ui/CoverTools.svelte';
+	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import PageBanner from '../ui/PageBanner.svelte';
 	import CoverSourceDialog from '../dialogs/CoverSourceDialog.svelte';
 	import MoveDialog from '../dialogs/MoveDialog.svelte';
@@ -107,11 +110,13 @@
 	const isToday = $derived(sameDay(shown, clock.today));
 	const iso = $derived(isoDay(shown));
 	const showNote = $derived(settings.get<boolean>('today.note') ?? true);
+	const showCat = $derived(settings.get<boolean>('today.cat') ?? true);
 	const byProject = $derived(settings.get<boolean>('today.by_project') ?? false);
 	const showSubtasks = $derived(settings.get<boolean>('today.subtasks') ?? false);
 	const showSuggestions = $derived(settings.get<boolean>('today.suggestions') ?? true);
 	let pageEl: HTMLElement | null = $state(null);
 	let pageWidth = $state(0);
+	let scrollEl: HTMLElement | null = $state(null);
 	const narrow = $derived(pageWidth > 0 && pageWidth < NARROW);
 
 	const view = View.create('Today');
@@ -383,7 +388,8 @@
 	function openRow(id: string, how: boolean | 'side' = false) {
 		Doc.load(id)
 			.then((d) => {
-				if (how === 'side') editor.beside().openDetail(TabState.docContent(d), 'Today');
+				if (how === 'side' || (!how && editor.peer))
+					editor.beside().openDetail(TabState.docContent(d), 'Today');
 				else if (!how && d instanceof MarkdownHandle && !d.deletedAt && noteDialog)
 					noteDialog.open(d);
 				else editor.openDoc(d);
@@ -466,6 +472,7 @@
 		{ value: 'suggestions', label: 'Suggestions', icon: Lightbulb },
 		{ value: 'subtasks', label: 'Subtasks', icon: ListChecks },
 		{ value: 'by_project', label: 'Group by project', icon: Group },
+		...(narrow || !showNote ? [] : [{ value: 'cat', label: 'Cat', icon: Cat }]),
 		{ kind: 'divider' },
 		...(cover.url ? [] : [{ value: 'cover', label: 'Add cover', icon: ImageIcon }]),
 		{
@@ -479,7 +486,8 @@
 		...(showNote ? ['note'] : []),
 		...(showSuggestions ? ['suggestions'] : []),
 		...(showSubtasks ? ['subtasks'] : []),
-		...(byProject ? ['by_project'] : [])
+		...(byProject ? ['by_project'] : []),
+		...(showCat ? ['cat'] : [])
 	]);
 
 	async function openOptions() {
@@ -516,7 +524,8 @@
 	onpointerleave={() => (cover.nearTop = false)}
 >
 	{#if cover.full}<PageBanner {cover} />{/if}
-	<div class="scroll">
+	<ScrollThumb scroller={scrollEl} top={cover.url && !cover.full ? 208 : 63} />
+	<div class="scroll" bind:this={scrollEl}>
 		{#if cover.url && !cover.full}<PageBanner {cover} />{/if}
 		<div class="tools" style:--tool-ink={cover.toolInk || null}>
 			{#if cover.url}
@@ -554,7 +563,7 @@
 			</h1>
 
 			<div class="bar">
-				<pre class="cat" aria-hidden="true">{catAsleep}</pre>
+				{#if showCat}<pre class="cat" aria-hidden="true">{catAsleep}</pre>{/if}
 				<input
 					type="text"
 					placeholder={addLabel}
@@ -576,7 +585,7 @@
 				</button>
 			</div>
 
-			<div class="list" class:opening>
+			<div class="list" class:opening data-arrows=".row, .step:enabled">
 				{#each groups as group (group[0]?.id)}
 					<div class="group">
 						{#each group as row (row.id)}
@@ -590,11 +599,20 @@
 								data-id={row.id}
 								style:--in-delay="{order.get(row.id)}ms"
 								role="group"
+								aria-label={row.title}
+								tabindex="-1"
+								onkeydown={(e) =>
+									itemKey(
+										e,
+										(how) => openRow(row.id, how),
+										() => rows.toggle(row, done)
+									)}
 								oncontextmenu={(e) => editors?.menu(e, row.id)}
 							>
 								<button
 									class="check"
 									type="button"
+									tabindex="-1"
 									role="checkbox"
 									aria-checked={checked}
 									aria-label="Done"
@@ -602,7 +620,12 @@
 								>
 									<span class="box"><Check size={12} strokeWidth={3} /></span>
 								</button>
-								<button class="name" type="button" onclick={(e) => openRow(row.id, openHow(e))}>
+								<button
+									class="name"
+									type="button"
+									tabindex="-1"
+									onclick={(e) => openRow(row.id, openHow(e))}
+								>
 									<span class="text">{row.title}</span>
 									{#if dayOf(row, due) && !checked}<small>
 											due {dayName(dayOf(row, due))}
@@ -612,6 +635,7 @@
 									<button
 										class="count"
 										type="button"
+										tabindex="-1"
 										aria-expanded={unfolded}
 										title={unfolded ? 'Hide subtasks' : 'Show subtasks'}
 										onclick={() =>
@@ -624,6 +648,7 @@
 									<button
 										class="repeat"
 										type="button"
+										tabindex="-1"
 										title={repeatLabel(rawStatefulValue(row, repeat))}
 										aria-label="Repeats: {repeatLabel(rawStatefulValue(row, repeat))}"
 										onclick={(e) => editors?.edit(row, repeat, e.currentTarget)}
@@ -777,17 +802,17 @@
 		grid-template: 'date bar' 44px 'note list' 1fr / minmax(0, 6fr) minmax(0, 5fr);
 		gap: 26px var(--side-gap);
 		box-sizing: border-box;
-		max-width: var(--view-max-width);
+		max-width: calc(var(--view-max-width) + 80px);
 		min-height: 100%;
 		margin: 0 auto;
-		padding: calc(96px - var(--cover-gap)) 24px 60px;
+		padding: calc(96px - var(--cover-gap)) 64px 60px;
 	}
 
 	.inner.narrow {
 		grid-template: 'date' 44px 'bar' 44px 'list' auto 'note' 1fr / minmax(0, var(--feed-width));
 		justify-content: center;
 		row-gap: 20px;
-		padding-top: calc(66px - var(--cover-gap));
+		padding: calc(66px - var(--cover-gap)) 24px 60px;
 	}
 
 	.inner.alone {
@@ -1005,9 +1030,14 @@
 		}
 	}
 
+	.row:focus-visible {
+		box-shadow: none;
+		--row-mark: var(--focus-mark) 0 50% / 2px 16px no-repeat;
+	}
+
 	.row:hover,
 	.row:focus-visible {
-		background: var(--chip-bg);
+		background: var(--row-mark, none), var(--chip-bg);
 	}
 
 	.check,

@@ -67,6 +67,7 @@
 	import { fabContextMenu } from '../views/NewFab.svelte';
 	import { createInView } from '#lib/views/FaceRows.svelte.js';
 	import { useForToday } from '#lib/views/daily.js';
+	import { appEditorShortcut } from '#lib/shortcuts.js';
 
 	let {
 		view,
@@ -83,6 +84,32 @@
 		face: string;
 		folder?: string | null;
 	};
+
+	const ZOOMS = [0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+	const savedZoom = untrack(() => tab?.state.view_zoom);
+	let zoom = $state(typeof savedZoom === 'number' ? savedZoom : 1);
+
+	async function zoomKey(e: KeyboardEvent) {
+		const shortcut = appEditorShortcut(e);
+		if (!shortcut || e.defaultPrevented || activeFace?.type === 'doc') return;
+		if (!bodyEl?.closest('.content-area.active')) return;
+		if (document.querySelector('.menu, .pop, .overlay, .ctx-menu, [role="dialog"]')) return;
+		e.preventDefault();
+		const at = ZOOMS.indexOf(zoom) + (shortcut === 'zoom-in' ? 1 : -1);
+		const next = shortcut === 'zoom-reset' ? 1 : ZOOMS[at];
+		if (!next || next === zoom) return;
+		const edge = bodyEl.getBoundingClientRect().top;
+		const held =
+			bodyEl.scrollTop > 0 &&
+			[...bodyEl.querySelectorAll<HTMLElement>('.view-inner [data-id]')].find(
+				(el) => el.getBoundingClientRect().bottom > edge
+			);
+		const was = held ? held.getBoundingClientRect().top : 0;
+		zoom = next;
+		if (tab) tab.state.view_zoom = zoom;
+		await tick();
+		if (held && held.isConnected) bodyEl.scrollTop += held.getBoundingClientRect().top - was;
+	}
 
 	let noteDialog: NoteDialog | null = $state(null);
 	const MAX_STEPS = 50;
@@ -810,7 +837,12 @@
 	{/if}
 {/snippet}
 
-<svelte:window onkeydown={(e) => undoKey(e, view.id, bodyEl)} />
+<svelte:window
+	onkeydown={(e) => {
+		undoKey(e, view.id, bodyEl);
+		void zoomKey(e);
+	}}
+/>
 
 <div class="view-page">
 	{#if gone}
@@ -883,6 +915,7 @@
 				class:board={activeFace?.type === 'kanban'}
 				class:column={columned}
 				class:fades-in={fadesIn}
+				style:--view-zoom={zoom}
 			>
 				{#if activeFace?.type === 'doc'}
 					<DocFace
@@ -905,10 +938,11 @@
 						onNew={canNote ? newIn : undefined}
 					/>
 				{:else if activeFace?.type === 'masonry'}
-					<MasonryFace bind:this={faceView} {view} face={activeFace} {onOpenRow} />
+					<MasonryFace bind:this={faceView} {view} face={activeFace} {zoom} {onOpenRow} />
 				{:else if activeFace?.type === 'feed'}
 					<FeedFace
 						bind:this={faceView}
+						{zoom}
 						composer={!canNote}
 						moveable
 						{view}
@@ -921,6 +955,7 @@
 				{:else if activeFace?.type === 'kanban'}
 					<KanbanFace
 						bind:this={faceView}
+						{zoom}
 						{view}
 						face={activeFace}
 						{onOpenRow}
@@ -929,6 +964,7 @@
 				{:else if activeFace?.type === 'dashboard'}
 					<DashboardFace
 						bind:this={faceView}
+						{zoom}
 						{view}
 						face={activeFace}
 						{onOpenRow}
@@ -936,6 +972,7 @@
 						{editor}
 						{settings}
 						{onOpenUnit}
+						onNew={canNote ? newIn : undefined}
 						onNewFolder={canAdd && fabItems.some((i) => i.value === 'new-folder')
 							? () => (newFolderOpen = true)
 							: undefined}

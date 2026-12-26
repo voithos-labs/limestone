@@ -194,6 +194,7 @@
 						class="prop"
 						class:empty={!filled}
 						class:pill
+						class:check={inline && field.type === 'boolean'}
 						type="button"
 						title={fieldLabel(field)}
 						use:ctxMenu={() => propMenu(entry.view, field)}
@@ -404,5 +405,13 @@
 	.prop:hover {
 		background: var(--chip-bg-hover);
 		color: var(--color-text-primary);
+	}
+
+	.prop.pill:focus-visible {
+		box-shadow: none;
+	}
+
+	.prop.pill:focus-visible .prop-value :global(:is(.pill, .status-pill)) {
+		box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 	}
 </style>
