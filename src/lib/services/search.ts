@@ -159,14 +159,21 @@ async function recents(scope?: SearchScope): Promise<SearchResult[]> {
 	return merged.slice(0, MAX_RESULTS).map((m) => m.result);
 }
 
+function lowered(column: string, needle: string): string {
+	return [...new Set(needle)]
+		.filter((c) => c > '\x7f' && c.toUpperCase() !== c && [...c.toUpperCase()].length === 1)
+		.reduce((sql, c) => `replace(${sql}, '${c.toUpperCase()}', '${c}')`, `lower(${column})`);
+}
+
 // instr matches first (e.g. q:"lo" => a:"lobster")
 async function titleMatches(q: string, scope?: SearchScope): Promise<DocRow[]> {
 	const s = scoped(scope);
 	const needle = q.toLowerCase();
+	const title = lowered('d.title', needle);
 	return select<DocRow>(
 		`SELECT id, title, rel_path, source_id, accessed_at, deleted_at, document_type FROM documents d
-		 WHERE instr(lower(d.title), ?) > 0${liveOnly(scope)}${namedOnly(scope)}${s.and}
-		 ORDER BY instr(lower(d.title), ?) ASC, length(d.title) ASC LIMIT ?`,
+		 WHERE instr(${title}, ?) > 0${liveOnly(scope)}${namedOnly(scope)}${s.and}
+		 ORDER BY instr(${title}, ?) ASC, length(d.title) ASC LIMIT ?`,
 		[needle, ...s.params, needle, TITLE_POOL]
 	);
 }
@@ -357,11 +364,13 @@ function container(
 
 async function containerMatches(q: string): Promise<SearchResult[]> {
 	if (q.length < CONTAINER_PREFIX_MIN_CHARS) return [];
-	const like = q.toLowerCase() + '%';
+	const needle = q.toLowerCase();
+	const like = needle + '%';
+	const slug = lowered('slug', needle);
 	const matchLen = [...q].length;
 	const [sources, groups] = await Promise.all([
 		select<{ id: string; title: string }>(
-			'SELECT id, title FROM sources WHERE lower(title) LIKE ? ORDER BY length(title) ASC, title ASC LIMIT ?',
+			`SELECT id, title FROM sources WHERE ${lowered('title', needle)} LIKE ? ORDER BY length(title) ASC, title ASC LIMIT ?`,
 			[like, CONTAINER_MAX_RESULTS]
 		),
 		select<{
@@ -371,9 +380,9 @@ async function containerMatches(q: string): Promise<SearchResult[]> {
 			source_id: string | null;
 		}>(
 			`SELECT id, slug, group_type, source_id FROM (
-           SELECT id, slug, 'tag' AS group_type, NULL AS source_id FROM tags WHERE lower(slug) LIKE ?1
+           SELECT id, slug, 'tag' AS group_type, NULL AS source_id FROM tags WHERE ${slug} LIKE ?1
            UNION ALL
-           SELECT id, slug, 'folder' AS group_type, source_id FROM folders WHERE parent_id IS NOT NULL AND lower(slug) LIKE ?1
+           SELECT id, slug, 'folder' AS group_type, source_id FROM folders WHERE parent_id IS NOT NULL AND ${slug} LIKE ?1
          ) ORDER BY (group_type = 'folder') ASC, length(slug) ASC, slug ASC LIMIT ?2`,
 			[like, CONTAINER_MAX_RESULTS]
 		)
