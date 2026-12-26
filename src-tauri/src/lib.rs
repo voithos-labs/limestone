@@ -392,7 +392,7 @@ pub fn run() {
             commands::history_commands::history_load,
             commands::history_commands::history_append,
             commands::history_commands::history_copy,
-            commands::history_commands::history_drop,
+            commands::history_commands::history_pack,
             commands::history_commands::history_remove,
             commands::history_commands::history_move,
             commands::history_commands::sync_load,

@@ -63,7 +63,7 @@ pub fn history_load(
     app: AppHandle,
     source_id: String,
     doc_id: String,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<(String, String)>, String> {
     let dir = dir_of(&source_root(&app, &source_id)?, &doc_id)?;
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
@@ -73,10 +73,12 @@ pub fn history_load(
     let mut out = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
-        if !is_chunk(&entry.file_name().to_string_lossy()) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_chunk(&name) {
             continue;
         }
-        out.push(B64.encode(fs::read(entry.path()).map_err(|e| e.to_string())?));
+        let bytes = fs::read(entry.path()).map_err(|e| e.to_string())?;
+        out.push((name, B64.encode(bytes)));
     }
     Ok(out)
 }
@@ -128,20 +130,28 @@ pub fn history_copy(
 }
 
 #[tauri::command(async)]
-pub fn history_drop(
+pub fn history_pack(
     app: AppHandle,
     source_id: String,
     doc_id: String,
-    hashes: Vec<String>,
+    hash: String,
+    data: String,
+    replaces: Vec<String>,
 ) -> Result<(), String> {
     let root = source_root(&app, &source_id)?;
     ensure_writable(&root)?;
     let dir = dir_of(&root, &doc_id)?;
-    for hash in hashes {
-        if !is_chunk(&hash) {
-            return Err(format!("invalid history change hash: {hash:?}"));
-        }
-        match fs::remove_file(dir.join(hash)) {
+    let bytes = B64.decode(data.as_bytes()).map_err(|e| e.to_string())?;
+    replace_chunks(&dir, &hash, &bytes, &replaces)
+}
+
+fn replace_chunks(dir: &Path, hash: &str, bytes: &[u8], replaces: &[String]) -> Result<(), String> {
+    if !is_chunk(hash) || !replaces.iter().all(|name| is_chunk(name)) {
+        return Err("invalid history change hash".to_string());
+    }
+    atomic_write(&dir.join(hash), bytes).map_err(|e| e.to_string())?;
+    for name in replaces.iter().filter(|name| *name != hash) {
+        match fs::remove_file(dir.join(name)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
             _ => {}
         }
@@ -651,7 +661,7 @@ pub(crate) async fn sweep_orphans(app: &AppHandle, pool: &sqlx::SqlitePool, sour
 
 #[cfg(test)]
 mod tests {
-    use super::{legacy_path_key, migrate_layout};
+    use super::{legacy_path_key, migrate_layout, replace_chunks};
     use crate::services::fs::doc_dir;
     use std::fs;
     use std::path::PathBuf;
@@ -661,6 +671,27 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn packing_writes_the_pack_and_removes_only_what_it_replaces() {
+        let dir = sandbox("pack");
+        let name = |c: &str| c.repeat(64);
+        for c in ["a", "b", "c"] {
+            fs::write(dir.join(name(c)), c).unwrap();
+        }
+        fs::write(dir.join("meta.json"), "{}").unwrap();
+
+        assert!(replace_chunks(&dir, &name("d"), b"p", &["meta.json".to_string()]).is_err());
+        assert!(!dir.join(name("d")).exists());
+
+        let replaces = [name("a"), name("b"), name("d"), name("e")];
+        replace_chunks(&dir, &name("d"), b"pack", &replaces).unwrap();
+        assert_eq!(fs::read(dir.join(name("d"))).unwrap(), b"pack");
+        assert_eq!(fs::read(dir.join(name("c"))).unwrap(), b"c");
+        assert!(dir.join("meta.json").exists());
+        assert!(!dir.join(name("a")).exists() && !dir.join(name("b")).exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
