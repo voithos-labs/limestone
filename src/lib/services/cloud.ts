@@ -72,6 +72,7 @@ import {
 	type SyncState,
 	type SyncStore
 } from '#lib/services/sync.js';
+import { pageStyles, type PageStyle } from '#lib/services/pageStyle.svelte.js';
 
 /* ---------------------------------- Types --------------------------------- */
 
@@ -108,6 +109,23 @@ interface At {
 }
 
 type Saved = SyncState & Partial<At> & { refs?: string[] };
+
+const PAGE = '$page.';
+
+function pageKeys(id: string): Row['properties'] {
+	const page = Object.entries(pageStyles.of(id));
+	return Object.fromEntries(page.map(([key, value]) => [PAGE + key, value]));
+}
+
+function splitPage(row: Row): { page: PageStyle; properties: Row['properties'] } {
+	const page: Record<string, unknown> = {};
+	const properties: Row['properties'] = {};
+	for (const [key, value] of Object.entries(row.properties)) {
+		if (key.startsWith(PAGE)) page[key.slice(PAGE.length)] = value;
+		else properties[key] = value;
+	}
+	return { page, properties };
+}
 
 /* --------------------------------- Timing --------------------------------- */
 
@@ -317,7 +335,7 @@ class SourceStore implements SyncStore {
 			title: r.title,
 			rel_path: r.rel_path,
 			tags: (JSON.parse(r.tags) as string[]).sort(),
-			properties: JSON.parse(r.properties),
+			properties: { ...JSON.parse(r.properties), ...pageKeys(r.id) },
 			created_at: iso(r.created_at),
 			updated_at: iso(r.updated_at),
 			accessed_at: iso(r.accessed_at),
@@ -427,12 +445,12 @@ class SourceStore implements SyncStore {
 
 	async docs(): Promise<{ row: Row; sync: SyncState | null }[]> {
 		if (!this.states) {
-			const held = await invoke<Record<string, { sync: Saved | null; theirs: string[] }>>(
-				'sync_load',
-				{ sourceId: this.sourceId }
-			);
+			const held = await invoke<
+				Record<string, { sync: Saved | null; theirs: string[]; page: PageStyle | null }>
+			>('sync_load', { sourceId: this.sourceId });
 			this.states = new Map();
-			for (const [id, { sync, theirs }] of Object.entries(held)) {
+			for (const [id, { sync, theirs, page }] of Object.entries(held)) {
+				if (page) pageStyles.hold(id, page);
 				if (sync) this.states.set(id, sync);
 				if (theirs.length) this.theirs.set(id, new Set(theirs));
 			}
@@ -501,8 +519,9 @@ class SourceStore implements SyncStore {
 		this.reshaped = true;
 		const text = await historyText(this.ref(id));
 		const source = await (this.source ??= getSource(this.sourceId));
+		const { page, properties } = splitPage(row);
 		const create = () =>
-			MarkdownHandle.create(source, row.title, row.rel_path, [], row.properties, row.id);
+			MarkdownHandle.create(source, row.title, row.rel_path, [], properties, row.id);
 		const doc = await create().catch(async () => {
 			await execute(`DELETE FROM documents WHERE id = ?1 AND mtime IS NULL`, [id]);
 			return create();
@@ -515,6 +534,7 @@ class SourceStore implements SyncStore {
 			requestReconcile(this.sourceId);
 			throw e;
 		});
+		if (!equal(page, pageStyles.of(id))) await pageStyles.save(doc, doc.relPath, page);
 		const [made] = await this.rows(id);
 		if (made) this.local.set(id, made);
 		this.fresh.delete(id);
@@ -678,15 +698,19 @@ class SourceStore implements SyncStore {
 			noteSelfWrite(this.sourceId, cur.rel_path, mtime);
 			cur.created_at = createdAt;
 		}
-		if (!equal(row.properties, JSON.parse(cur.properties))) {
+		const { page, properties } = splitPage(row);
+		if (!equal(page, pageStyles.of(row.id))) {
+			await pageStyles.save(this.ref(row.id), cur.rel_path, page);
+		}
+		if (!equal(properties, JSON.parse(cur.properties))) {
 			const mtime = await invoke<number>('set_document_properties', {
 				id: row.id,
 				sourceId: this.sourceId,
 				relPath: cur.rel_path,
-				properties: row.properties
+				properties
 			});
 			noteSelfWrite(this.sourceId, cur.rel_path, mtime);
-			cur.properties = JSON.stringify(row.properties);
+			cur.properties = JSON.stringify(properties);
 		}
 		const updatedAt = ms(row.updated_at);
 		if (updatedAt !== null && updatedAt > cur.updated_at) {
@@ -1354,6 +1378,12 @@ export function requestSync(sourceId: string, edit = false): void {
 	if (edit && timers.has(sourceId)) return;
 	const wait = quick(sourceId) ? SYNC_LIVE_MS : SYNC_ALONE_MS;
 	schedule(sourceId, edit ? wait : SYNC_DEBOUNCE_MS);
+}
+
+export async function savePageStyle(doc: MarkdownHandle, style: PageStyle): Promise<void> {
+	await pageStyles.save(doc, doc.relPath, style);
+	cloudStatus.changed(doc.source.id);
+	requestSync(doc.source.id, true);
 }
 
 export function syncEdit(sourceId: string, docId: string): void {
@@ -2382,6 +2412,7 @@ async function copyNote(
 		}
 		await copy.saveContent(body);
 		await copy.saveMeta({ createdAt: new Date(row.created_at) });
+		await pageStyles.copy({ id: row.id, source: { id: sourceId } }, copy, rel);
 	} catch (e) {
 		await dropCopy(copy).catch((err) => console.error('removing a failed copy failed', err));
 		throw e;

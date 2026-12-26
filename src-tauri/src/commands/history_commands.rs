@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::commands::source_commands::find_source;
 use crate::services::fs::{
     atomic_write, doc_dir, docs_root, has_history, move_dir, newest_change_ms, read_meta,
-    set_meta_sync, set_meta_theirs, write_meta, DocMeta, META_FILE,
+    rewrite_meta, set_meta_sync, set_meta_theirs, write_meta, DocMeta, META_FILE,
 };
 use crate::services::Source;
 use crate::AppData;
@@ -100,9 +100,13 @@ pub async fn history_append(
     let dir = dir_of(&root, &doc_id)?;
     let bytes = B64.decode(data.as_bytes()).map_err(|e| e.to_string())?;
     atomic_write(&dir.join(hash), &bytes).map_err(|e| e.to_string())?;
+    ensure_meta(&app_data.db, &dir, &doc_id).await
+}
+
+async fn ensure_meta(pool: &sqlx::SqlitePool, dir: &Path, doc_id: &str) -> Result<(), String> {
     if !dir.join(META_FILE).exists() {
-        if let Some(meta) = seed_meta(&app_data.db, &doc_id).await? {
-            write_meta(&dir, &meta).map_err(|e| e.to_string())?;
+        if let Some(meta) = seed_meta(pool, doc_id).await? {
+            write_meta(dir, &meta).map_err(|e| e.to_string())?;
         }
     }
     Ok(())
@@ -177,6 +181,44 @@ async fn seed_meta(pool: &sqlx::SqlitePool, doc_id: &str) -> Result<Option<DocMe
 pub struct DocSync {
     sync: Value,
     theirs: Vec<String>,
+    page: Value,
+}
+
+fn page_of(meta: &DocMeta) -> Value {
+    meta.fields.get("page").cloned().unwrap_or_default()
+}
+
+#[tauri::command(async)]
+pub fn page_style_load(app: AppHandle, source_id: String, doc_id: String) -> Result<Value, String> {
+    let dir = dir_of(&source_root(&app, &source_id)?, &doc_id)?;
+    Ok(read_meta(&dir)
+        .map(|meta| page_of(&meta))
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+pub async fn page_style_save(
+    app_data: State<'_, AppData>,
+    app: AppHandle,
+    source_id: String,
+    doc_id: String,
+    rel_path: String,
+    style: Value,
+) -> Result<(), String> {
+    let root = source_root(&app, &source_id)?;
+    ensure_writable(&root)?;
+    let dir = dir_of(&root, &doc_id)?;
+    ensure_meta(&app_data.db, &dir, &doc_id).await?;
+    rewrite_meta(&root, &doc_id, &rel_path, |fields| {
+        if let Some(obj) = fields.as_object_mut() {
+            if style.as_object().is_none_or(|s| s.is_empty()) {
+                obj.shift_remove("page");
+            } else {
+                obj.insert("page".to_string(), style);
+            }
+        }
+    })
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
@@ -191,10 +233,11 @@ pub fn sync_load(app: AppHandle, source_id: String) -> Result<HashMap<String, Do
         let Some(meta) = read_meta(&entry.path()) else {
             continue;
         };
-        if !meta.sync.is_null() || !meta.theirs.is_empty() {
+        let page = page_of(&meta);
+        if !meta.sync.is_null() || !meta.theirs.is_empty() || !page.is_null() {
             let id = entry.file_name().to_string_lossy().into_owned();
             let DocMeta { sync, theirs, .. } = meta;
-            out.insert(id, DocSync { sync, theirs });
+            out.insert(id, DocSync { sync, theirs, page });
         }
     }
     Ok(out)

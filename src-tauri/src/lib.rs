@@ -404,6 +404,8 @@ pub fn run() {
             commands::history_commands::sync_assets,
             commands::history_commands::sync_assets_save,
             commands::history_commands::sync_theirs_save,
+            commands::history_commands::page_style_load,
+            commands::history_commands::page_style_save,
             commands::history_commands::sync_epoch,
             commands::history_commands::sync_reset,
             commands::history_commands::sync_purged_load,

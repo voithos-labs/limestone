@@ -84,6 +84,7 @@
 	import { open as openDialog } from '@tauri-apps/plugin-dialog';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import type { MenuEntry, MenuItem } from '#lib/overlays.svelte.js';
+	import { fontItems, fontName, loadFonts } from '#lib/services/fonts.svelte.js';
 	import type Session from '#lib/models/Session.svelte.js';
 	import type { ThemeEntry, ViewTab } from '#lib/models/Session.svelte.js';
 	import {
@@ -1255,48 +1256,13 @@
 		themes.filter((t) => t.type === themeType).map((t) => ({ value: t.key, label: t.name }))
 	);
 
-	let installedFonts: string[] = $state([]);
-	invoke<string[]>('list_fonts')
-		.then((names) => (installedFonts = names.filter(fontLoads)))
-		.catch((e) => console.error('list fonts failed', e));
-
-	function fontLoads(name: string): boolean {
-		const pen = document.createElement('canvas').getContext('2d');
-		if (!pen) return true;
-		const width = (family: string) => {
-			pen.font = `40px ${family}`;
-			return pen.measureText('mmmwwiillQg&@1234').width;
-		};
-		return ['monospace', 'serif'].some((g) => width(`'${name}', ${g}`) !== width(g));
-	}
-
-	const fontStack = (name: string) => `'${name}', system-ui, sans-serif`;
-
-	function fontItems(def: SettingDef): MenuEntry[] {
-		const presets = (def.options ?? []).map((o) => ({
-			value: String(o.value),
-			label: o.label,
-			font: String(o.value)
-		}));
-		const listed = new Set(presets.map((p) => p.label));
-		const current = String(settings.get(def.key));
-		const others = installedFonts
-			.filter((name) => !listed.has(name) && !/['\\]/.test(name))
-			.map((name) => ({ value: fontStack(name), label: name, font: fontStack(name) }));
-		if (![...presets, ...others].some((o) => o.value === current))
-			presets.push({ value: current, label: selectLabel(def), font: current });
-		return others.length
-			? [...presets, { kind: 'divider', section: 'On this computer' }, ...others]
-			: presets;
-	}
+	loadFonts();
 
 	function selectLabel(def: SettingDef): string {
 		const value = settings.get(def.key);
 		const option = def.options?.find((o) => o.value === value);
 		if (option) return option.label;
-		return def.installedFonts
-			? String(value).split(',')[0].replace(/['"]/g, '').trim()
-			: String(value);
+		return def.installedFonts ? fontName(String(value)) : String(value);
 	}
 
 	let selectMenuOpen = $state(false);
@@ -1306,7 +1272,7 @@
 	const openSelectItems = $derived.by((): MenuEntry[] => {
 		const def = openSelectDef;
 		if (!def) return [];
-		if (def.installedFonts) return fontItems(def);
+		if (def.installedFonts) return fontItems(def.options ?? [], String(settings.get(def.key)));
 		const items: MenuEntry[] = (def.options ?? []).map((o) => ({
 			value: String(o.value),
 			label: o.label

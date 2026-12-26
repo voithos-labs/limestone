@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { returnFocus, typing } from '#lib/focus.js';
 	import { tick, untrack } from 'svelte';
-	import { Check, Search, Plus } from '@lucide/svelte';
+	import { Check, ChevronRight, Search, Plus } from '@lucide/svelte';
+	import Menu from './Menu.svelte';
 	import type { MenuItem, MenuEntry } from '#lib/overlays.svelte.js';
 	import { isMenuItem as isItem } from '#lib/overlays.svelte.js';
 
@@ -48,6 +49,8 @@
 	let activeIndex = $state(-1);
 	let query = $state('');
 	let searchEl: HTMLInputElement | null = $state(null);
+	let flyout: string | null = $state(null);
+	let flyoutAnchor: HTMLElement | null = $state(null);
 
 	const filtered = $derived(
 		!searchable || query.trim() === ''
@@ -59,6 +62,8 @@
 	);
 
 	const actionable = $derived(filtered.filter(isItem));
+
+	const flyoutMenu = $derived(actionable.find((i) => i.value === flyout)?.menu);
 
 	const showCreate = $derived(
 		searchable &&
@@ -109,6 +114,7 @@
 		if (!open) return;
 		if (menuEl?.contains(e.target as Node)) return;
 		if (anchor?.contains(e.target as Node)) return;
+		if (flyoutMenu && (e.target as Element).closest('.menu')) return;
 		open = false;
 	}
 
@@ -117,7 +123,7 @@
 	}
 
 	function onKey(e: KeyboardEvent) {
-		if (!open) return;
+		if (!open || flyoutMenu) return;
 		if (e.key === 'Escape') {
 			open = false;
 			e.preventDefault();
@@ -135,6 +141,9 @@
 						? navCount - 1
 						: (activeIndex - 1 + navCount) % navCount;
 			revealActive('nearest');
+			e.preventDefault();
+		} else if (e.key === 'ArrowRight' && actionable[activeIndex]?.menu) {
+			activate(actionable[activeIndex]);
 			e.preventDefault();
 		} else if (e.key === 'Enter') {
 			if (activeIndex >= 0 && actionable[activeIndex]) {
@@ -154,6 +163,7 @@
 			wasOpen = true;
 			untrack(() => {
 				if (query !== '') query = '';
+				flyout = null;
 				activeIndex = actionable.findIndex((i) => i.value === selected);
 				if (activeIndex < 0 && actionable.length > 0) activeIndex = 0;
 			});
@@ -192,6 +202,11 @@
 	});
 
 	function activate(entry: MenuItem) {
+		if (entry.menu) {
+			flyoutAnchor = menuEl?.querySelector(`[data-mi="${CSS.escape(entry.value)}"]`) ?? null;
+			flyout = flyout === entry.value ? null : entry.value;
+			return;
+		}
 		onSelect(entry.value);
 		if (!multiple && !entry.keepOpen) open = false;
 	}
@@ -234,12 +249,14 @@
 					{@const itemIdx = actionable.indexOf(entry)}
 					<button
 						class="menu-item"
-						class:active={activeIndex === itemIdx}
+						class:active={activeIndex === itemIdx || flyout === entry.value}
 						class:selected={isChecked(entry.value)}
 						class:danger={entry.danger}
 						type="button"
 						id="{uid}-{itemIdx}"
 						role={multiple || selected !== undefined ? 'menuitemcheckbox' : 'menuitem'}
+						aria-haspopup={entry.menu ? 'menu' : undefined}
+						aria-expanded={entry.menu ? flyout === entry.value : undefined}
 						aria-checked={multiple || selected !== undefined ? isChecked(entry.value) : undefined}
 						tabindex="-1"
 						data-mi={entry.value}
@@ -253,6 +270,9 @@
 						{#if entry.hint}<span class="item-hint">{entry.hint}</span>{/if}
 						{#if isChecked(entry.value)}
 							<Check size={13} strokeWidth={2} />
+						{/if}
+						{#if entry.menu}
+							<span class="item-more"><ChevronRight size={13} strokeWidth={2} /></span>
 						{/if}
 					</button>
 				{:else if entry.section}
@@ -282,6 +302,18 @@
 			{/if}
 		</div>
 	</div>
+	{#if flyoutMenu}
+		<Menu
+			bind:open={() => true, (v) => !v && (flyout = null)}
+			anchor={flyoutAnchor}
+			placement="right"
+			{...flyoutMenu}
+			onSelect={(value) => {
+				flyoutMenu?.onSelect(value);
+				open = false;
+			}}
+		/>
+	{/if}
 {/if}
 
 <style>
@@ -374,6 +406,13 @@
 		margin-left: auto;
 		padding-left: 16px;
 		font-size: 12px;
+		color: var(--color-ui-muted);
+	}
+
+	.item-more {
+		display: inline-flex;
+		margin-left: auto;
+		padding-left: 12px;
 		color: var(--color-ui-muted);
 	}
 

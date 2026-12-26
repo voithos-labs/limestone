@@ -443,6 +443,16 @@ export interface MenuItem {
 	danger?: boolean;
 	hint?: string; // its current state, trailing in muted text
 	font?: string;
+	menu?: MenuFlyout;
+}
+
+export interface MenuFlyout {
+	items: MenuEntry[];
+	selected?: string;
+	searchable?: boolean;
+	placeholder?: string;
+	maxWidth?: number;
+	onSelect: (value: string) => void;
 }
 
 export interface MenuDivider {

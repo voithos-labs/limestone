@@ -91,6 +91,7 @@
 	import { type GoneAction } from '../pages/GoneActions.svelte';
 	import { edgeColumn } from '#lib/focus.js';
 	import DocumentHero from './DocumentHero.svelte';
+	import { pageStyles } from '#lib/services/pageStyle.svelte.js';
 	import DocNotices from './DocNotices.svelte';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import HistoryPanel from './HistoryPanel.svelte';
@@ -229,6 +230,7 @@
 
 	async function open(h: MarkdownHandle) {
 		let c = '';
+		const styled = pageStyles.load(h).catch((e) => console.error('page style failed', e));
 		try {
 			c = await readBody(h).catch(async (e) => {
 				const moved =
@@ -246,6 +248,7 @@
 			}
 			h.adoptAsDraft();
 		}
+		await styled;
 		if (h !== handle) return;
 		had.push(c);
 		setEditorText(c);
@@ -1028,7 +1031,10 @@
 				? 'source'
 				: 'live'
 	);
-	let font = $derived(settings.get<string>('editor.font') ?? 'sans-serif');
+	let font = $derived(
+		(handle && pageStyles.font(handle.id)) ?? settings.get<string>('editor.font') ?? 'sans-serif'
+	);
+	const pageWidth = $derived(flow || !handle ? null : pageStyles.width(handle.id));
 
 	function setZoom(next: number) {
 		const el = scroller();
@@ -1532,6 +1538,7 @@
 			{onOpenFolder}
 			{showOpenFolder}
 			{showSync}
+			styled
 			{textTags}
 			onTextTag={findTextTag}
 			onRemoveTextTag={removeTextTag}
@@ -1564,6 +1571,7 @@
 	bind:this={wrapperEl}
 	{@attach followLinks(() => editor, onActivate)}
 	style="--editor-font-size: {zoom}px; --font-editor: {font}; --font-code: var(--font-mono)"
+	style:--page-max-width={pageWidth}
 	onkeydowncapture={onKeydown}
 	onkeydown={(e) => e.key === 'ArrowUp' && onArrow(e)}
 	onclick={onClickBelow}

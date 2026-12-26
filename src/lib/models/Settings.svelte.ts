@@ -378,6 +378,10 @@ export function registerSettings(s: SettingsState): void {
 	appSettings = s;
 }
 
+export function settingDef(key: string): SettingDef | undefined {
+	return SETTINGS_REGISTRY.flatMap((c) => c.settings).find((d) => d.key === key);
+}
+
 export function foldersHidden(): boolean {
 	return appSettings?.get<string>('general.folders') === 'hide';
 }
