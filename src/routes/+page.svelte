@@ -54,7 +54,6 @@
 
 	$effect.pre(() => {
 		void rail;
-		void session?.railNamed;
 		const middle = (pane: Element) => {
 			const { left, width } = pane.getBoundingClientRect();
 			return left + width / 2;
@@ -344,7 +343,6 @@
 	<div
 		class="app-layout"
 		class:railed={rail}
-		class:named={session.railNamed}
 		class:held={peek === 'held'}
 		class:peek={peek === true}
 		class:unpeek={peek === false}
@@ -391,10 +389,6 @@
 		grid-template-rows: auto minmax(0, 1fr);
 		height: 100vh;
 		background: transparent;
-	}
-
-	.app-layout.named {
-		--rail-width: 200px;
 	}
 
 	.app-layout.railed {

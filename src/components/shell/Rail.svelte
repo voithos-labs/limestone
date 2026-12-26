@@ -28,7 +28,6 @@
 	import {
 		GripVertical,
 		LayoutGridCircles,
-		Users,
 		FolderInput,
 		Plus,
 		Settings,
@@ -37,7 +36,6 @@
 		PanelLeftOpen,
 		Pin,
 		PinOff,
-		TextAlignStart,
 		Sun
 	} from '@lucide/svelte';
 
@@ -53,7 +51,11 @@
 	let projects: View[] = $state([]);
 	const groups = $derived(groupProjects(projects, shown));
 	const pinned = $derived(groups.pinned);
-	const others = $derived(groups.recent);
+	const others = $derived(
+		pinned.length
+			? projects.filter((v) => !v.pinned && (v.id === shown || v.id === inside))
+			: groups.recent
+	);
 	const inside = $derived.by(() => {
 		const content = session.active.focusedTab?.content;
 		let sourceId: string;
@@ -227,11 +229,6 @@
 	function barMenu(): CtxEntry[] {
 		return [
 			{
-				label: session.railNamed ? 'Hide names' : 'Show names',
-				icon: TextAlignStart,
-				action: () => void session.settings.set('appearance.sidebar_names', !session.railNamed)
-			},
-			{
 				label: session.railed ? 'Hide sidebar' : 'Keep sidebar open',
 				icon: session.railed ? PanelLeftClose : PanelLeftOpen,
 				action: () => void session.toggleRail()
@@ -349,12 +346,7 @@
 		<span class="mark">
 			{#if v.emoji}<span class="emoji">{v.emoji}</span>{:else}<Icon size={16} />{/if}
 		</span>
-		{@render label(v.slug)}
 	</button>
-{/snippet}
-
-{#snippet label(text: string)}
-	{#if session.railNamed}<span class="label">{text}</span>{/if}
 {/snippet}
 
 <aside
@@ -381,7 +373,6 @@
 			{...press(() => show(TabState.forHome()))}
 		>
 			<span class="mark"><LayoutGridCircles size={16} /></span>
-			{@render label('Home')}
 			{#if shown === 'home'}<span class="notch"></span>{/if}
 		</button>
 		<button
@@ -392,17 +383,6 @@
 			{...press(() => show(TabState.forToday()))}
 		>
 			<span class="mark"><Sun size={16} /></span>
-			{@render label('Today')}
-		</button>
-		<button
-			class="item"
-			class:active={shown === 'shared'}
-			title="Shared"
-			tabindex="-1"
-			{...press(() => show(TabState.forShared()))}
-		>
-			<span class="mark"><Users size={16} /></span>
-			{@render label('Shared')}
 		</button>
 		<div class="rule"></div>
 		{#each pinned as v, i (v.id)}
@@ -419,7 +399,6 @@
 			onclick={() => palette.showProjects()}
 		>
 			<span class="mark"><Plus size={16} /></span>
-			{@render label('Find or create')}
 		</button>
 	</div>
 	<div class="fixed">
@@ -431,7 +410,6 @@
 			{...press(() => openPage('sources'))}
 		>
 			<span class="mark"><FolderInput size={16} /></span>
-			{@render label('Sources')}
 		</button>
 		<button
 			class="item"
@@ -447,7 +425,6 @@
 					<CircleUser size={17} />
 				{/if}
 			</span>
-			{@render label(account ? name || account.email : 'Account')}
 		</button>
 		<button
 			class="item"
@@ -457,7 +434,6 @@
 			{...press(() => openPage('settings'))}
 		>
 			<span class="mark"><Settings size={16} /></span>
-			{@render label('Settings')}
 		</button>
 		<div class="rule"></div>
 		<button
@@ -469,7 +445,6 @@
 			<span class="mark">
 				{#if session.railed}<PanelLeftClose size={16} />{:else}<PanelLeftOpen size={16} />{/if}
 			</span>
-			{@render label(session.railed ? 'Hide sidebar' : 'Keep sidebar open')}
 		</button>
 	</div>
 </aside>
@@ -573,15 +548,6 @@
 		justify-content: center;
 		flex-shrink: 0;
 		width: 34px;
-	}
-
-	.label {
-		min-width: 0;
-		padding-right: 8px;
-		overflow: hidden;
-		white-space: nowrap;
-		text-overflow: ellipsis;
-		font-size: 13px;
 	}
 
 	.item:hover {

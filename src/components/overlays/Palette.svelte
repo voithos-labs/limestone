@@ -475,13 +475,22 @@
 		const items = hits.map(resultItem);
 		// a handful of each: the palette is for the thing you have in mind, not a listing
 		const places = items.filter((i) => i.kind !== 'doc').slice(0, 5);
-		const docs = items.filter((i) => i.kind === 'doc').slice(0, 8);
-		if (places.length) out.push({ title: 'Places', items: places });
-		if (docs.length) out.push({ title: 'Documents', items: docs });
 		const cmds = [...createCommands, ...appCommands].filter((c) =>
 			c.label.toLowerCase().includes(q)
 		);
-		if (cmds.length) out.push({ title: 'Commands', items: cmds.slice(0, 4) });
+		const named = cmds.filter(
+			(c) =>
+				q.length > 2 &&
+				c.label
+					.toLowerCase()
+					.replace(/^open /, '')
+					.startsWith(q)
+		);
+		const docs = items.filter((i) => i.kind === 'doc').slice(0, cmds.length ? 5 : 8);
+		if (named.length) out.push({ title: 'Commands', items: named.slice(0, 3) });
+		if (places.length) out.push({ title: 'Places', items: places });
+		if (docs.length) out.push({ title: 'Documents', items: docs });
+		if (cmds.length && !named.length) out.push({ title: 'Commands', items: cmds.slice(0, 4) });
 		return out;
 	});
 

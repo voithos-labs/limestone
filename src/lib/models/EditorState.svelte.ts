@@ -128,8 +128,7 @@ export class TabState {
 	}
 
 	static placeOf(content: TabContent): string | null {
-		if (content.type === 'home' || content.type === 'today' || content.type === 'shared')
-			return content.id;
+		if (content.type === 'home' || content.type === 'today') return content.id;
 		if (content.type !== 'view' || content.view.temporary || content.view.builtin) return null;
 		return content.view.id;
 	}
@@ -618,7 +617,6 @@ class EditorState {
 	}
 
 	openShared() {
-		if (this.openPlace(TabState.forShared())) return;
 		const tab = this.openTab(TabState.forShared());
 		this.focusTab({ kind: 'tab', id: tab.id });
 	}

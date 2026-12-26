@@ -189,10 +189,6 @@ class Session {
 		return this.settings.get<boolean>('appearance.sidebar') ?? true;
 	}
 
-	get railNamed(): boolean {
-		return this.settings.get<boolean>('appearance.sidebar_names') ?? false;
-	}
-
 	toggleRail(): Promise<void> {
 		return this.settings.set('appearance.sidebar', !this.railed);
 	}
