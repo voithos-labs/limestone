@@ -863,74 +863,6 @@
 		return out;
 	}
 
-	// ── Keyboard: up/down walk a column, left/right hop columns, Enter opens, Space ticks ──
-	function keyboardBusy(): boolean {
-		const a = document.activeElement as HTMLElement | null;
-		if (a && (a.matches('input, textarea, select') || a.isContentEditable)) return true;
-		return !!document.querySelector('.menu, .pop, .overlay, .ctx-menu, [role="dialog"]');
-	}
-
-	function focusCard(el: HTMLElement | undefined | null) {
-		if (!el) return;
-		el.focus({ preventScroll: true });
-		el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-	}
-
-	function onBoardKey(e: KeyboardEvent) {
-		if (keyboardBusy() || !boardEl) return;
-		const a = document.activeElement as HTMLElement | null;
-		const cur = a?.closest<HTMLElement>('.card[data-id]') ?? null;
-		const colBodies = Array.from(boardEl.querySelectorAll<HTMLElement>('.col-body'));
-		const cardsIn = (b: HTMLElement) =>
-			Array.from(b.querySelectorAll<HTMLElement>('.card[data-id]'));
-		const body = cur?.closest<HTMLElement>('.col-body') ?? null;
-		const siblings = body ? cardsIn(body) : [];
-		const i = cur ? siblings.indexOf(cur) : -1;
-		const ci = body ? colBodies.indexOf(body) : -1;
-		const hop = (dir: 1 | -1) => {
-			for (let k = ci + dir; k >= 0 && k < colBodies.length; k += dir) {
-				const cards = cardsIn(colBodies[k]);
-				if (cards.length) return cards[Math.min(Math.max(i, 0), cards.length - 1)];
-			}
-			return null;
-		};
-		switch (e.key) {
-			case 'ArrowDown':
-				e.preventDefault();
-				if (!cur) focusCard(boardEl.querySelector<HTMLElement>('.card[data-id]'));
-				else focusCard(siblings[i + 1]);
-				break;
-			case 'ArrowUp':
-				e.preventDefault();
-				if (cur) focusCard(siblings[i - 1]);
-				break;
-			case 'ArrowRight':
-				e.preventDefault();
-				if (!cur) focusCard(boardEl.querySelector<HTMLElement>('.card[data-id]'));
-				else focusCard(hop(1));
-				break;
-			case 'ArrowLeft':
-				e.preventDefault();
-				if (cur) focusCard(hop(-1));
-				break;
-			case 'Enter':
-				if (!cur) return;
-				e.preventDefault();
-				onOpenRow?.(cur.dataset.id!);
-				break;
-			case ' ': {
-				if (!cur || !checkField) return;
-				e.preventDefault();
-				const row = rows.rows.find((r) => r.id === cur.dataset.id);
-				if (row && rows.memberOf(row, checkField)) rows.toggle(row, checkField);
-				break;
-			}
-			case 'Escape':
-				a?.blur();
-				break;
-		}
-	}
-
 	export function reload() {
 		void rows.load(true);
 	}
@@ -949,7 +881,7 @@
 			style:height="{boardH}px"
 			role="list"
 			tabindex="-1"
-			onkeydown={onBoardKey}
+			data-arrows=".card[data-id], .new-row"
 			onwheel={onWheel}
 			onpointerdowncapture={onBoardPointerDown}
 			onclickcapture={onBoardClickCapture}
@@ -1006,7 +938,7 @@
 											/>
 										{:else}
 											<button
-												class="head"
+												class="head focus-out"
 												type="button"
 												onpointerdown={(e) => armColDrag(e, col)}
 												onclick={(e) => {

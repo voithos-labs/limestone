@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { returnFocus, typing } from '#lib/focus.js';
 	import { tick, untrack } from 'svelte';
 	import { Check, Search, Plus } from '@lucide/svelte';
 	import type { MenuItem, MenuEntry } from '#lib/overlays.svelte.js';
@@ -35,6 +36,8 @@
 		placement?: 'bottom' | 'right';
 		header?: import('svelte').Snippet;
 	} = $props();
+
+	const uid = $props.id();
 
 	function isChecked(value: string): boolean {
 		return multiple ? selectedValues.includes(value) : selected === value;
@@ -157,6 +160,7 @@
 			queueMicrotask(() => {
 				position();
 				if (searchable) searchEl?.focus();
+				else if (!typing()) menuEl?.focus({ preventScroll: true });
 				revealActive('center');
 			});
 			window.addEventListener('resize', position);
@@ -201,8 +205,10 @@
 		style:left="{pos.left}px"
 		style:min-width="{minWidth}px"
 		style:max-width={maxWidth ? `${maxWidth}px` : null}
+		use:returnFocus
 		role="menu"
 		tabindex="-1"
+		aria-activedescendant={activeIndex >= 0 ? `${uid}-${activeIndex}` : undefined}
 	>
 		{#if header}
 			<div class="menu-header">{@render header()}</div>
@@ -216,6 +222,8 @@
 					bind:value={query}
 					bind:this={searchEl}
 					{placeholder}
+					aria-label={placeholder}
+					aria-activedescendant={activeIndex >= 0 ? `${uid}-${activeIndex}` : undefined}
 				/>
 			</div>
 		{/if}
@@ -230,7 +238,9 @@
 						class:selected={isChecked(entry.value)}
 						class:danger={entry.danger}
 						type="button"
-						role="menuitem"
+						id="{uid}-{itemIdx}"
+						role={multiple || selected !== undefined ? 'menuitemcheckbox' : 'menuitem'}
+						aria-checked={multiple || selected !== undefined ? isChecked(entry.value) : undefined}
 						tabindex="-1"
 						data-mi={entry.value}
 						onclick={() => activate(entry)}
@@ -260,6 +270,7 @@
 					class="menu-item"
 					class:active={activeIndex === actionable.length}
 					type="button"
+					id="{uid}-{actionable.length}"
 					role="menuitem"
 					tabindex="-1"
 					onclick={doCreate}
@@ -275,6 +286,7 @@
 
 <style>
 	.menu {
+		outline: none;
 		position: fixed;
 		z-index: 1000;
 		background: var(--color-bg);

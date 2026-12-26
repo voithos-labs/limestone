@@ -2350,12 +2350,16 @@
 							<section>
 								<h2 class="label">Account</h2>
 								{#if status}
-									<button class="line act" type="button" onclick={() => (nameOpen = true)}>
+									<button
+										class="line act focus-line"
+										type="button"
+										onclick={() => (nameOpen = true)}
+									>
 										<PenLine size={15} strokeWidth={1.75} />
 										{nameSaved ? 'Edit name' : 'Add a name'}
 									</button>
 									<button
-										class="line act"
+										class="line act focus-line"
 										type="button"
 										title="Changing it signs out your other devices"
 										onclick={() => (passwordOpen = true)}
@@ -2368,7 +2372,7 @@
 									{/if}
 									{#if sessions.length > 1}
 										<button
-											class="line act"
+											class="line act focus-line"
 											type="button"
 											disabled={manageBusy}
 											onclick={() => endSessions()}
@@ -2378,12 +2382,21 @@
 										</button>
 									{/if}
 								{/if}
-								<button class="line act" type="button" disabled={authBusy} onclick={signOutAction}>
+								<button
+									class="line act focus-line"
+									type="button"
+									disabled={authBusy}
+									onclick={signOutAction}
+								>
 									<LogOut size={15} strokeWidth={1.75} />
 									Sign out
 								</button>
 								{#if status}
-									<button class="line act danger" type="button" onclick={() => (deleteOpen = true)}>
+									<button
+										class="line act danger focus-line"
+										type="button"
+										onclick={() => (deleteOpen = true)}
+									>
 										<Trash2 size={15} strokeWidth={1.75} />
 										Delete account
 									</button>
@@ -3868,5 +3881,11 @@
 	.capture .keycap {
 		background: var(--color-bg);
 		color: var(--color-text-primary);
+	}
+
+	.accent-swatch:focus-visible {
+		box-shadow:
+			0 0 0 2px var(--color-surface),
+			0 0 0 3.5px var(--focus-ring);
 	}
 </style>

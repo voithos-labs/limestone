@@ -137,7 +137,7 @@ P'   MM   `7   MM                               MM                              
 						autocomplete="off"
 					/>
 					{#if query}
-						<button class="clear" onclick={() => (query = '')}>Clear</button>
+						<button class="clear focus-line" onclick={() => (query = '')}>Clear</button>
 					{/if}
 				</div>
 				{#if notices && query.trim()}
@@ -163,7 +163,7 @@ P'   MM   `7   MM                               MM                              
 						{@const k = key(c)}
 						{@const open = expanded === k}
 						<li class="row" class:open>
-							<button class="row-head" onclick={() => toggle(c)}>
+							<button class="row-head focus-line" onclick={() => toggle(c)}>
 								<span class="chev" class:open><ChevronRight size={13} strokeWidth={2.25} /></span>
 								<span class="name">{c.name}</span>
 								<span class="version">{c.version}</span>
@@ -182,7 +182,7 @@ P'   MM   `7   MM                               MM                              
 										</div>
 									{/if}
 									{#if c.source?.startsWith('http')}
-										<button class="source" onclick={() => openUrl(c.source!)}>
+										<button class="source focus-line" onclick={() => openUrl(c.source!)}>
 											{c.source}
 											<ExternalLink size={11} strokeWidth={2.25} />
 										</button>
@@ -190,7 +190,10 @@ P'   MM   `7   MM                               MM                              
 									{#if ids.length}
 										<div class="text-links">
 											{#each ids as id (id)}
-												<button class="license-link" onclick={() => openUrl(spdxUrl(id))}>
+												<button
+													class="license-link focus-line"
+													onclick={() => openUrl(spdxUrl(id))}
+												>
 													Read {id}
 													<ExternalLink size={10} strokeWidth={2.25} />
 												</button>

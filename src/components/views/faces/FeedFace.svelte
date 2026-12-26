@@ -320,6 +320,7 @@
 	class="feed-face"
 	class:returning={!!returning}
 	class:waiting={!ready && cards.length > 0}
+	data-arrows=".feed-card"
 	bind:this={faceEl}
 >
 	{#if composer && (!rows.query || drafting)}
@@ -344,7 +345,9 @@
 			<div class="draft-foot" class:on={drafting} inert={!drafting}>
 				<span class="hint">Ctrl+Enter to save</span>
 				<button class="quiet" type="button" onclick={discardDraft}>Discard</button>
-				<button class="save" type="button" disabled={saving} onclick={saveDraft}>Save</button>
+				<button class="save primary" type="button" disabled={saving} onclick={saveDraft}>
+					Save
+				</button>
 			</div>
 		</div>
 	{/if}

@@ -20,6 +20,7 @@
 	import ContextMenu from '../components/overlays/ContextMenu.svelte';
 	import { actionForKey, keyCapture } from '#lib/shortcuts.js';
 	import { editorTakesKey } from '#lib/shortcuts.js';
+	import { arrowKey, browserKey, escapeKey, inEditable, tabKey, trackFocus } from '#lib/focus.js';
 	import { runStartupUpdateCheck, notePostUpdate } from '#lib/services/updater.svelte.js';
 	import { toasts } from '#lib/overlays.svelte.js';
 	import { startWatching, onSourceReconciled } from '#lib/models/Source.js';
@@ -219,6 +220,8 @@
 	});
 
 	function onKeydown(e: KeyboardEvent) {
+		window.removeEventListener('keydown', onUnclaimedKey);
+		window.addEventListener('keydown', onUnclaimedKey);
 		if (!session || e.repeat || e.defaultPrevented || keyCapture.active) return;
 		// Before the lookup: this handler captures, so anything it takes never reaches the
 		// document, even a shortcut the reader has bound to an app action.
@@ -231,18 +234,6 @@
 	}
 
 	const SCROLL_STEP = 48;
-	// `.editor` is aragonite's own class, not a promised API, but it earns its place: focus can
-	// rest on the editor root, which is neither a form field nor contenteditable, and without it
-	// arrow keys would scroll the page while the reader is only moving the caret. `#lib/shortcuts`
-	// depends on it too.
-	const EDITABLE =
-		'input, textarea, select, [contenteditable=""], [contenteditable="true"], .editor';
-
-	function inEditable(e: KeyboardEvent): boolean {
-		const t = e.target as HTMLElement | null;
-		const a = document.activeElement as HTMLElement | null;
-		return !!(t?.closest(EDITABLE) || a?.closest(EDITABLE));
-	}
 
 	function activeScroller(): HTMLElement | null {
 		const area = document.querySelector('.content-area.active');
@@ -262,8 +253,16 @@
 		return null;
 	}
 
-	function onArrowScroll(e: KeyboardEvent) {
+	function onUnclaimedKey(e: KeyboardEvent) {
 		if (e.defaultPrevented || keyCapture.active) return;
+		if (tabKey(e) || arrowKey(e) || escapeKey(e) || browserKey(e, isMac)) e.preventDefault();
+		else onArrowScroll(e);
+	}
+
+	onMount(trackFocus);
+	onMount(() => () => window.removeEventListener('keydown', onUnclaimedKey));
+
+	function onArrowScroll(e: KeyboardEvent) {
 		if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
 		if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
 		if (inEditable(e)) return;
@@ -315,12 +314,7 @@
 	}
 </script>
 
-<svelte:window
-	onkeydowncapture={onKeydown}
-	onkeydown={onArrowScroll}
-	onfocus={reapplyMica}
-	onresize={reapplyMica}
-/>
+<svelte:window onkeydowncapture={onKeydown} onfocus={reapplyMica} onresize={reapplyMica} />
 
 {#if session}
 	{@const [first, second] = session.editors}

@@ -222,6 +222,7 @@
 		class="lf-grid"
 		class:measured
 		role="list"
+		data-arrows=".card[data-id]"
 		bind:clientWidth={gridW}
 		style:height="{measured ? cardLayout.height : 0}px"
 	>

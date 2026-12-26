@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { floatingOpen } from '#lib/focus.js';
 	import { untrack } from 'svelte';
 	import type Session from '#lib/models/Session.svelte.js';
 	import type EditorState from '#lib/models/EditorState.svelte.js';
@@ -66,6 +67,15 @@
 		untrack(() => void docEditor?.focusCaret());
 	});
 </script>
+
+<svelte:window
+	onkeydown={(e) => {
+		if (e.key !== 'Enter' || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+		if (!active || !docEditor || document.activeElement !== document.body || floatingOpen()) return;
+		e.preventDefault();
+		void docEditor.focusCaret();
+	}}
+/>
 
 <main
 	class="content-area"

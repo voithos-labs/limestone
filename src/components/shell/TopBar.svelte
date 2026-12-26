@@ -148,6 +148,12 @@
 		contextMenu.show(r.left, r.bottom + 6, () => bookmarkEntries(), { minWidth: 220 });
 	}
 
+	function pressKey(e: KeyboardEvent) {
+		if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+		e.preventDefault();
+		(e.currentTarget as HTMLElement).click();
+	}
+
 	// ── Tab drag and drop ───────────────────────────────────────────────────────
 	// Pinned tabs occupy the front of the strip; a divider separates them from the
 	// open tabs. Dragging reorders within a zone only — pinning is deliberate (the
@@ -410,7 +416,11 @@
 	{#each session.editors as ed, s (ed)}
 		{@const pinnedCount = ed.pinnedCount}
 		{@const shownPlace = ed.focusedTab?.place ? ed.focusedTab : null}
-		<div class="strip" class:inactive={session.editors.length > 1 && session.active !== ed}>
+		<div
+			class="strip"
+			class:inactive={session.editors.length > 1 && session.active !== ed}
+			data-arrows=".tab, .new-tab-btn"
+		>
 			{#if s === 0}
 				<!-- Leading: traffic lights on macOS, the logo drag handle elsewhere -->
 				{#if isMac}
@@ -428,7 +438,10 @@
 						session.activate(ed, true);
 						ed.focusTab(settingsTab);
 					}}
+					onkeydown={pressKey}
 					role="button"
+					aria-label="Settings"
+					aria-current={ed.isTabFocused(settingsTab) ? 'page' : undefined}
 					tabindex="-1"
 				>
 					<Settings size={16} />
@@ -438,7 +451,10 @@
 					class="tab icon-tab bookmarks"
 					class:active={!!shownPlace}
 					onclick={openBookmarks}
+					onkeydown={pressKey}
 					role="button"
+					aria-label="Bookmarks"
+					aria-haspopup="menu"
 					tabindex="-1"
 				>
 					<span class="bm-icon">
@@ -495,7 +511,15 @@
 						onpointerup={onPointerUp}
 						onpointercancel={onPointerUp}
 						onlostpointercapture={onPointerUp}
+						onclick={(e) => {
+							if (e.detail !== 0) return;
+							session.activate(ed, true);
+							ed.focusTab(target);
+						}}
+						onkeydown={pressKey}
 						role="button"
+						aria-label={d.title}
+						aria-current={ed.isTabFocused(target) ? 'page' : undefined}
 						tabindex="-1"
 					>
 						{@render face(d, collapsed)}
@@ -936,6 +960,14 @@
 	}
 
 	.close-btn:hover {
+		color: var(--color-text-primary);
+	}
+
+	.tab:focus-visible {
+		box-shadow: none;
+		background:
+			var(--focus-mark) 50% calc(100% - 4px) / 18px 2px no-repeat,
+			var(--color-surface);
 		color: var(--color-text-primary);
 	}
 </style>

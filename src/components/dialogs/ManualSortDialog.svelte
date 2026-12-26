@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '#lib/focus.js';
 	import { clickAway, manualSortPrompt } from '#lib/overlays.svelte.js';
 
 	const asked = $derived(manualSortPrompt.current);
@@ -23,6 +24,7 @@
 			class="dialog"
 			onclick={(e) => e.stopPropagation()}
 			onkeydown={onKey}
+			use:modal
 			role="dialog"
 			tabindex="-1"
 		>

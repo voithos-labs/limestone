@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { barKey, enterBar } from '#lib/focus.js';
 	import { highlightTitle } from '#lib/util/dom.js';
 	import { invoke } from '@tauri-apps/api/core';
 	import { reportError, type ReportError } from '#lib/overlays.svelte.js';
@@ -71,6 +72,7 @@
 		onRemoveTextTag,
 		onUntag,
 		onEnter,
+		onEnd,
 		onError = reportError,
 		extra,
 		bar = false,
@@ -98,6 +100,7 @@
 		onRemoveTextTag?: (slug: string) => Promise<void>;
 		onUntag?: (tag: Tag) => unknown;
 		onEnter?: () => void;
+		onEnd?: () => void;
 		onError?: ReportError;
 		/** extra items for the end of the meta row, like a pdf's edition chip */
 		extra?: Snippet;
@@ -330,9 +333,28 @@
 		}
 	}
 
+	export function focusProps(): boolean {
+		return enterBar(metaRow);
+	}
+
+	export function focusTitle(at = title.length): boolean {
+		if (!titleInput?.getClientRects().length) return false;
+		titleInput.focus();
+		titleInput.setSelectionRange(at, at);
+		return true;
+	}
+
+	function leaveProps(up: boolean) {
+		if (metaHost) {
+			if (up) onEnd?.();
+		} else if (up) focusTitle();
+		else onEnter?.();
+	}
+
 	function onTitleKeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter') {
+		if (e.key === 'Enter' || (e.key === 'ArrowDown' && !e.shiftKey)) {
 			e.preventDefault();
+			if (e.key === 'ArrowDown' && !metaHost && focusProps()) return;
 			(e.currentTarget as HTMLInputElement).blur();
 			onEnter?.();
 		} else if (e.key === 'Escape') {
@@ -751,7 +773,15 @@
 				</button>
 			</div>
 
-			<div class="meta-row" bind:this={metaRow}>
+			<div
+				class="meta-row"
+				role="toolbar"
+				tabindex="-1"
+				aria-label="Properties"
+				data-arrows=".loc-chip:enabled, .tags-chip, .tag.from-text, .date, .check, .prop"
+				onkeydown={(e) => barKey(e, leaveProps)}
+				bind:this={metaRow}
+			>
 				<button
 					class="loc-chip"
 					bind:this={pickAnchor}
@@ -789,6 +819,11 @@
 					tabindex="-1"
 					title={tagMenuOpen || locked ? '' : 'Edit tags'}
 					onclick={() => !locked && (tagMenuOpen = !tagMenuOpen)}
+					onkeydown={(e) => {
+						if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+						e.preventDefault();
+						if (!locked) tagMenuOpen = !tagMenuOpen;
+					}}
 				>
 					{#each chipTags as t (t.id)}
 						{@const TagIcon = tagIcon(t.id)}
@@ -1504,5 +1539,13 @@
 	.tag-x:hover {
 		opacity: 1;
 		background: rgba(127, 127, 127, 0.25);
+	}
+
+	.tags-chip:focus-visible {
+		box-shadow: none;
+	}
+
+	.tags-chip:focus-visible :is(.tag, .add-tags) {
+		box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 	}
 </style>

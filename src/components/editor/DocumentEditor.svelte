@@ -1018,13 +1018,41 @@
 	function onKeydown(e: KeyboardEvent) {
 		// The same match the window handler stands down on, so the two cannot disagree.
 		const shortcut = appEditorShortcut(e);
-		if (!shortcut) return;
+		if (!shortcut) return e.key === 'ArrowDown' ? onArrow(e) : undefined;
 		// The hero's title input sits inside the editor's header, so without this, typing a rename
 		// would flip the mode. Blocks are contenteditable, not form fields, so they are unaffected.
 		if ((e.target as HTMLElement | null)?.closest('input, textarea, select')) return;
 		e.preventDefault();
 		if (shortcut === 'zoom-reset') setZoom(defaultZoom());
 		else setZoom(shortcut === 'zoom-in' ? zoom + 1 : zoom - 1);
+	}
+
+	let hero: DocumentHero | undefined = $state();
+
+	function onArrow(e: KeyboardEvent) {
+		const up = e.key === 'ArrowUp';
+		if ((!up && e.key !== 'ArrowDown') || e.defaultPrevented || e.isComposing) return;
+		if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+		const menus = document.querySelectorAll('.md-menu:not(.selection-toolbar)');
+		if (!up && [...menus].some((m) => m.getClientRects().length)) return;
+		const blocks = wrapperEl?.querySelectorAll<HTMLElement>('.block-list [contenteditable="true"]');
+		const edge = blocks?.[up ? 0 : blocks.length - 1];
+		const caret = getSelection();
+		if (!up && !edge?.matches('.text-editable-block')) return;
+		if (!up && edge?.closest('.details-block, .admonition')) return;
+		if (!hero || !caret?.isCollapsed || !edge?.contains(caret.anchorNode)) return;
+		const rest = document.createRange();
+		rest.selectNodeContents(edge);
+		if (up) rest.setEnd(caret.anchorNode!, caret.anchorOffset);
+		else rest.setStart(caret.anchorNode!, caret.anchorOffset);
+		const lines = rest.getClientRects();
+		if (lines.length && lines[lines.length - 1].top >= lines[0].bottom - 2) return;
+		const column = rest.toString().length;
+		if (up && !(!metaHost && hero.focusProps()) && !hero.focusTitle(column)) return;
+		e.preventDefault();
+		if (up) return;
+		e.stopPropagation();
+		if (metaHost) hero.focusProps();
 	}
 
 	/* -------------------------------------------------------------------------- */
@@ -1471,6 +1499,7 @@
 {#snippet documentHeader()}
 	{#if handle}
 		<DocumentHero
+			bind:this={hero}
 			{handle}
 			onDelete={deleteDoc}
 			onDuplicated={(d) => editor?.openDoc(d)}
@@ -1493,6 +1522,7 @@
 			onRemoveTextTag={removeTextTag}
 			onUntag={dropAnnotation}
 			onEnter={focusStart}
+			onEnd={focusEnd}
 			onError={reportProblem}
 		/>
 		{@render docNotices()}
@@ -1520,11 +1550,13 @@
 	{@attach followLinks(() => editor, onActivate)}
 	style="--editor-font-size: {zoom}px; --font-editor: {font}; --font-code: var(--font-mono)"
 	onkeydowncapture={onKeydown}
+	onkeydown={(e) => e.key === 'ArrowUp' && onArrow(e)}
 	onclick={onClickBelow}
 	role="presentation"
 >
 	{#if flow && handle && !bare}
 		<DocumentHero
+			bind:this={hero}
 			{handle}
 			onDelete={deleteDoc}
 			onDuplicated={(d) => editor?.openDoc(d)}
@@ -1547,6 +1579,7 @@
 			onRemoveTextTag={removeTextTag}
 			onUntag={dropAnnotation}
 			onEnter={focusStart}
+			onEnd={focusEnd}
 			onError={reportProblem}
 		/>
 	{/if}

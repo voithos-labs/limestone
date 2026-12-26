@@ -5,6 +5,7 @@
 </script>
 
 <script lang="ts">
+	import { itemKey } from '#lib/focus.js';
 	import { Bookmark, Check, Cloud, PanelRight, Sun } from '@lucide/svelte';
 	import { openHow } from '#lib/views/FaceRows.svelte.js';
 	import { startMove, endMove } from '#lib/views/move.svelte.js';
@@ -45,8 +46,7 @@
 		person = null,
 		chip = '',
 		project = null,
-		date,
-		onFocus
+		date
 	}: {
 		row: MemberRow;
 		rows: FaceRows;
@@ -66,7 +66,6 @@
 		chip?: string;
 		project?: { emoji?: string } | null;
 		date?: string | number;
-		onFocus?: () => void;
 	} = $props();
 
 	// a card stacks its fields in the face's display order, whichever lane a row would put them in
@@ -138,7 +137,13 @@
 		if (e.button === 1) onOpen?.(row.id, true);
 	}}
 	oncontextmenu={(e) => editors?.menu(e, row.id)}
-	onfocus={onFocus}
+	aria-label={row.title || preview?.text || 'untitled'}
+	onkeydown={(e) =>
+		itemKey(
+			e,
+			(how) => onOpen?.(row.id, how),
+			member && checkField && (() => rows.toggle(row, checkField))
+		)}
 >
 	<div class="head">
 		{#if checkField && isStatusField(checkField)}
@@ -790,5 +795,9 @@
 	.foot :global(.value.date:not(.chip)) {
 		min-width: 0;
 		justify-content: flex-start;
+	}
+
+	.card:is(.card, .quiet, .project):focus-visible {
+		box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 	}
 </style>

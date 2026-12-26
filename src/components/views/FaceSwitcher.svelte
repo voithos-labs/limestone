@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { returnFocus } from '#lib/focus.js';
 	import { tick, untrack } from 'svelte';
 	import { flip } from 'svelte/animate';
 	import {
@@ -403,7 +404,14 @@
 </script>
 
 {#if pills}
-	<div class="face-pills" bind:this={pillsEl} bind:clientWidth={pillsW}>
+	<div
+		class="face-pills"
+		role="toolbar"
+		aria-label="Layouts"
+		data-arrows=".face-pill"
+		bind:this={pillsEl}
+		bind:clientWidth={pillsW}
+	>
 		{#each displayFaces as f (f.id)}
 			<span class="tab" animate:flip={{ duration: 160 }}>
 				{#if renamingId === f.id && !open}
@@ -472,6 +480,7 @@
 {#if open}
 	<div
 		class="pop"
+		use:returnFocus
 		bind:this={popEl}
 		style:top="{pos.top}px"
 		style:left="{pos.left}px"

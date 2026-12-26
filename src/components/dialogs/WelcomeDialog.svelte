@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '#lib/focus.js';
 	import { onMount } from 'svelte';
 	import { ChevronDown, Eye, EyeOff, Folder, LayoutPanelTop } from '@lucide/svelte';
 	import { slide } from 'svelte/transition';
@@ -144,13 +145,13 @@
 
 {#if open}
 	<div class="overlay dialog-layer" role="presentation">
-		<div class="dialog" onkeydown={onKey} role="dialog" tabindex="-1">
+		<div class="dialog" onkeydown={onKey} use:modal role="dialog" tabindex="-1">
 			<h3 class="title">Welcome to Limestone</h3>
 
 			<div class="field">
 				<div class="label-row">
 					<span class="label">Add a source</span>
-					<button class="more" type="button" onclick={() => (moreOpen = !moreOpen)}>
+					<button class="more focus-line" type="button" onclick={() => (moreOpen = !moreOpen)}>
 						More options
 						{#if moreOpen}
 							<EyeOff size={12} strokeWidth={2} />

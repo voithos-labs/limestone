@@ -339,7 +339,7 @@ export function editorTakesKey(e: KeyboardEvent): boolean {
 
 /**
  * two of aragonite's own class names. neither is promised API, but focus has to be tested against
- * something. `.editor` is also used by the `EDITABLE` selector in `+page.svelte`
+ * something. `.editor` is also used by the `EDITABLE` selector in `#lib/focus`
  */
 const EDITOR_ROOT = '.editor';
 const EDITOR_HEADER = '.editor-header';

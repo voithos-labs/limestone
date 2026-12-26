@@ -79,4 +79,10 @@
 	.new-fab:hover {
 		filter: brightness(1.08);
 	}
+
+	.new-fab:focus-visible {
+		box-shadow:
+			0 0 0 1.5px var(--color-accent),
+			inset 0 0 0 1.5px var(--color-surface);
+	}
 </style>

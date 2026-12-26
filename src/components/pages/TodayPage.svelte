@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { itemKey } from '#lib/focus.js';
 	import { onMount, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import {
@@ -576,7 +577,7 @@
 				</button>
 			</div>
 
-			<div class="list" class:opening>
+			<div class="list" class:opening data-arrows=".row, .step:enabled">
 				{#each groups as group (group[0]?.id)}
 					<div class="group">
 						{#each group as row (row.id)}
@@ -590,11 +591,20 @@
 								data-id={row.id}
 								style:--in-delay="{order.get(row.id)}ms"
 								role="group"
+								aria-label={row.title}
+								tabindex="-1"
+								onkeydown={(e) =>
+									itemKey(
+										e,
+										(how) => openRow(row.id, how),
+										() => rows.toggle(row, done)
+									)}
 								oncontextmenu={(e) => editors?.menu(e, row.id)}
 							>
 								<button
 									class="check"
 									type="button"
+									tabindex="-1"
 									role="checkbox"
 									aria-checked={checked}
 									aria-label="Done"
@@ -602,7 +612,12 @@
 								>
 									<span class="box"><Check size={12} strokeWidth={3} /></span>
 								</button>
-								<button class="name" type="button" onclick={(e) => openRow(row.id, openHow(e))}>
+								<button
+									class="name"
+									type="button"
+									tabindex="-1"
+									onclick={(e) => openRow(row.id, openHow(e))}
+								>
 									<span class="text">{row.title}</span>
 									{#if dayOf(row, due) && !checked}<small>
 											due {dayName(dayOf(row, due))}
@@ -612,6 +627,7 @@
 									<button
 										class="count"
 										type="button"
+										tabindex="-1"
 										aria-expanded={unfolded}
 										title={unfolded ? 'Hide subtasks' : 'Show subtasks'}
 										onclick={() =>
@@ -624,6 +640,7 @@
 									<button
 										class="repeat"
 										type="button"
+										tabindex="-1"
 										title={repeatLabel(rawStatefulValue(row, repeat))}
 										aria-label="Repeats: {repeatLabel(rawStatefulValue(row, repeat))}"
 										onclick={(e) => editors?.edit(row, repeat, e.currentTarget)}
@@ -1005,9 +1022,14 @@
 		}
 	}
 
+	.row:focus-visible {
+		box-shadow: none;
+		--row-mark: var(--focus-mark) 0 50% / 2px 16px no-repeat;
+	}
+
 	.row:hover,
 	.row:focus-visible {
-		background: var(--chip-bg);
+		background: var(--row-mark, none), var(--chip-bg);
 	}
 
 	.check,

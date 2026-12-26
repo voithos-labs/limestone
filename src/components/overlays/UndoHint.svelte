@@ -29,6 +29,8 @@
 
 <svelte:window onkeydowncapture={onKeydown} />
 
+<span class="spoken" role="status">{hint ? `${hint.label}. ${keys} to undo` : ''}</span>
+
 {#if hint}
 	<div class="undo-hint" class:inline>
 		<span class="undo-label">{hint.label}</span>
@@ -39,6 +41,15 @@
 {/if}
 
 <style>
+	.spoken {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
 	.undo-hint {
 		position: absolute;
 		bottom: 24px;

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { returnFocus } from '#lib/focus.js';
 	import { untrack } from 'svelte';
 	import { Check, Plus, X } from '@lucide/svelte';
 	import { seenOptionValues, type ViewField } from '#lib/models/View.svelte.js';
@@ -138,6 +139,7 @@
 {#if open}
 	<div
 		class="pop"
+		use:returnFocus
 		bind:this={popEl}
 		style:top="{pos.top}px"
 		style:left="{pos.left}px"

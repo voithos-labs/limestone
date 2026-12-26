@@ -348,7 +348,14 @@
 
 <svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeyDown} />
 
-<div class="folders" class:list class:tall={!!detail} bind:clientWidth={width} bind:this={rootEl}>
+<div
+	class="folders"
+	class:list
+	class:tall={!!detail}
+	data-arrows=".folder"
+	bind:clientWidth={width}
+	bind:this={rootEl}
+>
 	{#each shown as f (f.id)}
 		{@const emoji = projects.get(f.id)?.emoji}
 		{@const cover = cards || detail ? projects.get(f.id)?.cover : undefined}
@@ -361,7 +368,7 @@
 			class:over={overId === f.id}
 			class:selected={selected === f.id}
 			role="button"
-			tabindex={oneClick ? 0 : -1}
+			tabindex="-1"
 			draggable={!root && renamingId !== f.id}
 			use:ctxMenu={() => entries(f)}
 			ondragstart={(e) => startMove(e, { kind: 'folder', id: f.id })}
@@ -377,7 +384,9 @@
 			}}
 			ondblclick={() => !oneClick && renamingId !== f.id && onOpen(f)}
 			onkeydown={(e) => {
-				if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(f);
+				if (e.key !== 'Enter' || e.target !== e.currentTarget) return;
+				e.preventDefault();
+				onOpen(f);
 			}}
 		>
 			{#if detail && !cover}
@@ -484,6 +493,10 @@
 	.folder:focus-visible {
 		background: var(--chip-bg-hover);
 		outline: none;
+	}
+
+	.folder:focus-visible {
+		box-shadow: inset 0 0 0 1.5px var(--focus-ring);
 	}
 
 	.folders.list {

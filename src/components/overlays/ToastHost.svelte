@@ -28,38 +28,36 @@
 	</button>
 {/snippet}
 
-{#if toasts.items.length}
-	<div class="toast-host">
-		{#each toasts.items as t (t.id)}
-			{@const [title, detail] = splitMessage(t.message)}
-			{#if detail}
-				<div class="toast card toast-{t.variant}">
-					{@render icon(t.variant)}
-					<div class="card-body">
-						<span class="card-title"><MarkText text={title} /></span>
-						<span class="card-detail"><MarkText text={detail} /></span>
-						{#if t.code}<span class="card-code">{t.code}</span>{/if}
-						{#if t.action}
-							<div class="card-actions">
-								<button class="toast-action" onclick={() => act(t)}>{t.action.label}</button>
-							</div>
-						{/if}
-					</div>
-					{@render close(t)}
-				</div>
-			{:else}
-				<div class="toast line toast-{t.variant}">
-					{@render icon(t.variant)}
-					<span class="line-text"><MarkText text={title} /></span>
+<div class="toast-host" role="status" aria-live="polite">
+	{#each toasts.items as t (t.id)}
+		{@const [title, detail] = splitMessage(t.message)}
+		{#if detail}
+			<div class="toast card toast-{t.variant}">
+				{@render icon(t.variant)}
+				<div class="card-body">
+					<span class="card-title"><MarkText text={title} /></span>
+					<span class="card-detail"><MarkText text={detail} /></span>
+					{#if t.code}<span class="card-code">{t.code}</span>{/if}
 					{#if t.action}
-						<button class="toast-action" onclick={() => act(t)}>{t.action.label}</button>
+						<div class="card-actions">
+							<button class="toast-action" onclick={() => act(t)}>{t.action.label}</button>
+						</div>
 					{/if}
-					{@render close(t)}
 				</div>
-			{/if}
-		{/each}
-	</div>
-{/if}
+				{@render close(t)}
+			</div>
+		{:else}
+			<div class="toast line toast-{t.variant}">
+				{@render icon(t.variant)}
+				<span class="line-text"><MarkText text={title} /></span>
+				{#if t.action}
+					<button class="toast-action" onclick={() => act(t)}>{t.action.label}</button>
+				{/if}
+				{@render close(t)}
+			</div>
+		{/if}
+	{/each}
+</div>
 
 <style>
 	.toast-host {

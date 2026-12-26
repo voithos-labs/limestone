@@ -49,6 +49,7 @@
 </script>
 
 <script lang="ts">
+	import { byKeyboard, focusItem, itemKey } from '#lib/focus.js';
 	import { TODO, type MemberRow } from '#lib/models/View.svelte.js';
 	import { TabState } from '#lib/models/EditorState.svelte.js';
 	import type EditorState from '#lib/models/EditorState.svelte.js';
@@ -369,6 +370,7 @@
 		held = 0;
 		moving?.cancel();
 		moving = null;
+		if (byKeyboard() && document.activeElement === document.body) focusItem(cardEl);
 	}
 
 	async function settleBack(from: DOMRect) {
@@ -430,6 +432,19 @@
 	const menuOpen = () => !!document.querySelector('.menu, .pop');
 
 	function onCardKey(e: KeyboardEvent) {
+		if (!active && !lifted) {
+			if (!isNote) return;
+			return itemKey(
+				e,
+				(how) => {
+					if (how) return onOpen?.(row.id, how);
+					landing = null;
+					rest = cardEl?.getBoundingClientRect() ?? null;
+					onActivate();
+				},
+				done !== null && onToggle
+			);
+		}
 		if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && active && !e.defaultPrevented) {
 			e.preventDefault();
 			e.stopPropagation();
@@ -437,6 +452,7 @@
 			return;
 		}
 		if (e.key !== 'Escape' || !active || e.defaultPrevented || e.isComposing || menuOpen()) return;
+		if ((e.target as Element).closest('[aria-modal="true"]')) return;
 		e.preventDefault();
 		e.stopPropagation();
 		close();
@@ -610,9 +626,10 @@
 			class:checked={done !== null}
 			class:done={done === true}
 			bind:this={cardEl}
-			role={lifted ? 'dialog' : 'presentation'}
+			role={lifted ? 'dialog' : 'article'}
+			tabindex="-1"
 			aria-modal={lifted ? 'true' : undefined}
-			aria-label={lifted ? row.title : undefined}
+			aria-label={row.title}
 			style:top={lifted ? `${frame.top}px` : null}
 			style:left={lifted ? `${frame.left}px` : null}
 			style:width={lifted ? `${frame.width}px` : null}
@@ -1277,5 +1294,13 @@
 	.feed-card.up .check {
 		top: 29px;
 		left: 30px;
+	}
+
+	.feed-card:not(.lifted):focus-visible {
+		box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+	}
+
+	.feed-card:not(.lifted, .tinted):focus-visible {
+		background: var(--chip-bg);
 	}
 </style>

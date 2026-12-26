@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { returnFocus } from '#lib/focus.js';
 	import { untrack } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import {
@@ -866,6 +867,7 @@
 {#if open && ready}
 	<div
 		class="pop"
+		use:returnFocus
 		class:dragging={!!dragging}
 		bind:this={popEl}
 		style:top="{pos.top}px"
@@ -1250,7 +1252,11 @@
 							<div class="empty">
 								{#if focusFolder && (!movingId || !moveBlockReason(focusId))}
 									<span>{movingId ? 'No folders to move into,' : 'No folders inside,'}</span>
-									<button class="empty-link" type="button" onclick={() => focusId && pick(focusId)}>
+									<button
+										class="empty-link focus-line"
+										type="button"
+										onclick={() => focusId && pick(focusId)}
+									>
 										{movingId
 											? 'place it here?'
 											: isSrcNode(focusFolder.id)

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '#lib/focus.js';
 	import { untrack } from 'svelte';
 	import { ChevronDown } from '@lucide/svelte';
 	import { clickAway } from '#lib/overlays.svelte.js';
@@ -76,6 +77,7 @@
 			class="dialog"
 			onclick={(e) => e.stopPropagation()}
 			onkeydown={onKey}
+			use:modal
 			role="dialog"
 			aria-label="Custom repeat"
 			tabindex="-1"

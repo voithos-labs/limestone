@@ -1206,7 +1206,7 @@ export class PreviewCache {
 
 export type RowOpen = boolean | 'side';
 
-export function openHow(e: MouseEvent): RowOpen {
+export function openHow(e: Pick<MouseEvent, 'ctrlKey' | 'metaKey' | 'shiftKey'>): RowOpen {
 	const mod = e.ctrlKey || e.metaKey;
 	return mod && e.shiftKey ? 'side' : mod;
 }

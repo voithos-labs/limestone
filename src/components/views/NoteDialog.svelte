@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { byKeyboard, focusItem, typing } from '#lib/focus.js';
+	import { onMount, tick } from 'svelte';
 	import FeedCard from './FeedCard.svelte';
 	import type EditorState from '#lib/models/EditorState.svelte.js';
 	import type { TabState } from '#lib/models/EditorState.svelte.js';
@@ -93,7 +94,10 @@
 				origin,
 				instant: note.instant,
 				onDone: () => {
-					if (shown === note) shown = null;
+					if (shown !== note) return;
+					const from = origin();
+					shown = null;
+					if (byKeyboard()) void tick().then(() => !typing() && focusItem(from));
 				}
 			}}
 		/>

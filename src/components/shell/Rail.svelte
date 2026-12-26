@@ -270,7 +270,13 @@
 	</button>
 {/snippet}
 
-<aside class="rail" onmousedown={drag} role="presentation">
+<aside
+	class="rail"
+	aria-label="Places and projects"
+	data-arrows=".item"
+	onmousedown={drag}
+	role="navigation"
+>
 	{#if grip}
 		<div class="grip"><GripVertical size={16} /></div>
 	{/if}
@@ -531,5 +537,19 @@
 	.rule.top {
 		margin-top: 0;
 		margin-bottom: 10px;
+	}
+
+	.item:focus-visible {
+		box-shadow: none;
+		background:
+			var(--focus-mark) 0 50% / 2px 14px no-repeat,
+			var(--chip-bg-hover);
+		color: var(--color-text-primary);
+	}
+
+	.item.active:focus-visible {
+		background:
+			var(--focus-mark) 3px 50% / 2px 14px no-repeat,
+			var(--color-surface);
 	}
 </style>

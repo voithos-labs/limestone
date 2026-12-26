@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { returnFocus } from '#lib/focus.js';
 	/**
 	 * todo:
 	 */
@@ -383,6 +384,7 @@
 {#if open}
 	<div
 		class="pop"
+		use:returnFocus
 		bind:this={popEl}
 		style:top="{pos.top}px"
 		style:left="{pos.left}px"

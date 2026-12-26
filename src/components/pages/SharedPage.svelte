@@ -327,7 +327,7 @@
 				<div class="label">With you</div>
 			{/if}
 			{#if live.length}
-				<div class="columns" role="list">
+				<div class="columns" role="list" data-arrows=".card[data-id]">
 					{#each columns as column, c (c)}
 						<div class="column">
 							{#each column as item (item.key)}
@@ -353,7 +353,7 @@
 			{/if}
 			{#each ended as item (item.key)}
 				<div class="row ended" use:ctxMenu={() => withMeMenu(item)}>
-					<button class="main" type="button" onclick={() => openItem(item)}>
+					<button class="main focus-line" type="button" onclick={() => openItem(item)}>
 						{@render icon(item)}
 						<span class="text">
 							<span class="name">{nameOf(item)}</span>
@@ -382,7 +382,7 @@
 				<div class="label by">By you</div>
 				{#each given as item (item.key)}
 					<div class="row">
-						<button class="main" type="button" onclick={() => openItem(item)}>
+						<button class="main focus-line" type="button" onclick={() => openItem(item)}>
 							{@render icon(item)}
 							<span class="name">{nameOf(item)}</span>
 						</button>
