@@ -20,12 +20,10 @@
 
 	let {
 		editor,
-		session,
-		onAddSource
+		session
 	}: {
 		editor: EditorState;
 		session: Session;
-		onAddSource: () => void;
 	} = $props();
 
 	const BREAKPOINTS = [1040, 860, 680, 560];
@@ -33,7 +31,7 @@
 	const tab = $derived(editor.focusedTab);
 	const active = $derived(session.active === editor);
 	const railed = $derived(
-		(session.settings.get<boolean>('appearance.sidebar') ?? true) &&
+		session.railed &&
 			resolveWindowStyle(session.settings.get<string>('appearance.window_style') ?? null) !==
 				'macos'
 	);
@@ -96,7 +94,7 @@
 			{:else if tab.content.type === 'pdf'}
 				<PdfViewer {tab} {editor} />
 			{:else if tab.content.type === 'home'}
-				<HomePage {editor} settings={session.settings} {onAddSource} />
+				<HomePage {editor} settings={session.settings} />
 			{:else if tab.content.type === 'today'}
 				<TodayPage {editor} settings={session.settings} />
 			{:else if tab.content.type === 'shared'}

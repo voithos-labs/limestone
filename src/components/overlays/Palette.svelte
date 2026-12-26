@@ -176,7 +176,9 @@
 	};
 	const appCommands = $derived([
 		sourceCommand,
-		...actions.filter((a) => !SKIP_ACTIONS.has(a.id) && a.category !== 'sidebar').map(actionItem)
+		...actions
+			.filter((a) => !SKIP_ACTIONS.has(a.id) && !a.id.startsWith('sidebar.item_'))
+			.map(actionItem)
 	]);
 
 	// ── Search results into items ─────────────────────────────────────────────

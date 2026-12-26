@@ -119,7 +119,6 @@
 		RotateCw,
 		Scale,
 		Plus,
-		UserRound,
 		KeyRound,
 		LogOut,
 		ArrowRight,
@@ -144,7 +143,7 @@
 		page
 	}: { viewTab: ViewTab; session: Session; page?: 'account' | 'sources' } = $props();
 
-	// sent here to add a source (the bookmark menu). An effect rather than a flag read at mount:
+	// sent here to add a source. An effect rather than a flag read at mount:
 	// the page may already be open, in which case there is no mount to read it
 	$effect(() => {
 		if (!addSourceRequest.pending || !hosts(SOURCES)) return;
@@ -161,12 +160,10 @@
 	const CUSTOM = 'custom';
 	const registryTabs = SETTINGS_REGISTRY.filter((c) => c.id !== SOURCES);
 	const sourcesCategory = SETTINGS_REGISTRY.find((c) => c.id === SOURCES);
-	const sectionIds = [GENERAL, ...registryTabs.map((c) => c.id), SHORTCUTS, SOURCES, ACCOUNT];
-	const railed = $derived(settings.get<boolean>('appearance.sidebar') ?? true);
+	const sectionIds = [GENERAL, ...registryTabs.map((c) => c.id), SHORTCUTS];
 
 	function hosts(section: string): boolean {
-		if (page) return page === section;
-		return !(railed && (section === SOURCES || section === ACCOUNT));
+		return page ? page === section : sectionIds.includes(section);
 	}
 
 	let activeSection = $state('');
@@ -227,18 +224,15 @@
 		searchGroups.reduce((n, g) => n + g.defs.length, 0) + (themeMatches ? 2 : 0)
 	);
 
-	const allSections: MenuItem[] = [
+	const sectionItems: MenuItem[] = [
 		{ value: GENERAL, label: 'General', icon: SlidersHorizontal },
 		...registryTabs.map((c) => ({
 			value: c.id,
 			label: c.label,
 			icon: c.id === 'appearance' ? Palette : c.id === 'editor' ? PenLine : undefined
 		})),
-		{ value: SHORTCUTS, label: 'Shortcuts', icon: Keyboard },
-		{ value: SOURCES, label: 'Sources', icon: FolderInput },
-		{ value: ACCOUNT, label: 'Account', icon: UserRound }
+		{ value: SHORTCUTS, label: 'Shortcuts', icon: Keyboard }
 	];
-	const sectionItems = $derived(allSections.filter((i) => hosts(i.value)));
 
 	let currentItem = $derived(sectionItems.find((i) => i.value === activeSection));
 
@@ -616,8 +610,7 @@
 		themes = await session.listThemes();
 		accentSetting = (await getSetting<string>('appearance.accent')) ?? 'default';
 		const saved = viewTab.state?.activeSection;
-		activeSection =
-			page ?? (saved && sectionIds.includes(saved) && hosts(saved) ? saved : sectionIds[0]);
+		activeSection = page ?? (saved && hosts(saved) ? saved : sectionIds[0]);
 		loadSources();
 		loadGeneral();
 		loadAccount();
@@ -626,7 +619,7 @@
 	$effect(() => {
 		if (!settingsRequest.section || !activeSection || !hosts(settingsRequest.section)) return;
 		const section = settingsRequest.take();
-		if (section && sectionIds.includes(section)) untrack(() => selectSection(section));
+		if (section) untrack(() => selectSection(section));
 	});
 
 	const DEFAULT_SERVER = 'https://api.limestone.app';
@@ -1530,7 +1523,7 @@
 {/snippet}
 
 {#snippet sourcesBar()}
-	{#if page}<span class="who-name">Sources</span>{/if}
+	<span class="who-name">Sources</span>
 	{@render searchChip(
 		'Search sources',
 		() => sourceQuery,
@@ -1869,9 +1862,6 @@
 					</section>
 				{/each}
 			{:else if activeSection === SOURCES}
-				{#if !page}
-					<div class="who-inline">{@render sourcesBar()}</div>
-				{/if}
 				{#if sourceError}
 					<p class="source-error">{sourceError}</p>
 				{/if}
@@ -2182,9 +2172,6 @@
 						</form>
 					</div>
 				{:else if account}
-					{#if !page}
-						<div class="who-inline">{@render identity()}</div>
-					{/if}
 					<div class="account">
 						<div class="account-main">
 							{#if statusError}
@@ -3089,8 +3076,7 @@
 		border-bottom: 1px solid var(--color-bg);
 	}
 
-	.who-inner,
-	.who-inline {
+	.who-inner {
 		display: flex;
 		align-items: center;
 		gap: 9px;
@@ -3101,10 +3087,6 @@
 		width: var(--page-width);
 		height: 100%;
 		margin: 0 auto;
-	}
-
-	.who-inline {
-		margin: 14px 0 28px;
 	}
 
 	.who-name {
@@ -3694,12 +3676,12 @@
 		gap: 16px;
 	}
 
-	:is(.who-inner, .who-inline) .search-chip {
+	.who-inner .search-chip {
 		height: 30px;
 		flex-basis: 190px;
 	}
 
-	:is(.who-inner, .who-inline) .search-chip + .pill-btn {
+	.who-inner .search-chip + .pill-btn {
 		margin-left: 0;
 	}
 

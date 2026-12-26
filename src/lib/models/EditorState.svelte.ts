@@ -474,7 +474,7 @@ class EditorState {
 
 	private openPlace(fresh: TabState): boolean {
 		const session = this.session;
-		if (!session?.railed || !TabState.placeOf(fresh.content)) return false;
+		if (!session || !TabState.placeOf(fresh.content)) return false;
 		const left = session.editors[0];
 		session.activate(left, true);
 		left.showPlace(fresh, true);
@@ -546,8 +546,7 @@ class EditorState {
 	// a tab navigates like a browser tab: it keeps its slot and its identity, remembering where it
 	// was so the reader can go back, even if that content is open elsewhere
 	showViewInTab(tab: TabState, view: View) {
-		if (this.session?.railed && TabState.placeOf({ type: 'view', view }))
-			return this.openView(view);
+		if (this.session && TabState.placeOf({ type: 'view', view })) return this.openView(view);
 		this.showInTab(tab, { type: 'view', view });
 	}
 
@@ -659,7 +658,7 @@ class EditorState {
 	 */
 	replaceTab(oldId: string, tab: TabState) {
 		const held = this.tabs.find((t) => t.id === oldId && t.place !== null);
-		if (this.session?.railed && tab.content.type === 'view' && TabState.placeOf(tab.content)) {
+		if (this.session && tab.content.type === 'view' && TabState.placeOf(tab.content)) {
 			if (held?.back) {
 				this.goBack(held);
 				held.forward = [];

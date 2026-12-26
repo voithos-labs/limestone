@@ -293,12 +293,18 @@ export const actions: Action[] = [
 			input.select();
 		}
 	},
+	{
+		id: 'sidebar.toggle',
+		title: 'Show or hide sidebar',
+		category: 'sidebar',
+		defaultKeys: ['mod+shift+|'],
+		run: (session) => session.toggleRail()
+	},
 	...Array.from({ length: 9 }, (_, i): Action => ({
 		id: `sidebar.item_${i + 1}`,
 		title: `Sidebar item ${i + 1}`,
 		category: 'sidebar',
 		defaultKeys: [isMac ? `ctrl+${i + 1}` : `alt+${i + 1}`],
-		when: (session) => session.railed,
 		run: () => document.querySelectorAll<HTMLElement>('.rail .items .item:not(.add)')[i]?.click()
 	}))
 ];

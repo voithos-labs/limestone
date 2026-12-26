@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { getViewIcon } from '#lib/views/filterDisplay.js';
 	import { palette } from '#lib/overlays.svelte.js';
-	import { openProjectSetup } from '#lib/views/project.svelte.js';
 	import type EditorState from '#lib/models/EditorState.svelte.js';
 	import { TabState, type FocusTarget } from '#lib/models/EditorState.svelte.js';
 	import type Session from '#lib/models/Session.svelte.js';
@@ -11,15 +10,10 @@
 	import { hostWindowStyle, resolveWindowStyle } from '#lib/services/platform.js';
 
 	import {
-		Settings,
 		Search,
-		Bookmark,
-		ChevronDown,
 		X,
-		Plus,
 		GripVertical,
 		LayoutGridCircles,
-		LayoutPanelTop,
 		TextAlignStart,
 		Pin,
 		PinOff,
@@ -31,122 +25,18 @@
 		Sun
 	} from '@lucide/svelte';
 	import { ctxMenu, contextMenu, type CtxEntry } from '#lib/overlays.svelte.js';
-	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
-	import { listSources, sourceName, type Source } from '#lib/models/Source.js';
-	import { folderId } from '#lib/models/Folder.js';
-	import View from '#lib/models/View.svelte.js';
-	import { FolderInput, SquareArrowOutUpRight } from '@lucide/svelte';
 
-	let { session, onAddSource }: { session: Session; onAddSource?: () => void } = $props();
+	let { session }: { session: Session } = $props();
 
 	const settings = $derived(session.settings);
 	const editor = $derived(session.editors[0]);
 
-	const rail = $derived(settings.get<boolean>('appearance.sidebar') ?? true);
+	const rail = $derived(session.railed);
 
 	let compactTabs = $derived(settings.get<boolean>('appearance.compact_tabs') ?? false);
 
 	// Collapse pinned tabs to just their icon
 	let collapsePinned = $derived(settings.get<boolean>('appearance.collapse_pinned_tabs') ?? true);
-
-	const settingsTab: FocusTarget = { kind: 'settings' };
-
-	// ── Bookmarks: not a tab, a menu of places. Sources in a flyout, then the saved views ──
-	let bmSources: Source[] = $state([]);
-	let bmViews: View[] = $state([]);
-
-	// the bookmark shows its pick on a transient surface, not a tab: gone once you go elsewhere
-	function openUnitView(unitId: string, name: string, newTab = false) {
-		const existing = editor.strip.find(
-			(t) => t.content.type === 'view' && t.content.view.unit === unitId
-		);
-		if (existing) return editor.focusTab({ kind: 'tab', id: existing.id });
-		View.forUnit(unitId, name)
-			.then((v) => (newTab ? editor.openView(v) : editor.showPlace(TabState.forView(v))))
-			.catch(console.error);
-	}
-
-	function bookmarkEntries(): CtxEntry[] {
-		return [
-			{
-				label: 'Sources',
-				icon: FolderInput,
-				children: [
-					...bmSources.map((s): CtxEntry => ({
-						label: sourceName(s),
-						icon: FolderInput,
-						action: () => openUnitView(folderId(s.id, ''), sourceName(s)),
-						aux: {
-							icon: SquareArrowOutUpRight,
-							label: 'Open in new tab',
-							action: () => openUnitView(folderId(s.id, ''), sourceName(s), true)
-						}
-					})),
-					...(bmSources.length ? [{ divider: true } as CtxEntry] : []),
-					{ label: 'Add source', icon: Plus, action: () => onAddSource?.() }
-				]
-			},
-			{
-				label: 'Home',
-				icon: LayoutGridCircles,
-				action: () => editor.showPlace(TabState.forHome()),
-				aux: {
-					icon: SquareArrowOutUpRight,
-					label: 'Open in new tab',
-					action: () => editor.openHome()
-				}
-			},
-			{
-				label: 'Today',
-				icon: Sun,
-				action: () => editor.showPlace(TabState.forToday()),
-				aux: {
-					icon: SquareArrowOutUpRight,
-					label: 'Open in new tab',
-					action: () => editor.openToday()
-				}
-			},
-			{
-				label: 'Shared',
-				icon: Users,
-				action: () => editor.showPlace(TabState.forShared()),
-				aux: {
-					icon: SquareArrowOutUpRight,
-					label: 'Open in new tab',
-					action: () => editor.openShared()
-				}
-			},
-			{ divider: true },
-			...bmViews.map((v): CtxEntry => ({
-				label: v.slug,
-				icon: getViewIcon(v),
-				emoji: v.emoji || undefined,
-				aux: {
-					icon: SquareArrowOutUpRight,
-					label: 'Open in new tab',
-					action: () => editor.openView(v)
-				},
-				action: () => editor.showPlace(TabState.forView(v))
-			})),
-			...(bmViews.length ? [{ divider: true } as CtxEntry] : []),
-			{ label: 'All projects', icon: LayoutPanelTop, action: () => openProjectSetup(editor) }
-		];
-	}
-
-	async function openBookmarks(e: MouseEvent) {
-		session.activate(editor, true);
-		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		try {
-			[bmSources, bmViews] = await Promise.all([listSources(), View.listSaved()]);
-			bmSources = bmSources.filter((s) => !cloudStatus.guest(s.id));
-			bmViews = bmViews
-				.filter((v) => !v.builtin)
-				.sort((a, b) => b.accessedAt.getTime() - a.accessedAt.getTime());
-		} catch (err) {
-			console.error('bookmarks load failed', err);
-		}
-		contextMenu.show(r.left, r.bottom + 6, () => bookmarkEntries(), { minWidth: 220 });
-	}
 
 	function pressKey(e: KeyboardEvent) {
 		if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
@@ -415,7 +305,6 @@
 >
 	{#each session.editors as ed, s (ed)}
 		{@const pinnedCount = ed.pinnedCount}
-		{@const shownPlace = ed.focusedTab?.place ? ed.focusedTab : null}
 		<div
 			class="strip"
 			class:inactive={session.editors.length > 1 && session.active !== ed}
@@ -428,63 +317,6 @@
 				{:else if !rail}
 					{@render grip()}
 				{/if}
-			{/if}
-			{#if s === 0 && !rail}
-				<!-- Pinned icon tabs -->
-				<div
-					class="tab icon-tab"
-					class:active={ed.isTabFocused(settingsTab)}
-					onclick={() => {
-						session.activate(ed, true);
-						ed.focusTab(settingsTab);
-					}}
-					onkeydown={pressKey}
-					role="button"
-					aria-label="Settings"
-					aria-current={ed.isTabFocused(settingsTab) ? 'page' : undefined}
-					tabindex="-1"
-				>
-					<Settings size={16} />
-				</div>
-				<!-- Bookmarks: a menu of places, not a tab -->
-				<div
-					class="tab icon-tab bookmarks"
-					class:active={!!shownPlace}
-					onclick={openBookmarks}
-					onkeydown={pressKey}
-					role="button"
-					aria-label="Bookmarks"
-					aria-haspopup="menu"
-					tabindex="-1"
-				>
-					<span class="bm-icon">
-						{#if shownPlace?.origin.type === 'view'}
-							{@const shown = shownPlace.origin.view}
-							{#if shown.emoji}
-								<span class="tab-emoji">{shown.emoji}</span>
-							{:else}
-								{@const ShownIcon = getViewIcon(shown)}
-								<ShownIcon size={14} />
-							{/if}
-						{:else if shownPlace?.origin.type === 'home'}
-							<LayoutGridCircles size={14} />
-						{:else if shownPlace?.origin.type === 'today'}
-							<Sun size={14} />
-						{:else if shownPlace?.origin.type === 'shared'}
-							<Users size={14} />
-						{:else if shownPlace?.origin.type === 'markdown'}
-							<TextAlignStart size={14} />
-						{:else if shownPlace?.origin.type === 'pdf'}
-							<PdfIcon size={14} />
-						{:else}
-							<Bookmark size={16} />
-						{/if}
-					</span>
-					<ChevronDown size={12} strokeWidth={2} />
-				</div>
-
-				<!-- Divider -->
-				<div class="divider"></div>
 			{/if}
 
 			<!-- Tabs -->
@@ -647,6 +479,11 @@
 		cursor: grab;
 	}
 
+	.drag-handle:not(.trailing) {
+		margin-left: 2px;
+		margin-right: -2px;
+	}
+
 	/* macOS: the logo trades places with the window controls */
 	.drag-handle.trailing {
 		width: auto;
@@ -656,16 +493,6 @@
 
 	.nav-bar.mac .strip:first-child {
 		padding-left: 12px;
-	}
-
-	/* ── Divider ── */
-	.divider {
-		width: 1px;
-		height: 22px;
-		margin: 0 -6px 9px 2px;
-		background: var(--color-border);
-		border-radius: 999px;
-		flex-shrink: 0;
 	}
 
 	/* ── Pinned/open separator (within the tab strip) ── */
@@ -679,12 +506,10 @@
 		align-self: flex-end;
 	}
 
-	:global(:root[data-mica]) .divider,
 	:global(:root[data-mica]) .pin-divider {
 		background: var(--color-surface);
 	}
 
-	:global(:root[data-mica][data-theme-type='dark']) .divider,
 	:global(:root[data-mica][data-theme-type='dark']) .pin-divider {
 		background: var(--color-ui-muted);
 	}
@@ -774,29 +599,6 @@
 		min-width: 36px;
 		max-width: 240px;
 		padding: 0 13px 0 12px;
-	}
-
-	.tab.icon-tab {
-		padding: 0 10px;
-	}
-
-	.tab.bookmarks {
-		gap: 4px;
-		padding: 0 8px 0 10px;
-	}
-
-	.bm-icon {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 16px;
-		height: 16px;
-		flex-shrink: 0;
-		overflow: hidden;
-	}
-
-	.bm-icon .tab-emoji {
-		font-size: 13px;
 	}
 
 	/* Collapsed pinned tabs: fixed-width icon-only anchors */
