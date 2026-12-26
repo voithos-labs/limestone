@@ -630,15 +630,18 @@ class EditorState {
 	}
 
 	recentTargets(): FocusTarget[] {
-		const open = (t: FocusTarget) =>
-			t.kind === 'tab' ? this.tabs.some((tab) => tab.id === t.id) : t.kind !== 'search';
-		const recent = this.focusOrder.filter(open).reverse();
 		const now = this.focused;
+		const tabOf = (t: FocusTarget) =>
+			t.kind === 'tab' ? this.tabs.find((tab) => tab.id === t.id) : undefined;
+		const recent = this.focusOrder.filter(tabOf).reverse();
 		const unseen = this.strip
 			.filter((tab) => !recent.some((t) => t.kind === 'tab' && t.id === tab.id))
 			.map((tab): FocusTarget => ({ kind: 'tab', id: tab.id }));
-		const rest = [...recent, ...unseen];
-		return now && open(now) ? [now, ...rest.filter((t) => !this.sameTarget(t, now))] : rest;
+		const rest = [...recent, ...unseen].filter((t) => !now || !this.sameTarget(t, now));
+		const lastPlace = rest.find((t) => tabOf(t)?.place);
+		const shown = rest.filter((t) => t === lastPlace || !tabOf(t)?.place);
+		const listed = now && now.kind !== 'search' && (now.kind !== 'tab' || tabOf(now));
+		return listed ? [now, ...shown] : shown;
 	}
 
 	focusAdjacentTab(delta: number) {

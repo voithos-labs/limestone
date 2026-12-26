@@ -103,6 +103,11 @@ export function keyTokens(spec: string): string[] {
 	return [...mods, keyLabel];
 }
 
+function openPage(session: Session, kind: 'settings' | 'account' | 'sources') {
+	session.activate(session.editors[0], true);
+	session.editors[0].focusTab({ kind });
+}
+
 export const actions: Action[] = [
 	{
 		id: 'palette.open',
@@ -234,6 +239,18 @@ export const actions: Action[] = [
 		run: (session) => session.active.openHome()
 	},
 	{
+		id: 'nav.today',
+		title: 'Open today',
+		category: 'navigation',
+		run: (session) => session.active.openToday()
+	},
+	{
+		id: 'nav.shared',
+		title: 'Open shared',
+		category: 'navigation',
+		run: (session) => session.active.openShared()
+	},
+	{
 		id: 'nav.deleted',
 		title: 'Open deleted notes',
 		category: 'navigation',
@@ -249,10 +266,19 @@ export const actions: Action[] = [
 		// not Mod+I: the editor uses it for italic, and a key the editor takes never reaches this
 		// handler while a document has focus. any other key has to be one the editor leaves alone
 		defaultKeys: ['mod+,'],
-		run: (session) => {
-			session.activate(session.editors[0], true);
-			session.editors[0].focusTab({ kind: 'settings' });
-		}
+		run: (session) => openPage(session, 'settings')
+	},
+	{
+		id: 'nav.account',
+		title: 'Open account',
+		category: 'navigation',
+		run: (session) => openPage(session, 'account')
+	},
+	{
+		id: 'nav.sources',
+		title: 'Open sources',
+		category: 'navigation',
+		run: (session) => openPage(session, 'sources')
 	},
 	{
 		id: 'view.search',
