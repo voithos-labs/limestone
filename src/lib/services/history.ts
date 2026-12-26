@@ -228,7 +228,8 @@ async function appendOwed(entry: HistoryEntry, docId: string): Promise<void> {
 
 /** whether this is an old file, one that couldn't be given what arrived */
 export async function isBehind(ref: DocRef, body: string): Promise<boolean> {
-	return (await entries.get(ref.id)?.catch(() => null))?.behind === body;
+	const opened = await Promise.race([entries.get(ref.id), null]).catch(() => null);
+	return opened?.behind === body;
 }
 
 /**
