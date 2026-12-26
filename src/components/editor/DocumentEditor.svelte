@@ -182,7 +182,7 @@
 	/*                              Loading the note                              */
 	/* -------------------------------------------------------------------------- */
 
-	let handle = $derived(tab.handle);
+	let handle = $derived(tab?.handle);
 	// the text last handed to the editor, a new object every time: the editor only rereads `source`
 	// when it changes, and a new object counts as a change even when the text is the same
 	let editorText = $state.raw({ text: '' });

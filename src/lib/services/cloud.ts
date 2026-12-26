@@ -2204,7 +2204,7 @@ async function syncShares(
 			if (!held) await mountSource({ id, title, config }, await join(home, id, name));
 			else if (!cloudStatus.guest(id)?.active) await new SourceStore(id).forgetDeletions();
 			const asset_location = config?.asset_location;
-			if (held && asset_location !== undefined && held.asset_location !== asset_location)
+			if (held && asset_location != null && held.asset_location !== asset_location)
 				await updateSource(id, { note_location: held.note_location, asset_location });
 			await saveShare(id, { ...people, mine: false, active: true, owner, roots });
 			if (!held?.synced) await startSync(id);
