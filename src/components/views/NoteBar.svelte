@@ -36,6 +36,7 @@
 		importSourceAssetBytes,
 		MIME_EXTS
 	} from '#lib/services/assets.js';
+	import { barKey, byKeyboard, edgeColumn, enterBar } from '#lib/focus.js';
 	import { currentThemeType } from '#lib/services/theme.svelte.js';
 	import { registerDocumentEditor } from '#lib/shortcuts.js';
 	import { folderIdPath, folderIdSource } from '#lib/models/Folder.js';
@@ -183,6 +184,7 @@
 	let composerEl: HTMLElement | null = $state(null);
 	let instance: EditorInstance | undefined = $state();
 	let projectEl: HTMLElement | null = $state(null);
+	let footEl: HTMLElement | null = $state(null);
 
 	const project = $derived(projects.find((v) => v.id === projectId) ?? null);
 	const targets = $derived(
@@ -455,6 +457,7 @@
 	}
 
 	function onKey(e: KeyboardEvent) {
+		if (e.key === 'ArrowUp') onArrow(e);
 		if (e.isComposing || e.defaultPrevented) return;
 		const inTitle = e.target instanceof HTMLInputElement && e.target.classList.contains('title');
 		if (e.key === 'Escape') {
@@ -469,6 +472,19 @@
 			e.preventDefault();
 			void focusBody(0);
 		}
+	}
+
+	function onArrow(e: KeyboardEvent) {
+		const column = edgeColumn(e, composerEl);
+		if (column === null) return;
+		e.preventDefault();
+		if (e.key === 'ArrowUp') {
+			titleEl?.focus();
+			titleEl?.setSelectionRange(column, column);
+			return;
+		}
+		e.stopPropagation();
+		enterBar(footEl);
 	}
 
 	function onPress(e: MouseEvent) {
@@ -576,7 +592,7 @@
 	const busy = $derived(menuOpen || datesOpen || editOpen || contextMenu.open);
 	let busyWas = false;
 	$effect(() => {
-		if (busyWas && !busy && untrack(() => open)) {
+		if (busyWas && !busy && !byKeyboard() && untrack(() => open)) {
 			if (untrack(() => todo !== null && !body.trim())) titleEl?.focus();
 			else void focusBody();
 		}
@@ -596,6 +612,7 @@
 		onpointerdowncapture={onPress}
 		onmousedowncapture={onPress}
 		onfocusin={() => (open = true)}
+		onkeydowncapture={(e) => e.key === 'ArrowDown' && onArrow(e)}
 		onkeydown={onKey}
 	>
 		{#if open}
@@ -630,7 +647,16 @@
 			/>
 		</div>
 		{#if open}
-			<div class="foot" transition:slide={{ duration: OPEN_MS }}>
+			<div
+				class="foot"
+				role="toolbar"
+				tabindex="-1"
+				aria-label="Properties"
+				data-arrows=".where, .date, .check"
+				bind:this={footEl}
+				onkeydown={(e) => barKey(e, (up) => up && focusBody())}
+				transition:slide={{ duration: OPEN_MS }}
+			>
 				{#if !into}
 					<button
 						class="where"

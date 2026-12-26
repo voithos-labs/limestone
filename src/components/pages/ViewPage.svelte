@@ -972,6 +972,7 @@
 						{editor}
 						{settings}
 						{onOpenUnit}
+						onNew={canNote ? newIn : undefined}
 						onNewFolder={canAdd && fabItems.some((i) => i.value === 'new-folder')
 							? () => (newFolderOpen = true)
 							: undefined}

@@ -56,6 +56,7 @@
 		onOpenRow,
 		onActive,
 		onOpenUnit,
+		onNew,
 		onNewFolder,
 		onMakeProject
 	}: {
@@ -68,6 +69,7 @@
 		onOpenRow?: (rowId: string, newTab?: boolean | 'side') => void;
 		onActive?: (id: string | null) => void;
 		onOpenUnit?: (id: string, name: string, newTab?: boolean) => void;
+		onNew?: (field?: ViewField, value?: unknown) => void;
 		onNewFolder?: () => void;
 		onMakeProject?: (id: string, name: string) => void;
 	} = $props();
@@ -276,6 +278,7 @@
 
 	let arrangeOpen = $state(false);
 	let notesView: { reload(): unknown } | null = $state(null);
+	let todoView: { reload(): unknown } | null = $state(null);
 	let todoTotal = $state(-1);
 
 	// ── Folders: the project's subfolders, projects among them first ────────────
@@ -460,6 +463,7 @@
 
 	export function reload() {
 		void notesView?.reload();
+		void todoView?.reload();
 	}
 </script>
 
@@ -573,6 +577,7 @@
 					{/if}
 				{:else if sec.id === 'todo'}
 					<ListFace
+						bind:this={todoView}
 						{view}
 						face={todoFace}
 						{onOpenRow}
@@ -581,6 +586,12 @@
 						reorderable={false}
 						{moveable}
 						limit={LIMIT}
+						onNew={onNew &&
+							(() =>
+								onNew(
+									view.fields.find((f) => f.id === doneId),
+									false
+								))}
 						onTotal={(n) => (todoTotal = n)}
 					/>
 				{:else if about}

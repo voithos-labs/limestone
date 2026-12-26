@@ -8,6 +8,7 @@ const FLOATING = '.menu, .pop, .overlay, .ctx-menu, [role="dialog"]';
 // depends on it too.
 const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], .editor';
 const CONTROL = 'button:not(:disabled), a[href], [role="button"], input, select, textarea';
+const ADDS = '.new, .new-card, .new-row, .slot';
 const TABBABLE = `:is(${CONTROL}, [tabindex="0"]):not([tabindex="-1"])`;
 
 let keyboard = false;
@@ -145,7 +146,7 @@ function step(e: KeyboardEvent, group: HTMLElement, from: HTMLElement): boolean 
 	const own = itemsOf(group);
 
 	if (e.key === 'Home') return focusItem(own[0]);
-	if (e.key === 'End') return focusItem(own[own.length - 1]);
+	if (e.key === 'End') return focusItem(own.filter((el) => !el.matches(ADDS)).pop() ?? own[0]);
 
 	if (across && item?.matches('.row')) {
 		const controls = Array.from(item.querySelectorAll<HTMLElement>(CONTROL)).filter(shown);
@@ -211,6 +212,27 @@ export function arrowKey(e: KeyboardEvent): boolean {
 	if (from && group) return step(e, group, from);
 	if (from?.matches(`${CONTROL}, [role="menuitem"], [tabindex="0"]`)) return false;
 	return enterPage(e);
+}
+
+export function edgeColumn(e: KeyboardEvent, root: Element | null | undefined): number | null {
+	const up = e.key === 'ArrowUp';
+	if ((!up && e.key !== 'ArrowDown') || e.defaultPrevented || e.isComposing) return null;
+	if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return null;
+	const menus = document.querySelectorAll('.md-menu:not(.selection-toolbar)');
+	if (!up && [...menus].some((m) => m.getClientRects().length)) return null;
+	const blocks = root?.querySelectorAll<HTMLElement>('.block-list [contenteditable="true"]');
+	const edge = blocks?.[up ? 0 : blocks.length - 1];
+	const caret = getSelection();
+	if (!up && !edge?.matches('.text-editable-block')) return null;
+	if (!up && edge?.closest('.details-block, .admonition')) return null;
+	if (!caret?.isCollapsed || !edge?.contains(caret.anchorNode)) return null;
+	const rest = document.createRange();
+	rest.selectNodeContents(edge);
+	if (up) rest.setEnd(caret.anchorNode!, caret.anchorOffset);
+	else rest.setStart(caret.anchorNode!, caret.anchorOffset);
+	const lines = rest.getClientRects();
+	if (lines.length && lines[lines.length - 1].top >= lines[0].bottom - 2) return null;
+	return rest.toString().length;
 }
 
 function barItems(bar: HTMLElement): HTMLElement[] {

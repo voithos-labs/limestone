@@ -89,6 +89,7 @@
 	import AnnotationPassage from '../pdf/AnnotationPassage.svelte';
 	import { annotationRgb } from '../pdf/colors.js';
 	import { type GoneAction } from '../pages/GoneActions.svelte';
+	import { edgeColumn } from '#lib/focus.js';
 	import DocumentHero from './DocumentHero.svelte';
 	import DocNotices from './DocNotices.svelte';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
@@ -1030,24 +1031,9 @@
 	let hero: DocumentHero | undefined = $state();
 
 	function onArrow(e: KeyboardEvent) {
+		const column = edgeColumn(e, wrapperEl);
+		if (!hero || column === null) return;
 		const up = e.key === 'ArrowUp';
-		if ((!up && e.key !== 'ArrowDown') || e.defaultPrevented || e.isComposing) return;
-		if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
-		const menus = document.querySelectorAll('.md-menu:not(.selection-toolbar)');
-		if (!up && [...menus].some((m) => m.getClientRects().length)) return;
-		const blocks = wrapperEl?.querySelectorAll<HTMLElement>('.block-list [contenteditable="true"]');
-		const edge = blocks?.[up ? 0 : blocks.length - 1];
-		const caret = getSelection();
-		if (!up && !edge?.matches('.text-editable-block')) return;
-		if (!up && edge?.closest('.details-block, .admonition')) return;
-		if (!hero || !caret?.isCollapsed || !edge?.contains(caret.anchorNode)) return;
-		const rest = document.createRange();
-		rest.selectNodeContents(edge);
-		if (up) rest.setEnd(caret.anchorNode!, caret.anchorOffset);
-		else rest.setStart(caret.anchorNode!, caret.anchorOffset);
-		const lines = rest.getClientRects();
-		if (lines.length && lines[lines.length - 1].top >= lines[0].bottom - 2) return;
-		const column = rest.toString().length;
 		if (up && !(!metaHost && hero.focusProps()) && !hero.focusTitle(column)) return;
 		e.preventDefault();
 		if (up) return;
