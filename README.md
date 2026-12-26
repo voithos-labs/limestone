@@ -57,8 +57,9 @@ cargo fmt
 
 ## License
 
-Source-available under the [Functional Source License 1.1](LICENSE.md) with an
-Apache 2.0 future license (`FSL-1.1-ALv2`).
+Copyright 2026 Voithos Labs. Limestone is free software under the
+[GNU Affero General Public License](LICENSE), version 3 or any later version
+(`AGPL-3.0-or-later`).
 
 The Limestone and Voithos Labs names, logo, and icons are **not** covered by that
 license. See [TRADEMARKS.md](TRADEMARKS.md) before forking or redistributing.
