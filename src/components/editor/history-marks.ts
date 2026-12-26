@@ -84,19 +84,20 @@ export function changesIn({ text, delta }: { text: string; delta: StateDelta }):
 export function placeChanges(
 	editor: EditorInstance,
 	scroller: HTMLElement,
-	changes: Change[]
+	changes: { from: number; to: number }[]
 ): { top: number; height: number }[] {
 	const list = scroller.querySelector('.block-list')?.getBoundingClientRect();
 	if (!list) return [];
 	const zero = scroller.getBoundingClientRect().top - scroller.scrollTop;
 	const blocks = editor.doc.blocks;
+	const spans = blocks.map(({ from, to }) => ({ from, to }));
 	const boxes = blocks.map((b) => editor.view.boxOf(b));
 	const first = boxes.findIndex(Boolean);
 	const last = boxes.findLastIndex(Boolean);
 	const tops: number[] = [];
 	const heights: number[] = [];
 	const share = (from: number, to: number, top: number, bottom: number) => {
-		const lines = blocks.slice(from, to).map((b) => 1 + Math.ceil((b.to - b.from) / LINE_CHARS));
+		const lines = spans.slice(from, to).map((b) => 1 + Math.ceil((b.to - b.from) / LINE_CHARS));
 		const unit = (bottom - top) / (lines.reduce((sum, n) => sum + n, 0) || 1);
 		lines.forEach((n, i) => {
 			tops[from + i] = top;
@@ -110,11 +111,11 @@ export function placeChanges(
 		share(last + 1, blocks.length, boxes[last]!.bottom, list.bottom);
 	}
 	const edge = (at: number, side: 'top' | 'bottom'): number => {
-		const i = blocks.findLastIndex((b) => b.from <= at);
+		const i = spans.findLastIndex((b) => b.from <= at);
 		if (i < 0) return list.top;
 		const box = boxes[i];
 		if (box) return (editor.view.caretBoxAt(at) ?? box)[side];
-		const { from, to } = blocks[i];
+		const { from, to } = spans[i];
 		return tops[i] + heights[i] * Math.min(1, (at - from) / Math.max(1, to - from));
 	};
 	return changes.map(({ from, to }) => {

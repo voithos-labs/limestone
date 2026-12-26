@@ -32,7 +32,7 @@
 	import { EDITOR_PLUGINS, EDITOR_SYNTAX, logPluginError } from './editor-plugins';
 	import { noteEditor } from './note-editor-plugin';
 	import { avatarHue } from '#lib/util/avatarHue.js';
-	import ScrollMarks, { type ScrollMark } from '../ui/ScrollMarks.svelte';
+	import ScrollMarks, { type ScrollMark, type ScrollSection } from '../ui/ScrollMarks.svelte';
 	import { changesIn, historyNames, placeChanges } from './history-marks';
 	import { ARRIVED, liveCarets } from './live-carets';
 
@@ -77,7 +77,7 @@
 	// this folder's editor wiring (links, tags, images, pastes, history marks, back and forward)
 	import type { ActivateDetail } from './wikilinks';
 	import { followLinks, followTag, followWikiLink, OPEN_AT_HEADING } from './follow-link';
-	import { findHeading } from './note-links';
+	import { findHeading, noteHeadings, type NoteHeading } from './note-links';
 	import { bodyTags, createTagStepper, type BodyTag } from './body-tags';
 	import { isImageTarget } from './image-embeds';
 	import { createPasteImportLedger } from './paste-imports';
@@ -905,6 +905,8 @@
 	let textTags = $state<BodyTag[]>([]);
 	// clicking the same text tag again goes on to the next place it's written
 	const nextTagPlace = createTagStepper();
+	let headings = $state.raw<NoteHeading[]>([]);
+	let sections = $state.raw<ScrollSection[]>([]);
 
 	$effect(() => {
 		const inst = instance;
@@ -916,7 +918,10 @@
 		};
 		const read = () => {
 			cancel();
-			untrack(() => (textTags = bodyTags(inst.doc)));
+			untrack(() => {
+				textTags = bodyTags(inst.doc);
+				if (!flow) headings = noteHeadings(inst.doc);
+			});
 		};
 		read();
 		const offEdit = inst.on('edit', () => {
@@ -930,6 +935,30 @@
 			offEdit();
 			offSwap();
 		};
+	});
+
+	$effect(() => {
+		const inst = instance;
+		const el = scrollEl;
+		const found = headings;
+		if (!inst || !el || !found.length) {
+			sections = [];
+			return;
+		}
+		const frame = requestAnimationFrame(() => {
+			const places = placeChanges(
+				inst,
+				el,
+				found.map(({ from }) => ({ from, to: from }))
+			);
+			sections = places.map(({ top }, i) => ({
+				at: top / el.scrollHeight,
+				level: found[i].level,
+				label: found[i].text,
+				go: () => void inst.view.reveal(found[i].from, { align: 'start' })
+			}));
+		});
+		return () => cancelAnimationFrame(frame);
 	});
 
 	async function findTextTag(slug: string): Promise<void> {
@@ -1610,7 +1639,12 @@
 	{/if}
 	{#if !flow}
 		<ScrollThumb scroller={scrollEl} top={THUMB_TOP_PX} />
-		<ScrollMarks scroller={scrollEl} marks={changeMarks} top={THUMB_TOP_PX} />
+		<ScrollMarks
+			scroller={scrollEl}
+			marks={changeMarks}
+			sections={historyOpen ? [] : sections}
+			top={THUMB_TOP_PX}
+		/>
 	{/if}
 	{#if historyOpen && history}
 		<div class="history-dock" use:portal={flow ? dockTarget : null}>

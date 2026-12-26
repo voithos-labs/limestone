@@ -8,6 +8,13 @@
 		thin?: boolean;
 		go: () => void;
 	}
+
+	export interface ScrollSection {
+		at: number;
+		level: number;
+		label: string;
+		go: () => void;
+	}
 </script>
 
 <script lang="ts">
@@ -16,13 +23,20 @@
 	let {
 		scroller,
 		marks,
+		sections = [],
 		top = TRACK_START
-	}: { scroller: HTMLElement | null | undefined; marks: ScrollMark[]; top?: number } = $props();
+	}: {
+		scroller: HTMLElement | null | undefined;
+		marks: ScrollMark[];
+		sections?: ScrollSection[];
+		top?: number;
+	} = $props();
 
 	const LEAST_HEIGHT = 4;
 	const THIN_HEIGHT = 2;
 	const GAP = 1;
 	const JOIN = 32;
+	const SECTION_GAP = 6;
 
 	let track = $state.raw({ length: 0, content: 1 });
 
@@ -57,9 +71,30 @@
 		}
 		return out;
 	});
+
+	const lines = $derived.by(() => {
+		const out: { section: ScrollSection; y: number }[] = [];
+		for (const section of [...sections].sort((a, b) => a.level - b.level)) {
+			const y = Math.round(top + section.at * track.length);
+			if (out.every((line) => Math.abs(line.y - y) >= SECTION_GAP)) out.push({ section, y });
+		}
+		return out.sort((a, b) => a.y - b.y);
+	});
 </script>
 
 {#if track.length > 0}
+	{#each lines as { section, y } (y)}
+		<button
+			class="section"
+			type="button"
+			tabindex="-1"
+			aria-label={section.label}
+			style:top="{y - 3}px"
+			onclick={section.go}
+		>
+			<span class="section-name" data-level={section.level}>{section.label}</span>
+		</button>
+	{/each}
 	{#each drawn as { mark, y, height } (mark.key)}
 		<button
 			class="scroll-mark"
@@ -76,6 +111,79 @@
 {/if}
 
 <style>
+	.section {
+		position: absolute;
+		right: 8px;
+		z-index: 7;
+		width: 18px;
+		height: 9px;
+		padding: 0;
+		border: 0;
+		background: none;
+		cursor: pointer;
+	}
+
+	.section::before {
+		content: '';
+		position: absolute;
+		top: 3px;
+		right: -4px;
+		width: 8px;
+		height: 3px;
+		border-radius: 1.5px;
+		background: var(--color-ui-dulled);
+	}
+
+	.section:hover {
+		z-index: 8;
+	}
+
+	.section:hover::before {
+		background: var(--color-text-primary);
+	}
+
+	.section-name {
+		position: absolute;
+		top: 50%;
+		right: 10px;
+		display: none;
+		max-width: 260px;
+		padding: 4px 8px;
+		box-sizing: border-box;
+		overflow: hidden;
+		border: 1px solid var(--color-border);
+		border-radius: 6px;
+		background: var(--color-bg);
+		box-shadow: var(--menu-shadow);
+		font-family: var(--font-ui);
+		font-size: 12.5px;
+		line-height: 1.4;
+		color: var(--color-text-primary);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		transform: translateY(-50%);
+		pointer-events: none;
+	}
+
+	.section:hover .section-name {
+		display: block;
+	}
+
+	.section-name[data-level='1'] {
+		font-size: 16px;
+		font-weight: 650;
+	}
+
+	.section-name[data-level='2'] {
+		font-size: 14px;
+		font-weight: 600;
+	}
+
+	.section-name[data-level='3'] {
+		font-size: 13px;
+		font-weight: 500;
+	}
+
 	.scroll-mark {
 		position: absolute;
 		right: 9px;
