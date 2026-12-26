@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type DocHistory from '#lib/models/DocHistory.svelte.js';
 	import { History, X } from '@lucide/svelte';
+	import { untrack } from 'svelte';
 
 	let {
 		history,
@@ -12,10 +13,14 @@
 		onClose: () => void;
 	} = $props();
 
+	const opening = $derived(history.state === 'opening');
+	const waited = untrack(() => opening);
 	const count = $derived(history.count);
 	const empty = $derived(count < 2);
 	const max = $derived(empty ? 0 : count);
 	const pct = $derived(max > 0 ? (history.index / max) * 100 : 100);
+
+	const WIDE_DATE = new Date(new Date().getFullYear(), 10, 28, 22, 48).getTime();
 
 	function formatWhen(ms: number): string {
 		const d = new Date(ms);
@@ -33,16 +38,18 @@
 	}
 
 	const whenLabel = $derived(
-		empty
-			? 'No earlier versions yet'
-			: history.atPresent || !history.selected
-				? 'Current version'
-				: formatWhen(history.selected.time)
+		history.state === 'failed'
+			? "History couldn't be read"
+			: empty && !opening
+				? 'No earlier versions yet'
+				: history.atPresent || !history.selected
+					? 'Current version'
+					: formatWhen(history.selected.time)
 	);
 
 	// Every label the slider can show, so the slot is sized to the widest one and never shifts.
 	const labels = $derived.by(() => {
-		const all = new Set<string>([whenLabel, 'Current version']);
+		const all = new Set<string>([whenLabel, 'Current version', formatWhen(WIDE_DATE)]);
 		for (const cp of history.checkpoints) all.add(formatWhen(cp.time));
 		return [...all];
 	});
@@ -55,19 +62,22 @@
 </script>
 
 {#snippet slider()}
-	<input
-		class="hist-slider"
-		type="range"
-		min="0"
-		{max}
-		step="1"
-		value={history.index}
-		disabled={empty}
-		style="--pct: {pct}%"
-		aria-label="Version"
-		oninput={(e) => void history.select(Number(e.currentTarget.value))}
-		onkeydown={onKeydown}
-	/>
+	<span class="hist-track" class:opening class:arrived={waited && !opening} aria-busy={opening}>
+		{#if opening}<span class="hist-lane"><span class="hist-sweep"></span></span>{/if}
+		<input
+			class="hist-slider"
+			type="range"
+			min="0"
+			{max}
+			step="1"
+			value={history.index}
+			disabled={empty}
+			style="--pct: {pct}%"
+			aria-label="Version"
+			oninput={(e) => void history.select(Number(e.currentTarget.value))}
+			onkeydown={onKeydown}
+		/>
+	</span>
 {/snippet}
 
 {#snippet restore()}
@@ -144,11 +154,69 @@
 		visibility: visible;
 	}
 
+	.hist-track {
+		position: relative;
+		display: flex;
+		flex: 1;
+		min-width: 80px;
+	}
+
+	.hist-lane {
+		position: absolute;
+		inset: 9px 0;
+		overflow: hidden;
+		border-radius: 999px;
+		background: rgba(255, 255, 255, 0.3);
+	}
+
+	.hist-sweep {
+		position: absolute;
+		inset: 0;
+		background: linear-gradient(
+			to right,
+			transparent 30%,
+			var(--color-accent-contrast) 50%,
+			transparent 70%
+		);
+		transform: translateX(-70%);
+		animation: hist-sweep 1100ms ease-in-out 80ms infinite;
+	}
+
+	@keyframes hist-sweep {
+		to {
+			transform: translateX(70%);
+		}
+	}
+
+	.hist-track.arrived .hist-slider {
+		animation: hist-fill 260ms cubic-bezier(0.2, 0, 0, 1);
+	}
+
+	@keyframes hist-fill {
+		from {
+			clip-path: inset(-6px 100% -6px -6px);
+		}
+		to {
+			clip-path: inset(-6px);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.hist-sweep,
+		.hist-track.arrived .hist-slider {
+			animation: none;
+		}
+	}
+
+	.hist-track.opening .hist-slider {
+		opacity: 0;
+	}
+
 	.hist-slider {
 		-webkit-appearance: none;
 		appearance: none;
 		flex: 1;
-		min-width: 80px;
+		min-width: 0;
 		height: 20px;
 		margin: 0;
 		padding: 0;

@@ -5,7 +5,7 @@ import {
 	type Checkpoint,
 	type StateDelta
 } from '#lib/services/history.js';
-import { myself, type PersonRef } from '#lib/views/people.js';
+import { myself, personOf, type PersonRef } from '#lib/views/people.js';
 import type MarkdownHandle from './MarkdownHandle.js';
 
 export interface HistoryVersion {
@@ -46,12 +46,22 @@ function settled(
 		});
 }
 
+function you(): PersonRef {
+	const me = myself();
+	return me ? personOf(me) : { key: '', name: 'You', seed: '', stored: '' };
+}
+
+function painted(): Promise<void> {
+	return new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+}
+
 export default class DocHistory {
 	readonly doc: MarkdownHandle;
 	checkpoints = $state<Checkpoint[]>([]);
 	index = $state(0);
 	version = $state<HistoryVersion | null>(null);
 	loading = $state(false);
+	state = $state<'opening' | 'ready' | 'failed'>('opening');
 	private seq = 0;
 	private cache = new Map<string, HistoryVersion>();
 
@@ -69,7 +79,8 @@ export default class DocHistory {
 	}
 
 	by(cp: Checkpoint | null): PersonRef[] {
-		return cp && this.shared ? cp.by : [];
+		if (!cp) return [];
+		return this.shared ? cp.by : [you()];
 	}
 
 	get atPresent(): boolean {
@@ -82,8 +93,19 @@ export default class DocHistory {
 
 	async load(): Promise<void> {
 		const seq = ++this.seq;
-		const checkpoints = await historyCheckpoints(this.doc);
+		if (this.state === 'failed') this.state = 'opening';
+		await painted();
 		if (seq !== this.seq) return;
+		let checkpoints: Checkpoint[];
+		try {
+			checkpoints = await historyCheckpoints(this.doc);
+		} catch (e) {
+			console.error('history load failed', e);
+			if (seq === this.seq && this.state !== 'ready') this.state = 'failed';
+			return;
+		}
+		if (seq !== this.seq) return;
+		this.state = 'ready';
 		this.checkpoints = checkpoints;
 		this.index = checkpoints.length;
 		this.version = null;
@@ -97,13 +119,13 @@ export default class DocHistory {
 		const held = this.cache.get(key);
 		if (held) return held;
 		const by = this.by(cp);
-		const shared = this.shared;
+		const solo = this.shared ? null : you();
 		const [text, delta] = await Promise.all([
 			historyTextAt(this.doc, cp),
 			historyDelta(this.doc, prev, cp)
 		]);
 		for (const ins of delta.inserts) {
-			if (!shared) ins.by = undefined;
+			if (solo) ins.by = solo;
 			const slid = toLineStart(text.slice(0, ins.from), text.slice(ins.from, ins.to));
 			ins.from -= slid;
 			ins.to -= slid;

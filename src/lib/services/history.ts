@@ -1,3 +1,4 @@
+import { cutsIn } from '#lib/services/changeCuts.js';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import * as Automerge from '@automerge/automerge/slim';
@@ -660,23 +661,15 @@ interface Line {
 }
 
 function inOrder(doc: Doc): Line[] {
-	const sizes = new Map<string, Pick<Line, 'add' | 'cut'>>();
-	for (const bytes of Automerge.getAllChanges(doc)) {
-		const { hash, ops } = Automerge.decodeChange(bytes);
-		let add = 0;
-		const cut: number[] = [];
-		for (const op of ops as { action: string; elemId?: string; insert?: boolean; values?: [] }[]) {
-			if (op.action === 'del' && op.elemId) cut.push(parseInt(op.elemId));
-			else if (op.insert) add += op.values?.length ?? 1;
-		}
-		sizes.set(hash, { add, cut });
-	}
+	const changes = Automerge.getAllChanges(doc);
 	const times = new Map<string, number>();
 	return Automerge.getChangesMetaSince(doc, [])
-		.map(({ hash, deps, actor, time, startOp }) => {
+		.map(({ hash, deps, actor, time, startOp, maxOp }, i) => {
 			const after = Math.max(time, ...deps.map((d) => times.get(d) ?? 0));
 			times.set(hash, after);
-			return { hash, deps, actor, time: after, op: startOp, ...sizes.get(hash)! };
+			const cut = cutsIn(changes[i]);
+			const add = maxOp - startOp + 1 - cut.length;
+			return { hash, deps, actor, time: after, op: startOp, add, cut };
 		})
 		.sort((a, b) => a.time - b.time);
 }
