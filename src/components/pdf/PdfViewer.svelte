@@ -2618,8 +2618,8 @@
 	}
 
 	.top-bar :global(.side-head) {
-		width: calc(100% - 48px);
-		margin: 0 auto;
+		width: calc(100% - 48px - var(--rail-gap, 0px));
+		margin: 0 24px 0 auto;
 		padding: 15px 0;
 		border-radius: 0;
 		background: transparent;

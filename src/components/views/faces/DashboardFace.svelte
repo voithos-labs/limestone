@@ -2,7 +2,12 @@
 	import { onMount } from 'svelte';
 	import View, { ViewFace, VIEW_FIELD_SORTABLE, type SortKey } from '#lib/models/View.svelte.js';
 	import { listSavedViewJSON } from '#lib/models/View.svelte.js';
-	import type { FilterLeaf, FilterNode, ViewField } from '#lib/models/View.svelte.js';
+	import type {
+		FilterCompound,
+		FilterLeaf,
+		FilterNode,
+		ViewField
+	} from '#lib/models/View.svelte.js';
 	import type EditorState from '#lib/models/EditorState.svelte.js';
 	import { TODO_STATUS } from '#lib/models/View.svelte.js';
 	import type { SettingsState } from '#lib/models/Settings.svelte.js';
@@ -37,6 +42,7 @@
 		CircleDashed,
 		EyeOff,
 		FolderPlus,
+		Funnel,
 		LayoutArrowDown,
 		Pencil,
 		Plus,
@@ -58,7 +64,8 @@
 		onOpenUnit,
 		onNew,
 		onNewFolder,
-		onMakeProject
+		onMakeProject,
+		onFilter
 	}: {
 		view: View;
 		face: ViewFace;
@@ -72,6 +79,7 @@
 		onNew?: (field?: ViewField, value?: unknown) => void;
 		onNewFolder?: () => void;
 		onMakeProject?: (id: string, name: string) => void;
+		onFilter?: () => void;
 	} = $props();
 
 	const TODO = 'tag:todo';
@@ -103,6 +111,9 @@
 		).filter((k) => k.field_id)
 	);
 
+	const todoFilter = $derived(face.config.todo_filter as FilterCompound | undefined);
+	const todoFiltered = $derived(!!todoFilter?.children.length);
+
 	type Layout = { display: string[]; right: string[] };
 	const todoLayout = $derived.by((): Layout => {
 		const saved = face.config.upcoming_layout as Layout | undefined;
@@ -118,7 +129,8 @@
 			op: 'and',
 			children: [
 				{ field_id: tagsId, op: 'has_any', value: [TODO] },
-				{ field_id: doneId, op: 'eq', value: false }
+				{ field_id: doneId, op: 'eq', value: false },
+				...(todoFilter ? [todoFilter] : [])
 			]
 		};
 		todoFace.sort = todoSort ? [{ ...todoSort, nulls: 'last' }] : [...todoDefault];
@@ -138,7 +150,18 @@
 		notesFace.config.color_by = face.config.color_by ?? null;
 		notesFace.additive_filter = {
 			op: 'and',
-			children: [{ field_id: tagsId, op: 'has_none', value: [TODO] }]
+			children: [
+				face.additive_filter,
+				face.config.todos_in_notes !== false
+					? {
+							op: 'or',
+							children: [
+								{ field_id: tagsId, op: 'has_none', value: [TODO] },
+								{ field_id: doneId, op: 'eq', value: false }
+							]
+						}
+					: { field_id: tagsId, op: 'has_none', value: [TODO] }
+			]
 		};
 		notesFace.sort = face.sort.length
 			? [...face.sort]
@@ -397,7 +420,8 @@
 		})
 	);
 	const sideShown = $derived(
-		visible.some((s) => s.id !== 'todo') || (visible.length > 0 && todoTotal !== 0)
+		visible.some((s) => s.id !== 'todo') ||
+			(visible.length > 0 && (todoTotal !== 0 || todoFiltered))
 	);
 	$effect(() => {
 		const todosIn = todoTotal >= 0 || !visible.some((s) => s.id === 'todo');
@@ -437,6 +461,7 @@
 					children: leadEntries()
 				},
 				{ label: 'Show', icon: Tag, children: chipEntries() },
+				...(onFilter ? [{ label: 'Filter', icon: Funnel, action: onFilter }] : []),
 				{ label: 'Sort by', icon: ArrowDownUp, children: sortEntries() },
 				{ label: 'Arrange fields', icon: LayoutArrowDown, action: () => (arrangeOpen = true) }
 			);
@@ -511,7 +536,7 @@
 		{#each visible as sec (sec.id)}
 			<section
 				class={sec.id}
-				class:empty={sec.id === 'todo' && todoTotal === 0}
+				class:empty={sec.id === 'todo' && todoTotal === 0 && !todoFiltered}
 				class:ringed={sec.id === 'todo' && leadId === TODO_STATUS}
 				use:ctxMenu={() => sectionMenu(sec)}
 			>

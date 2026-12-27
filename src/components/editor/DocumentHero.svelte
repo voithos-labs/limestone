@@ -419,13 +419,21 @@
 		}
 		if (!scroller) return;
 		const host = scroller;
+		const page = host.closest('.content-area')?.firstElementChild;
+		let live = true;
 		const update = () => {
+			if (!live) return;
+			const slide = page && getComputedStyle(page).transform !== 'none' ? page : null;
+			const origin = slide?.getBoundingClientRect() ?? { left: 0, top: 0 };
+			const slides = slide?.getAnimations() ?? [];
+			if (slides.length) void Promise.allSettled(slides.map((a) => a.finished)).then(update);
 			const pane = host.getBoundingClientRect();
 			const row = head.getBoundingClientRect();
-			const x = pane.left + NAV_INSET.x;
+			const gap = parseFloat(getComputedStyle(host).getPropertyValue('--rail-gap')) || 0;
+			const x = pane.left + gap + NAV_INSET.x;
 			const y = pane.top + NAV_INSET.y;
 			const tight = row.left < x + nav.offsetWidth;
-			navAt = { x, y };
+			navAt = { x: x - origin.left, y: y - origin.top };
 			navTight = tight;
 			navOver = tight && row.top < y + nav.offsetHeight;
 		};
@@ -436,6 +444,7 @@
 		host.addEventListener('scroll', update, { passive: true });
 		window.addEventListener('resize', update);
 		return () => {
+			live = false;
 			sizes.disconnect();
 			host.removeEventListener('scroll', update);
 			window.removeEventListener('resize', update);
@@ -682,6 +691,7 @@
 {#snippet navArrows()}
 	<div
 		class="nav"
+		data-still
 		class:over={navOver}
 		bind:this={navEl}
 		style:left="{navAt.x}px"

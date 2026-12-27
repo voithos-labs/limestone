@@ -4,7 +4,7 @@
 	 * todo:
 	 */
 	import { untrack } from 'svelte';
-	import { Check, Plus, Pencil, Trash2, ArrowLeft, X, EllipsisVertical } from '@lucide/svelte';
+	import { Check, Plus, Pencil, Trash2, X, EllipsisVertical } from '@lucide/svelte';
 	import { contextMenu, ctxMenu, type CtxEntry } from '#lib/overlays.svelte.js';
 	import type { ViewField } from '#lib/models/View.svelte.js';
 	import {
@@ -15,6 +15,7 @@
 	} from '#lib/models/View.svelte.js';
 	import { hashColor, statusKind } from '#lib/views/fieldValue.js';
 	import StatusIcon from '../StatusIcon.svelte';
+	import { askDeleteOption, confirmPrompt } from '#lib/views/confirm.svelte.js';
 
 	interface TagOption {
 		value: string;
@@ -29,7 +30,7 @@
 		value: unknown;
 		multiple?: boolean;
 		onChange: (value: unknown) => void;
-		onRenameOption?: (oldValue: string, newValue: string) => void;
+		onRenameOption?: (oldValue: string, newValue: string | null) => void;
 	}
 
 	let {
@@ -46,7 +47,6 @@
 	let searchEl: HTMLInputElement | null = $state(null);
 	let pos: { top: number; left: number } = $state({ top: 0, left: 0 });
 	let query = $state('');
-	let confirmDeleteFor: string | null = $state(null);
 	let renamingFor: string | null = $state(null);
 	let renameDraft = $state('');
 	let renameInput: HTMLInputElement | null = $state(null);
@@ -68,15 +68,22 @@
 						}
 					]
 				: []),
-			{
-				label: 'Delete option',
-				icon: Trash2,
-				danger: true,
-				action: () => {
-					renamingFor = null;
-					confirmDeleteFor = opt.value;
-				}
-			}
+			...(status && !peersOf(opt).length
+				? []
+				: [
+						{
+							label: 'Delete option',
+							icon: Trash2,
+							danger: true,
+							action: () =>
+								void askDeleteOption(
+									vf,
+									opt.value,
+									() => removeOption(opt.value),
+									status ? peersOf(opt)[0]?.value : undefined
+								)
+						}
+					])
 		];
 	}
 
@@ -86,10 +93,12 @@
 		contextMenu.show(r.right, r.bottom + 4, () => rowMenu(opt));
 	}
 
+	const peersOf = (opt: TagOption) =>
+		options.filter((o) => o.value !== opt.value && !!o.done === !!opt.done);
+
 	function startRename(opt: TagOption) {
 		renamingFor = opt.value;
 		renameDraft = opt.value;
-		confirmDeleteFor = null;
 		queueMicrotask(() => {
 			renameInput?.focus();
 			renameInput?.select();
@@ -151,7 +160,7 @@
 	let dragged = false;
 
 	function armDrag(e: PointerEvent, opt: TagOption) {
-		if (e.button !== 0 || query.trim() !== '' || renamingFor || confirmDeleteFor) return;
+		if (e.button !== 0 || query.trim() !== '' || renamingFor) return;
 		if ((e.target as HTMLElement).closest('.more, input')) return;
 		arm = { value: opt.value, x: e.clientX, y: e.clientY };
 		window.addEventListener('pointermove', onDragMove);
@@ -278,18 +287,18 @@
 		if (status) {
 			// its notes move to the first option on the same side, so nothing flips done
 			const opt = options.find((o) => o.value === optValue);
-			const peers = options.filter((o) => o.value !== optValue && !!o.done === !!opt?.done);
+			const peers = opt ? peersOf(opt) : [];
 			if (peers.length === 0) return;
 			onRenameOption?.(optValue, peers[0].value);
 		}
 		vf.config.options = vf.config.options.filter((o: TagOption) => o.value !== optValue);
 		persist();
-		confirmDeleteFor = null;
 		// Drop the value from the current selection if present
 		if (selectedValues.includes(optValue)) {
 			if (multiple) onChange(selectedValues.filter((v) => v !== optValue));
 			else onChange(null);
 		}
+		if (!status) onRenameOption?.(optValue, null);
 	}
 
 	function position() {
@@ -305,7 +314,7 @@
 	}
 
 	function onDocPointerDown(e: PointerEvent) {
-		if (!open) return;
+		if (!open || confirmPrompt.current) return;
 		const t = e.target as Node;
 		if (popEl?.contains(t)) return;
 		if (anchor?.contains(t)) return;
@@ -322,10 +331,9 @@
 	}
 
 	function onKey(e: KeyboardEvent) {
-		if (!open || contextMenu.open) return;
+		if (!open || confirmPrompt.current || contextMenu.open) return;
 		if (e.key === 'Escape') {
-			if (confirmDeleteFor) confirmDeleteFor = null;
-			else open = false;
+			open = false;
 			e.preventDefault();
 		} else if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) {
 			e.preventDefault();
@@ -412,7 +420,6 @@
 				<div
 					class="opt-row"
 					class:active={i === activeIndex}
-					class:confirming={confirmDeleteFor === opt.value}
 					class:dragging={dragId === opt.value}
 					data-opt={opt.value}
 					onmouseenter={() => (activeIndex = i)}
@@ -456,41 +463,15 @@
 							</span>
 						</button>
 					{/if}
-					{#if confirmDeleteFor === opt.value}
-						<button
-							class="opt-icon"
-							type="button"
-							tabindex="-1"
-							aria-label="Cancel delete"
-							onclick={(e) => {
-								e.stopPropagation();
-								confirmDeleteFor = null;
-							}}
-						>
-							<ArrowLeft size={14} strokeWidth={2} />
-						</button>
-						<button
-							class="confirm-btn"
-							type="button"
-							tabindex="-1"
-							onclick={(e) => {
-								e.stopPropagation();
-								removeOption(opt.value);
-							}}
-						>
-							Confirm
-						</button>
-					{:else}
-						<button
-							class="opt-icon more"
-							type="button"
-							tabindex="-1"
-							aria-label="More"
-							onclick={(e) => openRowMenu(e, opt)}
-						>
-							<EllipsisVertical size={13} strokeWidth={1.75} />
-						</button>
-					{/if}
+					<button
+						class="opt-icon more"
+						type="button"
+						tabindex="-1"
+						aria-label="More"
+						onclick={(e) => openRowMenu(e, opt)}
+					>
+						<EllipsisVertical size={13} strokeWidth={1.75} />
+					</button>
 				</div>
 			{/each}
 
@@ -589,31 +570,6 @@
 	.list.dragging * {
 		cursor: grabbing;
 		user-select: none;
-	}
-
-	.opt-row.confirming .pill {
-		text-decoration: line-through;
-		opacity: 0.6;
-	}
-
-	.confirm-btn {
-		flex-shrink: 0;
-		align-self: center;
-		height: 24px;
-		padding: 0 10px;
-		border: 0;
-		border-radius: 5px;
-		background: var(--error-bg);
-		color: var(--error-fg);
-		font: inherit;
-		font-size: 12px;
-		font-weight: 500;
-		cursor: pointer;
-		transition: background-color 120ms ease;
-	}
-
-	.confirm-btn:hover {
-		background: var(--error-a18);
 	}
 
 	/* the chip becomes the field: a hidden copy of the draft sizes it, so nothing else moves */

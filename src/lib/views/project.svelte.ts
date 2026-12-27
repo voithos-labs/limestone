@@ -251,7 +251,7 @@ export function sourceRemovalItems(sourceId: string): MenuEntry[] {
 	];
 }
 
-export function projectMenuItems(view: View, confirmingDelete: boolean): MenuEntry[] {
+export function projectMenuItems(view: View): MenuEntry[] {
 	const unitKind = view.unit?.startsWith('folder:')
 		? 'folder'
 		: view.unit?.startsWith('tag:')
@@ -299,25 +299,17 @@ export function projectMenuItems(view: View, confirmingDelete: boolean): MenuEnt
 		items.push({ kind: 'divider' });
 		if (unitIsRoot) items.push(...sourceRemovalItems(folderIdSource(view.unit!)));
 		else {
-			items.push(
-				confirmingDelete
-					? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
-					: {
-							value: 'delete',
-							label: `Delete ${unitKind === 'folder' ? 'folder' : 'tag'}`,
-							icon: Trash2,
-							keepOpen: true
-						}
-			);
+			items.push({
+				value: 'delete',
+				label: `Delete ${unitKind === 'folder' ? 'folder' : 'tag'}`,
+				icon: Trash2,
+				danger: true
+			});
 		}
 		return items;
 	}
 	items.push(...cover);
 	items.push({ value: 'duplicate', label: 'Duplicate view', icon: Copy });
-	items.push(
-		confirmingDelete
-			? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
-			: { value: 'delete', label: 'Delete view', icon: Trash2, keepOpen: true }
-	);
+	items.push({ value: 'delete', label: 'Delete view', icon: Trash2, danger: true });
 	return items;
 }

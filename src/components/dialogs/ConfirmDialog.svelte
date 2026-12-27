@@ -39,7 +39,9 @@
 	}
 
 	function onKey(e: KeyboardEvent) {
-		if (e.key === 'Escape' && !busy) open = false;
+		if (e.key !== 'Escape') return;
+		e.stopPropagation();
+		if (!busy) open = false;
 	}
 </script>
 

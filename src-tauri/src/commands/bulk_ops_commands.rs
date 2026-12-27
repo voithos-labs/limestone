@@ -126,7 +126,7 @@ pub async fn bulk_rename_view_option(
     view_slug: String,
     field_name: String,
     old_value: String,
-    new_value: String,
+    new_value: Option<String>,
 ) -> Result<BulkResult, String> {
     run(
         &app_data,

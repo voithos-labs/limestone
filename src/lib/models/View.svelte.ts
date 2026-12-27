@@ -766,6 +766,15 @@ export async function seenOptionValues(field: ViewField): Promise<string[]> {
 	return rows.map((r) => r.v).filter((v) => v !== '');
 }
 
+export async function countOptionUses(field: ViewField, value: string): Promise<number> {
+	const [row] = await select<{ n: number }>(
+		`SELECT COUNT(*) AS n FROM documents d WHERE d.deleted_at IS NULL
+			AND EXISTS (SELECT 1 FROM json_each(d.properties, ${propPath(field)}) j WHERE j.value = ?)`,
+		[value]
+	);
+	return row?.n ?? 0;
+}
+
 function compileUnit(unitId: string): CompiledFilter {
 	if (unitId === DELETED) return { sql: '', params: [] };
 	return unitId.startsWith('tag:')
@@ -1088,6 +1097,7 @@ export interface MemberRow {
 	source_id: string;
 	document_type: string;
 	subtasks?: string;
+	bodyless?: boolean;
 }
 
 interface ViewJSON {
@@ -1648,6 +1658,7 @@ class View {
 		for (const face of this.faces) {
 			face.display_field_ids = face.display_field_ids.filter((id) => id !== fieldId);
 			pruneFieldFromFilter(face.additive_filter, fieldId);
+			if (face.config.todo_filter) pruneFieldFromFilter(face.config.todo_filter, fieldId);
 			face.sort = face.sort.filter((k) => k.field_id !== fieldId);
 			if (face.config.group_by === fieldId) delete face.config.group_by;
 			if (face.config.column_widths) delete face.config.column_widths[fieldId];
@@ -1887,7 +1898,10 @@ class View {
 		this.unit = r(this.unit) as string | null;
 		this.fields = this.fields.map((f) => (f.unit ? { ...f, unit: r(f.unit) as string } : f));
 		this.filter = r(this.filter) as FilterCompound;
-		for (const f of this.faces) f.additive_filter = r(f.additive_filter) as FilterCompound;
+		for (const f of this.faces) {
+			f.additive_filter = r(f.additive_filter) as FilterCompound;
+			if (f.config.todo_filter) f.config.todo_filter = r(f.config.todo_filter);
+		}
 		this.state = r(this.state) as Record<string, any>;
 	}
 
@@ -1900,7 +1914,7 @@ class View {
 	}
 
 	/** Rename a select/multiselect option value across all stored documents */
-	async renameOption(field: ViewField, oldValue: string, newValue: string): Promise<void> {
+	async renameOption(field: ViewField, oldValue: string, newValue: string | null): Promise<void> {
 		if (isBuiltinField(field) && !isStatusField(field)) return;
 		await bulkPerSource('bulk_rename_view_option', {
 			viewSlug: fieldKey(field),

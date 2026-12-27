@@ -28,6 +28,7 @@
 	}
 
 	const PENDING_HEIGHT = 180;
+	export const SLIM_HEIGHT = 46;
 	const heights = new Map<string, number>();
 
 	export const heightOf = (id: string) => heights.get(id);
@@ -65,7 +66,7 @@
 		Maximize2,
 		PanelRight
 	} from '@lucide/svelte';
-	import { tick, untrack } from 'svelte';
+	import { tick, untrack, type Snippet } from 'svelte';
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import SharedMark from '../ui/SharedMark.svelte';
 	import TodayMark from '../ui/TodayMark.svelte';
@@ -76,7 +77,7 @@
 	import { openHow, type Place } from '#lib/views/FaceRows.svelte.js';
 	import { formatDateCompact, isStampTitle } from '#lib/views/dateFormat.js';
 	import type { SearchResult } from '#lib/services/search.js';
-	import { SNIPPET_MARK_START, SNIPPET_MARK_END } from '#lib/util/dom.js';
+	import { highlightTitle, SNIPPET_MARK_START, SNIPPET_MARK_END } from '#lib/util/dom.js';
 
 	let {
 		row,
@@ -88,7 +89,10 @@
 		onToday = false,
 		date,
 		done = null,
+		slim = false,
+		values,
 		onToggle,
+		onBody,
 		moveable = false,
 		editor,
 		settings,
@@ -112,7 +116,10 @@
 		onToday?: boolean;
 		date: string | number;
 		done?: boolean | null;
+		slim?: boolean;
+		values?: Snippet;
 		onToggle?: () => void;
+		onBody?: (blank: boolean) => void;
 		moveable?: boolean;
 		editor: EditorState;
 		settings: SettingsState;
@@ -172,6 +179,7 @@
 	let lifted = $state(false);
 	let carrying = $state(false);
 	const up = $derived(lifted && (active || !!ghost));
+	const thin = $derived(slim && !active && !lifted && !ghost);
 	let held = $state(0);
 	let frame = $state({ top: 0, left: 0, width: 0, max: 0 });
 	let landing: { anchor: number; head: number } | 'title' | null = null;
@@ -354,7 +362,7 @@
 		const slot = el.getBoundingClientRect();
 		const width = cardEl.style.width;
 		if (zoom !== 1) cardEl.style.width = `${slot.width / zoom}px`;
-		const height = cardEl.getBoundingClientRect().height * zoom;
+		const height = (slim ? SLIM_HEIGHT : cardEl.getBoundingClientRect().height) * zoom;
 		cardEl.style.width = width;
 		if (Math.abs(height - slot.height) >= 1 && !still()) {
 			el.animate([{ height: `${slot.height}px` }, { height: `${height}px` }], {
@@ -386,7 +394,16 @@
 		ghost?.onDone();
 	}
 
+	function hasText(list: Element): boolean {
+		return (
+			!!(list.textContent ?? '').replace(/\u200b/g, '').trim() ||
+			!!list.querySelector('img, video, audio, canvas, table, hr, input, iframe, pre')
+		);
+	}
+
 	function close() {
+		const list = bodyEl?.querySelector('.doc-editor > .editor > .block-list');
+		if (list && done !== null) onBody?.(!hasText(list));
 		dialog = cardEl?.getBoundingClientRect() ?? null;
 		onClose();
 	}
@@ -540,11 +557,8 @@
 		void innerH;
 		void active;
 		const list = bodyEl?.querySelector('.doc-editor > .editor > .block-list');
-		blank =
-			!!list &&
-			!(list.textContent ?? '').replace(/\u200b/g, '').trim() &&
-			!list.querySelector('img, video, audio, canvas, table, hr, input, iframe, pre');
-		if (!list && !failed && (!tab || isNote)) return;
+		blank = !!list && !hasText(list);
+		if (!thin && !list && !failed && (!tab || isNote)) return;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const frame = requestAnimationFrame(() => {
 			onSettled?.();
@@ -560,7 +574,7 @@
 
 	$effect(() => {
 		void innerH;
-		if (laid && !lifted && !ghost && cardEl)
+		if (laid && !thin && !lifted && !ghost && cardEl)
 			heights.set(row.id, cardEl.getBoundingClientRect().height / zoom);
 	});
 
@@ -588,6 +602,19 @@
 		};
 	});
 </script>
+
+{#snippet tickBox()}
+	<button
+		class="check"
+		type="button"
+		role="checkbox"
+		aria-checked={done}
+		aria-label={done ? 'Mark not done' : 'Mark done'}
+		onclick={onToggle}
+	>
+		<span class="box"><Check size={11} strokeWidth={3} /></span>
+	</button>
+{/snippet}
 
 <article
 	class="slot"
@@ -620,8 +647,10 @@
 			class:lifted
 			class:up
 			class:tinted={!!tint}
-			class:pending={!mounted || (!tab && !failed)}
-			class:holding={floor !== null && !laid && !lifted}
+			class:slim
+			class:thin
+			class:pending={!thin && (!mounted || (!tab && !failed))}
+			class:holding={floor !== null && !laid && !lifted && !slim}
 			class:active
 			class:untitled
 			class:checked={done !== null}
@@ -635,24 +664,51 @@
 			style:left={lifted ? `${frame.left}px` : null}
 			style:width={lifted ? `${frame.width}px` : null}
 			style:max-height={up ? `${frame.max}px` : null}
-			style:min-height={floor !== null && !laid && !lifted ? `${floor}px` : null}
+			style:min-height={floor !== null && !laid && !lifted && !slim ? `${floor}px` : null}
 			onclick={onCardClick}
 			onkeydown={onCardKey}
 			onkeyup={() => (formatBar = true)}
 			onpointerup={() => (formatBar = true)}
 		>
-			{#if mounted && tab && isNote}
+			{#if thin}
+				<div
+					class="line"
+					role="presentation"
+					draggable={moveable}
+					ondragstart={(e) => startMove(e, { kind: 'doc', id: row.id }, row.title)}
+					ondragend={endMove}
+				>
+					{@render tickBox()}
+					<span class="line-title">
+						{@html highlightTitle(row.title || 'untitled', hit?.match_indices ?? [])}
+					</span>
+					{#if onToday}<TodayMark />{/if}
+					{#if sharing}<SharedMark {sharing} />{/if}
+					<span class="line-values">{@render values?.()}</span>
+					<div class="actions">
+						<button
+							type="button"
+							tabindex="-1"
+							title="Open full page"
+							aria-label="Open full page"
+							onclick={() => openFull(true)}
+						>
+							<Maximize2 size={13} strokeWidth={1.75} />
+						</button>
+						<button
+							type="button"
+							tabindex="-1"
+							title="Open to the side"
+							aria-label="Open to the side"
+							onclick={() => openFull('side')}
+						>
+							<PanelRight size={14} strokeWidth={1.75} />
+						</button>
+					</div>
+				</div>
+			{:else if mounted && tab && isNote}
 				{#if done !== null}
-					<button
-						class="check"
-						type="button"
-						role="checkbox"
-						aria-checked={done}
-						aria-label={done ? 'Mark not done' : 'Mark done'}
-						onclick={onToggle}
-					>
-						<span class="box"><Check size={11} strokeWidth={3} /></span>
-					</button>
+					{@render tickBox()}
 				{/if}
 				<div
 					class="body"
@@ -924,6 +980,97 @@
 		vertical-align: -2px;
 	}
 
+	.line {
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		box-sizing: border-box;
+		height: 46px;
+		padding: 0 16px;
+		cursor: pointer;
+	}
+
+	.line .check {
+		position: static;
+	}
+
+	.line-title {
+		flex: 0 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		font-family: var(--font-ui);
+		font-size: 15px;
+		line-height: 20px;
+		letter-spacing: -0.005em;
+		color: var(--color-text-secondary);
+	}
+
+	.line-title :global(mark) {
+		background: var(--search-mark-bg, rgba(255, 200, 0, 0.35));
+		color: inherit;
+		border-radius: 2px;
+	}
+
+	.done .line-title {
+		color: var(--color-ui-muted);
+		text-decoration: line-through;
+		text-decoration-color: var(--color-border);
+	}
+
+	.line-values {
+		flex: 0 0 auto;
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 12px;
+		max-width: 50%;
+		margin-left: auto;
+		overflow: hidden;
+		white-space: nowrap;
+		font-family: var(--font-ui);
+		font-size: 12px;
+		color: var(--color-ui-muted);
+		transition: opacity 110ms ease;
+	}
+
+	.line-values :global(.value.value.chip),
+	.line-values :global(.value .pill),
+	.line-values :global(.value .tag) {
+		height: auto;
+		padding: 0;
+		background: transparent;
+		font-size: inherit;
+	}
+
+	.line-values :global(.value:not(.overdue, .due-today)),
+	.line-values :global(.value:not(.overdue, .due-today) *) {
+		color: inherit;
+	}
+
+	.line-values :global(.value.chip .prefix) {
+		display: none;
+	}
+
+	.feed-card:is(:hover, :focus-within) .line-values {
+		opacity: 0;
+	}
+
+	.line .actions {
+		position: absolute;
+		right: 10px;
+	}
+
+	.slim:not(.up, .thin) .body {
+		padding-top: 13px;
+	}
+
+	.slim:not(.up, .thin) .check {
+		top: 15px;
+	}
+
 	.foot-meta,
 	.actions {
 		opacity: 0;
@@ -1066,6 +1213,7 @@
 		color: transparent;
 	}
 
+	.feed-card:not(.done) .line-title::first-letter,
 	.feed-card:not(.done) .body :global(.title-ghost)::first-letter {
 		text-decoration: underline;
 		text-decoration-color: var(--color-text-secondary);

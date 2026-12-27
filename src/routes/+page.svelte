@@ -67,10 +67,13 @@
 			for (const { el, from } of panes) {
 				const dx = from - middle(el);
 				if (Math.abs(dx) < 1) continue;
-				el.firstElementChild?.animate(
-					[{ transform: `translateX(${dx}px)` }, { transform: 'none' }],
-					{ duration: 80, easing: 'ease-out' }
-				);
+				const slide = (part: Element | null, by: number) =>
+					part?.animate([{ transform: `translateX(${by}px)` }, { transform: 'none' }], {
+						duration: 80,
+						easing: 'ease-out'
+					});
+				slide(el.firstElementChild, dx);
+				if (el === panes[0].el) slide(el.querySelector('[data-still]'), -dx);
 			}
 		});
 	});
@@ -396,14 +399,33 @@
 		--pane-inset-left: 0px;
 	}
 
+	.app-layout:not(.railed) :global(.content-area:first-of-type) {
+		--rail-gap: 36px;
+	}
+
 	@media (prefers-reduced-motion: no-preference) {
 		.app-layout {
 			--peek-time: 80ms;
 		}
 	}
 
+	.app-layout:not(.mac) :global(.content-area.leads:first-of-type) {
+		--tucked-radius: 0 8px 8px 8px;
+	}
+
+	.app-layout:not(.mac) :global(.strip:first-child .tab.active:first-child::before) {
+		transition: opacity var(--peek-time) ease-out;
+	}
+
+	.app-layout:is(.peek, .held):not(.mac)
+		:global(.strip:first-child .tab.active:first-child::before) {
+		opacity: 0;
+	}
+
 	.app-layout.held :global(.content-area:first-of-type) {
-		clip-path: inset(0 0 0 calc(var(--rail-width) - 12px) round var(--pane-radius));
+		clip-path: inset(
+			0 0 0 calc(var(--rail-width) - 12px) round var(--tucked-radius, var(--pane-radius))
+		);
 	}
 
 	.app-layout.peek :global(.content-area:first-of-type) {
@@ -419,13 +441,17 @@
 			clip-path: inset(0 round var(--pane-radius));
 		}
 		to {
-			clip-path: inset(0 0 0 calc(var(--rail-width) - 12px) round var(--pane-radius));
+			clip-path: inset(
+				0 0 0 calc(var(--rail-width) - 12px) round var(--tucked-radius, var(--pane-radius))
+			);
 		}
 	}
 
 	@keyframes untuck {
 		from {
-			clip-path: inset(0 0 0 calc(var(--rail-width) - 12px) round var(--pane-radius));
+			clip-path: inset(
+				0 0 0 calc(var(--rail-width) - 12px) round var(--tucked-radius, var(--pane-radius))
+			);
 		}
 		to {
 			clip-path: inset(0 round var(--pane-radius));

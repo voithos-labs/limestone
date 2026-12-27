@@ -45,6 +45,7 @@
 	} from '#lib/views/move.svelte.js';
 	import { useForToday } from '#lib/views/daily.js';
 	import { appSettings } from '#lib/models/Settings.svelte.js';
+	import { askDeleteFolder } from '#lib/views/confirm.svelte.js';
 
 	// Folders as a strip of compact chips: projects first with their own icon, plain folders
 	// after. Shows a few rows and tucks the rest behind a quiet "show more"
@@ -120,7 +121,7 @@
 		if (!f || isRoot(f.id)) return;
 		e.preventDefault();
 		if (e.key === 'F2') startRename(f);
-		else deleteFolder(f);
+		else void askDeleteFolder(f.id, f.slug, () => deleteFolder(f));
 	}
 
 	let overId: string | null = $state(null);
@@ -211,13 +212,7 @@
 		else if (e.key === 'Escape') renamingId = null;
 	}
 
-	let confirmDelete: string | null = $state(null);
-	$effect(() => {
-		if (!contextMenu.open) confirmDelete = null;
-	});
-
 	async function deleteFolder(f: F) {
-		confirmDelete = null;
 		const source = folderIdSource(f.id);
 		const path = folderIdPath(f.id);
 		const views =
@@ -318,14 +313,12 @@
 							{ divider: true as const }
 						]
 					: []),
-			confirmDelete === f.id
-				? { label: 'Confirm delete', icon: Trash2, danger: true, action: () => deleteFolder(f) }
-				: {
-						label: 'Delete folder',
-						icon: Trash2,
-						keepOpen: true,
-						action: () => (confirmDelete = f.id)
-					}
+			{
+				label: 'Delete folder',
+				icon: Trash2,
+				danger: true,
+				action: () => void askDeleteFolder(f.id, f.slug, () => deleteFolder(f))
+			}
 		];
 	}
 

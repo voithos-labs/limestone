@@ -3,21 +3,13 @@
 	import { reportError } from '#lib/overlays.svelte.js';
 	import { mark } from '#lib/overlays.svelte.js';
 	import { untrack } from 'svelte';
-	import {
-		Hash,
-		Plus,
-		Pencil,
-		Trash2,
-		ArrowLeft,
-		Check,
-		EllipsisVertical,
-		Pilcrow
-	} from '@lucide/svelte';
+	import { Hash, Plus, Pencil, Trash2, Check, EllipsisVertical, Pilcrow } from '@lucide/svelte';
 	import { contextMenu, ctxMenu, type CtxEntry } from '#lib/overlays.svelte.js';
 	import Tag, { tagId } from '#lib/models/Tag.js';
 	import { isAssignedUnit, isBuiltinUnit } from '#lib/models/View.svelte.js';
 	import { tagIcon } from '#lib/views/filterDisplay.js';
 	import { nameGuard } from '#lib/util/paths.js';
+	import { askDeleteTag, confirmPrompt } from '#lib/views/confirm.svelte.js';
 
 	let {
 		open = $bindable(false),
@@ -54,7 +46,6 @@
 
 	let renamingId: string | null = $state(null);
 	let renameDraft = $state('');
-	let confirmId: string | null = $state(null);
 
 	let browseOrder: string[] = $state([]);
 
@@ -114,12 +105,17 @@
 		}
 	}
 
-	// the row's menu: rename, and untag (which is delete once nothing carries it)
+	// the row's menu: rename and delete
 	function rowMenu(t: Tag): CtxEntry[] {
 		if (isBuiltinUnit(t.id)) return [];
 		return [
 			{ label: 'Rename', icon: Pencil, action: () => startRename(t) },
-			{ label: untagLabel(t), icon: Trash2, danger: true, action: () => (confirmId = t.id) }
+			{
+				label: 'Delete tag',
+				icon: Trash2,
+				danger: true,
+				action: () => void askDeleteTag(t.id, t.slug, () => confirmDelete(t))
+			}
 		];
 	}
 
@@ -127,12 +123,6 @@
 		e.stopPropagation();
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		contextMenu.show(r.right, r.bottom + 4, () => rowMenu(t));
-	}
-
-	function untagLabel(t: Tag): string {
-		const n = memberCounts.get(t.id) ?? 0;
-		if (n === 0) return 'Delete tag';
-		return n === 1 ? 'Untag 1 note' : `Untag ${n} notes`;
 	}
 
 	async function create() {
@@ -148,7 +138,6 @@
 	}
 
 	function startRename(t: Tag) {
-		confirmId = null;
 		renamingId = t.id;
 		renameDraft = t.slug;
 	}
@@ -193,7 +182,6 @@
 		busy = true;
 		try {
 			await Tag.delete(t);
-			confirmId = null;
 			await reload();
 			onMutated?.();
 		} catch (e) {
@@ -220,7 +208,7 @@
 	}
 
 	function onDocPointerDown(e: PointerEvent) {
-		if (!open) return;
+		if (!open || confirmPrompt.current) return;
 		const t = e.target as HTMLElement;
 		if (menuEl?.contains(t)) return;
 		if (anchor?.contains(t)) return;
@@ -229,11 +217,10 @@
 	}
 
 	function onKey(e: KeyboardEvent) {
-		if (!open) return;
+		if (!open || confirmPrompt.current) return;
 		if (renamingId) return;
 		if (e.key === 'Escape') {
-			if (confirmId) confirmId = null;
-			else open = false;
+			open = false;
 			e.preventDefault();
 			return;
 		}
@@ -265,7 +252,6 @@
 				query = '';
 				activeIndex = -1;
 				renamingId = null;
-				confirmId = null;
 				snapshotOrder();
 			});
 			reload().then(() => queueMicrotask(position));
@@ -331,28 +317,11 @@
 					class:builtin={isBuiltinUnit(t.id)}
 					class:active={i === activeIndex}
 					class:selected={on}
-					class:confirming={confirmId === t.id}
 					onmouseenter={() => (activeIndex = i)}
 					use:ctxMenu={() => rowMenu(t)}
 					role="presentation"
 				>
-					{#if confirmId === t.id}
-						<span class="name">
-							<TagIcon size={13} strokeWidth={1.75} />
-							<span class="name-text">{t.slug}</span>
-						</span>
-						<button
-							class="icon-btn"
-							type="button"
-							aria-label="Cancel"
-							onclick={() => (confirmId = null)}
-						>
-							<ArrowLeft size={14} strokeWidth={2} />
-						</button>
-						<button class="confirm-btn" type="button" onclick={() => confirmDelete(t)}>
-							{untagLabel(t)}
-						</button>
-					{:else if renamingId === t.id}
+					{#if renamingId === t.id}
 						<span class="name">
 							<TagIcon size={13} strokeWidth={1.75} />
 							<input
@@ -630,10 +599,6 @@
 	}
 
 	.row:hover .icon-btn,
-	.row.confirming .icon-btn {
-		opacity: 1;
-	}
-
 	.icon-btn:hover {
 		background: var(--chip-bg-hover);
 		color: var(--color-text-primary);
@@ -673,27 +638,6 @@
 	.row.active .more,
 	.row:hover .more {
 		opacity: 1;
-	}
-
-	.confirm-btn {
-		flex-shrink: 0;
-		align-self: center;
-		white-space: nowrap;
-		height: 24px;
-		padding: 0 10px;
-		border: 0;
-		border-radius: 5px;
-		background: var(--error-bg);
-		color: var(--error-fg);
-		font: inherit;
-		font-size: 12px;
-		font-weight: 500;
-		cursor: pointer;
-		transition: background-color 120ms ease;
-	}
-
-	.confirm-btn:hover {
-		background: var(--error-a18);
 	}
 
 	.row.builtin {

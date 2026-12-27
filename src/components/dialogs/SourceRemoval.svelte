@@ -1,5 +1,6 @@
 <script lang="ts">
 	import ConfirmDialog from './ConfirmDialog.svelte';
+	import { BIN } from '#lib/views/confirm.svelte.js';
 	import { describeError } from '#lib/overlays.svelte.js';
 	import { removeSource, sourceName, type Source } from '#lib/models/Source.js';
 	import { deleteCloudSource, removeSyncedSource } from '#lib/services/cloud.js';
@@ -22,8 +23,6 @@
 		danger: boolean;
 		run: () => Promise<void>;
 	}
-
-	const BIN = navigator.userAgent.includes('Windows') ? 'Recycle Bin' : 'Trash';
 
 	let ask: Ask | null = $state(null);
 	let open = $state(false);

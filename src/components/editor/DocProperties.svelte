@@ -244,7 +244,12 @@
 				if (editingEntry && editingField)
 					editingEntry.view
 						.renameOption(editingField, oldV, newV)
-						.catch((e) => reportError(e, `The option "${oldV}" couldn't be renamed.`));
+						.catch((e) =>
+							reportError(
+								e,
+								`The option "${oldV}" couldn't be ${newV === null ? 'deleted' : 'renamed'}.`
+							)
+						);
 			}}
 		/>
 	{/if}
