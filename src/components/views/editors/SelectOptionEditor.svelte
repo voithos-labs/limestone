@@ -8,6 +8,7 @@
 	import { contextMenu, ctxMenu, type CtxEntry } from '#lib/overlays.svelte.js';
 	import type { ViewField } from '#lib/models/View.svelte.js';
 	import {
+		countOptionUses,
 		isStatusField,
 		saveStatuses,
 		seenOptionValues,
@@ -29,7 +30,7 @@
 		value: unknown;
 		multiple?: boolean;
 		onChange: (value: unknown) => void;
-		onRenameOption?: (oldValue: string, newValue: string) => void;
+		onRenameOption?: (oldValue: string, newValue: string | null) => void;
 	}
 
 	let {
@@ -47,6 +48,7 @@
 	let pos: { top: number; left: number } = $state({ top: 0, left: 0 });
 	let query = $state('');
 	let confirmDeleteFor: string | null = $state(null);
+	let deleteUses = $state(0);
 	let renamingFor: string | null = $state(null);
 	let renameDraft = $state('');
 	let renameInput: HTMLInputElement | null = $state(null);
@@ -72,10 +74,7 @@
 				label: 'Delete option',
 				icon: Trash2,
 				danger: true,
-				action: () => {
-					renamingFor = null;
-					confirmDeleteFor = opt.value;
-				}
+				action: () => askDelete(opt)
 			}
 		];
 	}
@@ -84,6 +83,12 @@
 		e.stopPropagation();
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		contextMenu.show(r.right, r.bottom + 4, () => rowMenu(opt));
+	}
+
+	async function askDelete(opt: TagOption) {
+		renamingFor = null;
+		deleteUses = status ? 0 : await countOptionUses(vf, opt.value).catch(() => 0);
+		confirmDeleteFor = opt.value;
 	}
 
 	function startRename(opt: TagOption) {
@@ -290,6 +295,7 @@
 			if (multiple) onChange(selectedValues.filter((v) => v !== optValue));
 			else onChange(null);
 		}
+		if (!status) onRenameOption?.(optValue, null);
 	}
 
 	function position() {
@@ -478,7 +484,7 @@
 								removeOption(opt.value);
 							}}
 						>
-							Confirm
+							{deleteUses ? `Remove from ${deleteUses}` : 'Confirm'}
 						</button>
 					{:else}
 						<button

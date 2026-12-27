@@ -33,7 +33,7 @@
 		repeat?: unknown;
 		onRepeat?: (value: string | null) => void;
 		onChange: (value: unknown, folderDir?: string) => void;
-		onRenameOption?: (oldValue: string, newValue: string) => void;
+		onRenameOption?: (oldValue: string, newValue: string | null) => void;
 	} = $props();
 
 	const isDate = $derived(

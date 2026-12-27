@@ -104,7 +104,7 @@ pub(crate) enum BulkAction {
         view_slug: String,
         field_name: String,
         old_value: String,
-        new_value: String,
+        new_value: Option<String>,
     },
     RenameViewKey {
         old_key: String,
@@ -449,19 +449,31 @@ async fn execute(
             old_value,
             new_value,
         } => {
-            let path = json_path(view_slug, field_name);
-            sqlx::query(
-                "UPDATE documents
-                 SET properties = json_set(properties, ?1, ?2)
-                 WHERE source_id = ?3 AND json_extract(properties, ?1) = ?4",
-            )
-            .bind(&path)
-            .bind(new_value)
-            .bind(source_id)
-            .bind(old_value)
-            .execute(db)
-            .await
-            .map_err(|e| e.to_string())?;
+            let sql = match new_value {
+                Some(_) => {
+                    "UPDATE documents
+                     SET properties = json_set(properties, ?1, ?4)
+                     WHERE source_id = ?2 AND json_extract(properties, ?1) = ?3"
+                }
+                None => {
+                    "UPDATE documents
+                     SET properties = CASE json_type(properties, ?1)
+                         WHEN 'array' THEN json_set(properties, ?1, json((
+                             SELECT json_group_array(value) FROM json_each(properties, ?1)
+                             WHERE value <> ?3)))
+                         ELSE json_remove(properties, ?1) END
+                     WHERE source_id = ?2 AND json_type(properties, ?1) IN ('array', 'text')
+                       AND EXISTS (SELECT 1 FROM json_each(properties, ?1) WHERE value = ?3)"
+                }
+            };
+            let mut q = sqlx::query(sql)
+                .bind(json_path(view_slug, field_name))
+                .bind(source_id)
+                .bind(old_value);
+            if let Some(to) = new_value {
+                q = q.bind(to);
+            }
+            q.execute(db).await.map_err(|e| e.to_string())?;
 
             let (slug, field, from, to) = (
                 view_slug.clone(),
@@ -471,7 +483,7 @@ async fn execute(
             );
             write_files(app, source_path, &ids, rel_paths, move |_, target| {
                 target.rewrite_metadata(|meta| {
-                    metadata::rename_view_option(meta, &slug, &field, &from, &to);
+                    metadata::rename_view_option(meta, &slug, &field, &from, to.as_deref());
                 })
             })
             .await

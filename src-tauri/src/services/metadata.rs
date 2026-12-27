@@ -239,7 +239,13 @@ fn rename_keys(map: &mut Map<String, Value>, rename: impl Fn(&str) -> Option<Str
 }
 
 /// Rename a select/multiselect option value in-place within `views.<slug>.<field>`
-pub fn rename_view_option(fm: &mut Value, slug: &str, field: &str, from: &str, to: &str) {
+pub fn rename_view_option(
+    fm: &mut Value,
+    slug: &str,
+    field: &str,
+    from: &str,
+    to: Option<&str>,
+) {
     let Some(views) = fm.as_object_mut().and_then(|r| r.get_mut("views")) else {
         return;
     };
@@ -247,6 +253,15 @@ pub fn rename_view_option(fm: &mut Value, slug: &str, field: &str, from: &str, t
         return;
     };
     let Some(val) = obj.as_object_mut().and_then(|o| o.get_mut(field)) else {
+        return;
+    };
+    let Some(to) = to else {
+        if let Value::Array(arr) = val {
+            arr.retain(|v| v != from);
+        }
+        if val == from || val.as_array().is_some_and(Vec::is_empty) {
+            remove_view_field(fm, slug, field);
+        }
         return;
     };
     match val {
@@ -348,6 +363,21 @@ mod tests {
         let mut v = json!({ "views": { "v": { "x": 1 } } });
         rename_view_field(&mut v, "v", "status", "state");
         assert_eq!(v, json!({ "views": { "v": { "x": 1 } } }));
+    }
+
+    #[test]
+    fn delete_option_clears_only_that_value() {
+        let mut v = json!({ "views": { "v": { "type": "bug", "due": "2026-01-01" } } });
+        rename_view_option(&mut v, "v", "type", "chore", None);
+        assert_eq!(v["views"]["v"]["type"], "bug");
+        rename_view_option(&mut v, "v", "type", "bug", None);
+        assert_eq!(v, json!({ "views": { "v": { "due": "2026-01-01" } } }));
+
+        let mut v = json!({ "views": { "v": { "type": ["bug", "chore"] } } });
+        rename_view_option(&mut v, "v", "type", "bug", None);
+        assert_eq!(v, json!({ "views": { "v": { "type": ["chore"] } } }));
+        rename_view_option(&mut v, "v", "type", "chore", None);
+        assert_eq!(v, json!({}));
     }
 
     #[test]

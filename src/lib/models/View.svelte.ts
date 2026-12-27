@@ -766,6 +766,15 @@ export async function seenOptionValues(field: ViewField): Promise<string[]> {
 	return rows.map((r) => r.v).filter((v) => v !== '');
 }
 
+export async function countOptionUses(field: ViewField, value: string): Promise<number> {
+	const [row] = await select<{ n: number }>(
+		`SELECT COUNT(*) AS n FROM documents d WHERE d.deleted_at IS NULL
+			AND EXISTS (SELECT 1 FROM json_each(d.properties, ${propPath(field)}) j WHERE j.value = ?)`,
+		[value]
+	);
+	return row?.n ?? 0;
+}
+
 function compileUnit(unitId: string): CompiledFilter {
 	if (unitId === DELETED) return { sql: '', params: [] };
 	return unitId.startsWith('tag:')
@@ -1905,7 +1914,11 @@ class View {
 	}
 
 	/** Rename a select/multiselect option value across all stored documents */
-	async renameOption(field: ViewField, oldValue: string, newValue: string): Promise<void> {
+	async renameOption(
+		field: ViewField,
+		oldValue: string,
+		newValue: string | null
+	): Promise<void> {
 		if (isBuiltinField(field) && !isStatusField(field)) return;
 		await bulkPerSource('bulk_rename_view_option', {
 			viewSlug: fieldKey(field),
