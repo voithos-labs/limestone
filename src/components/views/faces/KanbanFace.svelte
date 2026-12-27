@@ -30,6 +30,7 @@
 	} from '@lucide/svelte';
 	import { nameGuard } from '#lib/util/paths.js';
 	import { onMount, tick } from 'svelte';
+	import { askDeleteOption } from '#lib/views/confirm.svelte.js';
 
 	let {
 		view,
@@ -158,12 +159,8 @@
 	}
 
 	let menuFor: string | null = $state(null);
-	let confirmDelete: string | null = $state(null);
 	$effect(() => {
-		if (!contextMenu.open) {
-			menuFor = null;
-			confirmDelete = null;
-		}
+		if (!contextMenu.open) menuFor = null;
 	});
 
 	function colMenu(col: Col): CtxEntry[] {
@@ -213,14 +210,22 @@
 					]
 				: []),
 			{ label: 'Add column', icon: Plus, action: () => addColumn(opt) },
-			confirmDelete === col.key
-				? { label: 'Confirm delete', icon: Trash2, danger: true, action: () => removeOption(opt) }
-				: {
-						label: 'Delete column',
-						icon: Trash2,
-						keepOpen: true,
-						action: () => (confirmDelete = col.key)
-					}
+			...(status && !peersOf(opt).length
+				? []
+				: [
+						{
+							label: 'Delete column',
+							icon: Trash2,
+							danger: true,
+							action: () =>
+								void askDeleteOption(
+									colField!,
+									opt.value,
+									() => removeOption(opt),
+									status ? peersOf(opt)[0]?.value : undefined
+								)
+						}
+					])
 		];
 	}
 
@@ -273,15 +278,19 @@
 		startRename({ key: name, label: name, value: name, items: [] });
 	}
 
+	const peersOf = (opt: Opt) =>
+		options.filter((o) => o.value !== opt.value && !!o.done === !!opt.done);
+
 	async function removeOption(opt: Opt) {
 		if (!colField) return;
 		if (status) {
-			const peers = options.filter((o) => o.value !== opt.value && !!o.done === !!opt.done);
+			const peers = peersOf(opt);
 			if (peers.length === 0) return;
 			await view.renameOption(colField, opt.value, peers[0].value);
 		}
 		setOptions(options.filter((o) => o.value !== opt.value));
-		if (status) await rows.load(true);
+		if (!status) await view.renameOption(colField, opt.value, null);
+		await rows.load(true);
 	}
 
 	let renamingKey: string | null = $state(null);

@@ -49,6 +49,7 @@
 	import Menu from '../ui/Menu.svelte';
 	import Toggle from '../ui/Toggle.svelte';
 	import { nameGuard } from '#lib/util/paths.js';
+	import { confirmPrompt } from '#lib/views/confirm.svelte.js';
 
 	// Arranging and managing a list's fields in one place: drag chips between the lanes of a
 	// schematic row (or card), right-click one to rename or delete it, add a new one below
@@ -290,7 +291,6 @@
 	// ── Manage: rename in place, delete with a second click, add from a type list ─────
 	let renamingId: string | null = $state(null);
 	let renameDraft = $state('');
-	let confirmId: string | null = $state(null);
 	let addOpen = $state(false);
 	let addEl: HTMLButtonElement | null = $state(null);
 	const addItems = CREATABLE_FIELD_TYPES.map((t) => ({
@@ -331,12 +331,11 @@
 			...(f.type === 'select' || f.type === 'multiselect'
 				? [{ label: 'Default value', icon: Triangle, children: defaultEntries(f) }]
 				: []),
-			{ label: 'Delete', icon: Trash2, danger: true, action: () => (confirmId = f.id) }
+			{ label: 'Delete', icon: Trash2, danger: true, action: () => askDelete(f) }
 		];
 	}
 
 	function startRename(f: ViewField) {
-		confirmId = null;
 		renamingId = f.id;
 		renameDraft = f.name;
 	}
@@ -362,8 +361,15 @@
 		node.select();
 	}
 
+	function askDelete(f: ViewField) {
+		confirmPrompt.ask({
+			title: `Delete ${fieldLabel(f)}?`,
+			body: 'This removes it from the project. Values already set stay saved with your notes.',
+			run: () => deleteConfirmed(f)
+		});
+	}
+
 	function deleteConfirmed(f: ViewField) {
-		confirmId = null;
 		model = without(model, f.id);
 		apply(model);
 		onDelete?.(f.id);
@@ -383,70 +389,55 @@
 	{@const Icon = getFieldIcon(f.type)}
 	{@const pill = f.type === 'tags' || f.type === 'select' || f.type === 'multiselect'}
 	{@const labelled = lane === 'right' && listPrefixed(f.type)}
-	{#if confirmId === f.id}
-		<button
-			class="chip confirm"
-			type="button"
-			data-id={f.id}
-			onclick={(e) => {
-				e.stopPropagation();
-				deleteConfirmed(f);
-			}}
-		>
-			<Trash2 size={11} strokeWidth={2} />
-			<span>delete {fieldLabel(f)}?</span>
-		</button>
-	{:else}
-		<span
-			class="chip"
-			class:pill
-			class:labelled
-			class:bare={lane === 'right' && !listPrefixed(f.type)}
-			class:ghosted={lane === 'hidden'}
-			class:dragging={dragId === f.id}
-			class:managed={canManage && !isLockedField(f)}
-			class:still={!arranges}
-			title={isBuiltinField(f) ? `${unitOf(f)}: ${fieldLabel(f)}` : undefined}
-			data-id={f.id}
-			role="presentation"
-			use:ctxMenu={() => chipMenu(f)}
-			onpointerdown={(e) => {
-				if (renamingId !== f.id) armDrag(e, f.id);
-			}}
-			ondblclick={() => {
-				if (canManage && !isLockedField(f)) startRename(f);
-			}}
-		>
-			{#if f.type === 'tags'}
-				<Hash size={11} strokeWidth={2} />
-			{:else if lane === 'hidden' || pill || (labelled && isDerived(f.type))}
-				<Icon size={12} strokeWidth={1.75} />
-			{/if}
-			{#if renamingId === f.id}
-				<span class="rename">
-					<span class="rename-ghost">{renameDraft || ' '}</span>
-					<input
-						class="rename-input"
-						bind:value={renameDraft}
-						use:focusSelect
-						use:nameGuard={'ident'}
-						onblur={commitRename}
-						onkeydown={renameKey}
-						onpointerdown={(e) => e.stopPropagation()}
-						spellcheck="false"
-					/>
-				</span>
-			{:else}
-				<span>{fieldLabel(f)}</span>
-			{/if}
-			{#if labelled && f.type === 'boolean'}<span class="box"
-				></span>{:else if labelled && isStatusField(f)}<StatusIcon
-					kind="doing"
-					color={4}
-					size={12}
-				/>{/if}
-		</span>
-	{/if}
+	<span
+		class="chip"
+		class:pill
+		class:labelled
+		class:bare={lane === 'right' && !listPrefixed(f.type)}
+		class:ghosted={lane === 'hidden'}
+		class:dragging={dragId === f.id}
+		class:managed={canManage && !isLockedField(f)}
+		class:still={!arranges}
+		title={isBuiltinField(f) ? `${unitOf(f)}: ${fieldLabel(f)}` : undefined}
+		data-id={f.id}
+		role="presentation"
+		use:ctxMenu={() => chipMenu(f)}
+		onpointerdown={(e) => {
+			if (renamingId !== f.id) armDrag(e, f.id);
+		}}
+		ondblclick={() => {
+			if (canManage && !isLockedField(f)) startRename(f);
+		}}
+	>
+		{#if f.type === 'tags'}
+			<Hash size={11} strokeWidth={2} />
+		{:else if lane === 'hidden' || pill || (labelled && isDerived(f.type))}
+			<Icon size={12} strokeWidth={1.75} />
+		{/if}
+		{#if renamingId === f.id}
+			<span class="rename">
+				<span class="rename-ghost">{renameDraft || ' '}</span>
+				<input
+					class="rename-input"
+					bind:value={renameDraft}
+					use:focusSelect
+					use:nameGuard={'ident'}
+					onblur={commitRename}
+					onkeydown={renameKey}
+					onpointerdown={(e) => e.stopPropagation()}
+					spellcheck="false"
+				/>
+			</span>
+		{:else}
+			<span>{fieldLabel(f)}</span>
+		{/if}
+		{#if labelled && f.type === 'boolean'}<span class="box"
+			></span>{:else if labelled && isStatusField(f)}<StatusIcon
+				kind="doing"
+				color={4}
+				size={12}
+			/>{/if}
+	</span>
 {/snippet}
 
 {#if open}
@@ -473,12 +464,7 @@
 
 			<div class="top" class:split={arranges && cards}>
 				{#if arranges}
-					<div
-						class="mock"
-						class:card={cards}
-						onclick={() => (confirmId = null)}
-						role="presentation"
-					>
+					<div class="mock" class:card={cards}>
 						{#if cards}
 							<div class="card-head">
 								{@render checkSlot()}
@@ -842,16 +828,6 @@
 
 	.chip.managed {
 		cursor: grab;
-	}
-
-	.chip.confirm {
-		gap: 5px;
-		border: none;
-		background: var(--error-bg);
-		color: var(--error-fg);
-		font: inherit;
-		font-size: 12px;
-		cursor: pointer;
 	}
 
 	.rename {

@@ -40,6 +40,7 @@
 	import CellTextEditor from './CellTextEditor.svelte';
 	import TagMenu from './TagMenu.svelte';
 	import MoveDialog from '../../dialogs/MoveDialog.svelte';
+	import { confirmPrompt } from '#lib/views/confirm.svelte.js';
 
 	// The popovers a face needs once, whatever it draws its rows as: the value editor, the tag
 	// menu, and the row menu at the pointer on right-click
@@ -147,19 +148,17 @@
 				{ label: 'Open', icon: ArrowUpRight, action: () => onOpen?.(rowId) },
 				{ label: 'Restore', icon: RotateCcw, action: () => rows.restoreRow(rowId) },
 				{ divider: true },
-				confirmDelete
-					? {
-							label: 'Confirm delete forever',
-							icon: Trash2,
-							danger: true,
-							action: () => rows.purge(rowId)
-						}
-					: {
-							label: 'Delete forever',
-							icon: Trash2,
-							keepOpen: true,
-							action: () => (confirmDelete = true)
-						}
+				{
+					label: 'Delete forever',
+					icon: Trash2,
+					danger: true,
+					action: () =>
+						confirmPrompt.ask({
+							title: `Delete "${row.title}" forever?`,
+							body: "This can't be undone.",
+							run: () => rows.purge(rowId)
+						})
+				}
 			];
 		const canEdit = cloudStatus.canEdit(row.source_id, row.rel_path, row.id);
 		const isTodo = rows.tagSlugsFor(rowId).includes('todo');

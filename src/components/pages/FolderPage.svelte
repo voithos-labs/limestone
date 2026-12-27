@@ -65,6 +65,7 @@
 		SquareCheck,
 		Sun
 	} from '@lucide/svelte';
+	import { askDeleteFolder } from '#lib/views/confirm.svelte.js';
 
 	// A folder or a source opened as a place, not as a filtered view: what's directly inside it,
 	// folders first, files after. The view underneath is the unit's own, so anything saved on it
@@ -370,11 +371,6 @@
 		else void newDoc(value === 'new-todo');
 	}
 
-	let confirmingDelete = $state(false);
-	$effect(() => {
-		if (!menuOpen) confirmingDelete = false;
-	});
-
 	const menuItems = $derived([
 		...(hideFolders
 			? []
@@ -394,11 +390,7 @@
 		{ kind: 'divider' as const },
 		...(isRoot
 			? sourceRemovalItems(sourceId)
-			: [
-					confirmingDelete
-						? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
-						: { value: 'delete', label: 'Delete folder', icon: Trash2, keepOpen: true }
-				])
+			: [{ value: 'delete', label: 'Delete folder', icon: Trash2, danger: true }])
 	]);
 
 	let removal: ReturnType<typeof SourceRemoval> | undefined = $state();
@@ -416,10 +408,6 @@
 	}
 
 	async function onMenuSelect(value: string) {
-		if (value === 'delete') {
-			confirmingDelete = true;
-			return;
-		}
 		menuOpen = false;
 		switch (value) {
 			case 'new-folder':
@@ -437,8 +425,8 @@
 			case 'configure':
 				if (source) sourceDialogOpen = true;
 				break;
-			case 'confirm-delete':
-				await deleteFolder();
+			case 'delete':
+				await askDeleteFolder(unitId, path.split('/').pop() ?? path, deleteFolder);
 				break;
 			case 'remove-source':
 				removal?.remove(await getSource(sourceId));

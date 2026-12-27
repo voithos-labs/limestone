@@ -137,6 +137,7 @@
 		Paperclip
 	} from '@lucide/svelte';
 	import { appDataDir } from '@tauri-apps/api/path';
+	import { BIN, confirmPrompt } from '#lib/views/confirm.svelte.js';
 
 	let {
 		viewTab,
@@ -171,8 +172,6 @@
 	let contentEl: HTMLElement | null = $state(null);
 	let themes: ThemeEntry[] = $state([]);
 	let customKeys: string[] = $state([]);
-	let confirmingReset = $state(false);
-	let resetBusy = $state(false);
 	function openNotices() {
 		session.editors[0]?.openLicenses();
 	}
@@ -440,8 +439,6 @@
 		dialogSource = s;
 		dialogOpen = true;
 	}
-
-	const BIN = navigator.userAgent.includes('Windows') ? 'Recycle Bin' : 'Trash';
 
 	interface SourceAsk {
 		title: string;
@@ -1124,7 +1121,6 @@
 		activeSection = section;
 		stuckSource = null;
 		searchQuery = '';
-		confirmingReset = false;
 		stopCapture();
 		saveTabState();
 		if (section === ACCOUNT) void loadAccount();
@@ -1305,17 +1301,23 @@
 		if (openSelectDef) applySelect(openSelectDef, v);
 	}
 
+	function askReset() {
+		confirmPrompt.ask({
+			title: 'Reset all settings?',
+			body: 'Every setting goes back to its default. Sources and themes stay.',
+			action: 'Reset',
+			run: confirmResetAll
+		});
+	}
+
 	async function confirmResetAll() {
-		resetBusy = true;
 		try {
 			await resetAllSettings();
 			await settings.load();
 			customKeys = [];
-			confirmingReset = false;
 		} catch (e) {
 			reportError(e, "Settings couldn't be reset.", confirmResetAll);
 		}
-		resetBusy = false;
 	}
 </script>
 
@@ -1729,27 +1731,10 @@
 				</section>
 
 				<div class="foot">
-					{#if confirmingReset}
-						<span class="foot-text">
-							Restore every setting to its default? Sources and themes stay.
-						</span>
-						<button class="chip-btn quiet" type="button" onclick={() => (confirmingReset = false)}>
-							Cancel
-						</button>
-						<button
-							class="chip-btn danger"
-							type="button"
-							disabled={resetBusy}
-							onclick={confirmResetAll}
-						>
-							Reset all
-						</button>
-					{:else}
-						<button class="text-btn" type="button" onclick={() => (confirmingReset = true)}>
-							<RotateCcw size={12} strokeWidth={2} />
-							Reset all settings
-						</button>
-					{/if}
+					<button class="text-btn" type="button" onclick={askReset}>
+						<RotateCcw size={12} strokeWidth={2} />
+						Reset all settings
+					</button>
 				</div>
 			{:else if activeSection === SHORTCUTS}
 				{#each groupedShortcuts as group (group.cat.id)}
@@ -2874,16 +2859,6 @@
 		opacity: 0.9;
 	}
 
-	.chip-btn.danger {
-		background: var(--error-bg);
-		color: var(--error-fg);
-	}
-
-	.chip-btn.danger:hover:not(:disabled) {
-		background: var(--error-bg);
-		opacity: 0.85;
-	}
-
 	.chip-btn.remove {
 		margin-right: auto;
 		color: var(--error-fg);
@@ -3009,11 +2984,6 @@
 		justify-content: flex-end;
 		gap: 8px;
 		margin-top: 36px;
-	}
-
-	.foot-text {
-		font-size: 12px;
-		color: var(--color-ui-muted);
 	}
 
 	.art {

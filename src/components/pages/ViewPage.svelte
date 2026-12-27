@@ -68,6 +68,7 @@
 	import { createInView } from '#lib/views/FaceRows.svelte.js';
 	import { useForToday } from '#lib/views/daily.js';
 	import { appEditorShortcut } from '#lib/shortcuts.js';
+	import { askDeleteFolder, askDeleteTag, confirmPrompt } from '#lib/views/confirm.svelte.js';
 
 	let {
 		view,
@@ -339,7 +340,6 @@
 
 	let sourceRemoved = $state(false);
 	let presence = $state<FolderPresence>({ state: 'ok' });
-	let confirmRemove = $state(false);
 
 	async function checkPresence() {
 		const unit = view.unit;
@@ -413,10 +413,6 @@
 	}
 
 	async function removeProject() {
-		if (!confirmRemove) {
-			confirmRemove = true;
-			return;
-		}
 		try {
 			await view.unsave();
 			editor.closeTab(tab?.id ?? view.id, false);
@@ -436,9 +432,14 @@
 					disabled: restoringProject
 				},
 				{
-					label: confirmRemove ? 'Are you sure?' : 'Remove project',
-					run: removeProject,
-					danger: confirmRemove
+					label: 'Remove project',
+					run: () =>
+						confirmPrompt.ask({
+							title: `Remove ${view.slug}?`,
+							body: 'Its layouts and settings are deleted.',
+							action: 'Remove',
+							run: removeProject
+						})
 				},
 				...g.actions
 			];
@@ -537,12 +538,6 @@
 
 	let moreOpen = $state(false);
 	let moreAnchor: HTMLElement | null = $state(null);
-	let confirmingDelete = $state(false);
-
-	$effect(() => {
-		if (!moreOpen) confirmingDelete = false;
-	});
-
 	// a project's menu is its folder's (or tag's) menu, the same one the folder page shows;
 	// only a free view gets the view-shaped one
 	const unitKind = $derived(
@@ -676,7 +671,7 @@
 		else if (value === 'new-folder') newFolderOpen = true;
 	}
 
-	const moreItems = $derived(projectMenuItems(view, confirmingDelete));
+	const moreItems = $derived(projectMenuItems(view));
 	const syncSource = $derived(view.unit?.startsWith('folder:') ? folderIdSource(view.unit) : null);
 	const syncShown = $derived(!!syncSource && cloudStatus.summary(syncSource).kind !== 'none');
 
@@ -718,6 +713,17 @@
 	}
 
 	let removal: ReturnType<typeof SourceRemoval> | undefined = $state();
+
+	function askDelete() {
+		if (view.unit && unitKind === 'tag') void askDeleteTag(view.unit, view.slug, deleteUnit);
+		else if (view.unit) void askDeleteFolder(view.unit, view.slug, deleteUnit);
+		else
+			confirmPrompt.ask({
+				title: `Delete ${view.slug}?`,
+				body: 'The view and its layouts are deleted. Your notes stay where they are.',
+				run: deleteView
+			});
+	}
 
 	async function deleteUnit() {
 		if (!view.unit) return;
@@ -765,17 +771,13 @@
 	}
 
 	function onMoreSelect(value: string) {
-		if (value === 'delete') {
-			confirmingDelete = true;
-			return;
-		}
 		moreOpen = false;
 		if (value === 'share') shareOpen = true;
 		if (value === 'add-cover') pickCover();
 		if (value === 'show-cover') view.coverHidden = false;
 		if (value === 'hide-cover') view.coverHidden = true;
 		if (value === 'duplicate') duplicateView();
-		if (value === 'confirm-delete') unitKind ? deleteUnit() : deleteView();
+		if (value === 'delete') askDelete();
 		if (value === 'remove-source' && view.unit)
 			void getSource(folderIdSource(view.unit)).then((s) => removal?.remove(s));
 		if (value === 'delete-source' && view.unit)
