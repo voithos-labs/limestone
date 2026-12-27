@@ -205,7 +205,8 @@
 		const loaded = rows.rows;
 		const pin = pinTop;
 		const byId = new Map(loaded.map((r) => [r.id, r]));
-		const editing = untrack(() => cards.find((r) => r.id === activeId));
+		const openId = activeId;
+		const editing = untrack(() => cards.find((r) => r.id === openId));
 		if (editing && !byId.has(editing.id)) byId.set(editing.id, editing);
 		let next = order.filter((id) => byId.has(id));
 		const placed = new Set(next);
