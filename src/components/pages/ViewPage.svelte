@@ -977,6 +977,7 @@
 							? () => (newFolderOpen = true)
 							: undefined}
 						onMakeProject={(id, name) => openProjectSetup(editor, { id, name }, tab)}
+						onFilter={() => header?.openFilters()}
 					/>
 				{:else if activeFace?.type === 'projects'}
 					<ProjectsFace

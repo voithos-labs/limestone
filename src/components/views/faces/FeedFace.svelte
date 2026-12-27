@@ -18,8 +18,8 @@
 	import type { SettingsState } from '#lib/models/Settings.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
 	import { FaceRows, RowPlaces, cardDate } from '#lib/views/FaceRows.svelte.js';
-	import FeedCard, { heightOf, scrollerOf, typicalHeight } from '../FeedCard.svelte';
-	import { isStatusField, TODO_DONE } from '#lib/models/View.svelte.js';
+	import FeedCard, { heightOf, scrollerOf, SLIM_HEIGHT, typicalHeight } from '../FeedCard.svelte';
+	import { isStatusField, TODO_DONE, TODO_DUE } from '#lib/models/View.svelte.js';
 	import {
 		checkDone,
 		statefulValue,
@@ -27,6 +27,7 @@
 		statusColor,
 		tagClass
 	} from '#lib/views/fieldValue.js';
+	import RowChips from '../RowChips.svelte';
 	import Doc, { type AnyDoc } from '#lib/models/Doc.js';
 	import { onMount, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -101,6 +102,21 @@
 		});
 	});
 	const doneField = $derived(view.fields.find((f) => f.id === TODO_DONE) ?? null);
+
+	function slimmed(row: MemberRow): boolean {
+		return (
+			!!row.bodyless && !face.config.todo_cards && !!doneField && rows.memberOf(row, doneField)
+		);
+	}
+
+	const lineFields = $derived(
+		view.fields
+			.filter(
+				(f) =>
+					f.id !== TODO_DONE && !['title', 'subtasks', 'created_at', 'updated_at'].includes(f.type)
+			)
+			.sort((a, b) => Number(a.id === TODO_DUE) - Number(b.id === TODO_DUE))
+	);
 
 	function autoMore(node: HTMLElement) {
 		const io = new IntersectionObserver(
@@ -354,11 +370,14 @@
 	{/if}
 
 	{#each cards as row, i (row.id)}
+		{@const slim = slimmed(row)}
 		{@const near = open.has(row.id) || activeId === row.id || (!returning && !ready && i < WARM)}
 		<div
 			class="cell"
 			data-cell={row.id}
-			style:height={near ? null : `${(heightOf(row.id) ?? estimate) * zoom}px`}
+			style:height={near
+				? null
+				: `${(slim ? SLIM_HEIGHT : (heightOf(row.id) ?? estimate)) * zoom}px`}
 			use:windowed
 		>
 			{#if near}
@@ -372,6 +391,8 @@
 					tags={rows.tagSlugsFor(row.id).filter((s) => !rows.hiddenTags.has(s))}
 					date={cardDate(view, face, row)}
 					done={doneField && rows.memberOf(row, doneField) ? checkDone(row, doneField) : null}
+					{slim}
+					onBody={(blank) => row.bodyless !== blank && rows.setBodyless(row.id, blank)}
 					onToggle={() => doneField && rows.toggle(row, doneField)}
 					warm={warmFor(row.id, i)}
 					{estimate}
@@ -385,7 +406,11 @@
 					onChanged={() => rows.load(true)}
 					onSettled={() => settle(row.id)}
 					onOpen={onOpenRow}
-				/>
+				>
+					{#snippet values()}
+						<RowChips {row} {rows} fields={lineFields} skipTag="todo" />
+					{/snippet}
+				</FeedCard>
 			{/if}
 		</div>
 	{/each}

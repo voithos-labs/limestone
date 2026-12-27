@@ -56,7 +56,8 @@
 		SquareArrowOutUpRight,
 		GalleryVertical,
 		LayoutDashboard,
-		List
+		List,
+		CircleCheckBig
 	} from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
 	import { ctxMenu } from '#lib/overlays.svelte.js';
@@ -131,8 +132,14 @@
 		e.stopPropagation();
 		onMore(e.currentTarget as HTMLElement);
 	}
+	const upcomingShown = $derived(
+		activeFace?.type === 'dashboard' &&
+			dashboardSections(activeFace).some((s) => s.id === 'todo' && !s.hidden)
+	);
 	const filterCount = $derived(
-		view.filter.children.length + (activeFace?.additive_filter.children.length ?? 0)
+		view.filter.children.length +
+			(activeFace?.additive_filter.children.length ?? 0) +
+			(upcomingShown ? (activeFace?.config.todo_filter?.children.length ?? 0) : 0)
 	);
 
 	const noteable = $derived(view.ownFields.filter((f) => !isDerived(f.type) && f.type !== 'tags'));
@@ -336,6 +343,11 @@
 					(v) => (target.config.notes = v)
 				),
 				{
+					label: 'Todos in notes',
+					on: target.config.todos_in_notes !== false,
+					set: (on) => (target.config.todos_in_notes = on ? undefined : false)
+				},
+				{
 					label: 'Side column',
 					value: `${shown.length} of ${sections.length}`,
 					items: sections.map((s) => ({
@@ -352,6 +364,12 @@
 				}
 			);
 		}
+		if (target.type === 'feed')
+			list.push({
+				label: 'Empty todos as rows',
+				on: !target.config.todo_cards,
+				set: (on) => (target.config.todo_cards = on ? undefined : true)
+			});
 		if (colorTarget)
 			list.push(pickOne('Color by', colorItems, colorById ?? '', setColor, colorLabel));
 		return list;
@@ -367,9 +385,14 @@
 	let filtersPopEl: HTMLDivElement | null = $state(null);
 	let filtersOpen = $state(false);
 
-	function toggleFilters(e: MouseEvent) {
-		filtersEl = e.currentTarget as HTMLButtonElement;
-		filtersOpen = !filtersOpen;
+	export function openFilters() {
+		if (upcomingShown && activeFace) activeFace.config.todo_filter ??= { op: 'and', children: [] };
+		filtersOpen = true;
+	}
+
+	function toggleFilters() {
+		if (filtersOpen) filtersOpen = false;
+		else openFilters();
 	}
 
 	// ── Sort: lives with the filters, it's the same question (what rows, in what order) ──
@@ -840,9 +863,20 @@
 				<FilterEditor
 					{view}
 					filter={activeFace.additive_filter}
-					label="{activeFace.label} subfilters"
+					label={activeFace.type === 'dashboard'
+						? `${NOTES_ITEMS.find((n) => n.value === dashboardNotes(activeFace))?.label} filters`
+						: `${activeFace.label} subfilters`}
 					icon={getFaceIcon(activeFace)}
 				/>
+				{#if upcomingShown && activeFace.config.todo_filter}
+					<div class="divider"></div>
+					<FilterEditor
+						{view}
+						filter={activeFace.config.todo_filter}
+						label="Upcoming filters"
+						icon={CircleCheckBig}
+					/>
+				{/if}
 			{/if}
 			{#if activeFace}
 				<div class="divider"></div>
@@ -963,6 +997,7 @@
 	<button
 		class="funnel"
 		type="button"
+		bind:this={filtersEl}
 		aria-label="Filter and sort"
 		title={filterCount > 0 ? `Filter and sort (${filterCount} on)` : 'Filter and sort'}
 		onmousedown={(e) => e.preventDefault()}

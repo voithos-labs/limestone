@@ -1088,6 +1088,7 @@ export interface MemberRow {
 	source_id: string;
 	document_type: string;
 	subtasks?: string;
+	bodyless?: boolean;
 }
 
 interface ViewJSON {
@@ -1648,6 +1649,7 @@ class View {
 		for (const face of this.faces) {
 			face.display_field_ids = face.display_field_ids.filter((id) => id !== fieldId);
 			pruneFieldFromFilter(face.additive_filter, fieldId);
+			if (face.config.todo_filter) pruneFieldFromFilter(face.config.todo_filter, fieldId);
 			face.sort = face.sort.filter((k) => k.field_id !== fieldId);
 			if (face.config.group_by === fieldId) delete face.config.group_by;
 			if (face.config.column_widths) delete face.config.column_widths[fieldId];
@@ -1887,7 +1889,10 @@ class View {
 		this.unit = r(this.unit) as string | null;
 		this.fields = this.fields.map((f) => (f.unit ? { ...f, unit: r(f.unit) as string } : f));
 		this.filter = r(this.filter) as FilterCompound;
-		for (const f of this.faces) f.additive_filter = r(f.additive_filter) as FilterCompound;
+		for (const f of this.faces) {
+			f.additive_filter = r(f.additive_filter) as FilterCompound;
+			if (f.config.todo_filter) f.config.todo_filter = r(f.config.todo_filter);
+		}
 		this.state = r(this.state) as Record<string, any>;
 	}
 

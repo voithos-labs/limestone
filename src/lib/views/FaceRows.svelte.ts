@@ -127,6 +127,7 @@ function sameRow(a: MemberRow, b: MemberRow): boolean {
 		a.deleted_at === b.deleted_at &&
 		a.properties === b.properties &&
 		a.subtasks === b.subtasks &&
+		a.bodyless === b.bodyless &&
 		a.source_id === b.source_id
 	);
 }
@@ -334,6 +335,10 @@ export class FaceRows {
 		this.rows = this.rows.map((r) => (r.id === id ? { ...r, subtasks } : r));
 	}
 
+	setBodyless(id: string, bodyless: boolean): void {
+		this.rows = this.rows.map((r) => (r.id === id ? { ...r, bodyless } : r));
+	}
+
 	private async withSubtasks(
 		list: MemberRow[],
 		tags: Record<string, RowTag[]>
@@ -348,7 +353,12 @@ export class FaceRows {
 				ids
 			);
 			const counts = new Map(found.map((r) => [r.id, countBoxes(readBoxes(r.body))]));
-			return list.map((r) => ({ ...r, subtasks: counts.get(r.id) }));
+			const bodyless = new Set(found.filter((r) => !r.body.trim()).map((r) => r.id));
+			return list.map((r) => ({
+				...r,
+				subtasks: counts.get(r.id),
+				bodyless: bodyless.has(r.id)
+			}));
 		} catch {
 			return list;
 		}

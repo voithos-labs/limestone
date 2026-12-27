@@ -37,6 +37,7 @@
 		compact = false,
 		pick = 'all',
 		unfolded = false,
+		skipTag,
 		onSubtasks,
 		onEdit,
 		onTags
@@ -48,13 +49,16 @@
 		compact?: boolean; // cards: dates without a time of day
 		pick?: 'all' | 'filled' | 'empty'; // cards draw the two apart
 		unfolded?: boolean;
+		skipTag?: string;
 		onSubtasks?: () => void;
 		onEdit?: (row: MemberRow, field: ViewField, anchor: HTMLElement) => void;
 		onTags?: (row: MemberRow, anchor: HTMLElement) => void;
 	} = $props();
 
 	// the view's own scope is left out: every note here has it
-	const tags = $derived(rows.tagSlugsFor(row.id).filter((t) => !rows.hiddenTags.has(t)));
+	const tags = $derived(
+		rows.tagSlugsFor(row.id).filter((t) => t !== skipTag && !rows.hiddenTags.has(t))
+	);
 	const inScopeDir = $derived(rows.scopeDir !== null && folderDir(row.rel_path) === rows.scopeDir);
 
 	function hasValue(f: ViewField): boolean {
