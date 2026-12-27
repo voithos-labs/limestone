@@ -617,12 +617,16 @@
 	const canNote = $derived(showNewFab && canAdd && fabItems.length > 0);
 	const newIn = (field?: ViewField, value?: unknown) => void header?.startNote(field, value);
 	const coverShown = $derived(!!view.cover && !view.coverHidden && !!coverUrl);
-	const covered = $derived(coverShown);
+	let missingCover = $state('');
+	const covered = $derived(coverShown && coverUrl !== missingCover);
 	let scrolled = $state(false);
 	let lifted = $state(false);
 	const fadesIn = untrack(() => !['masonry', 'kanban'].includes(activeFace?.type));
 	let faceView: { reload(): unknown } | null = $state(null);
 	let probe: HTMLImageElement | null = $state.raw(null);
+	$effect(() => {
+		if (probe) missingCover = '';
+	});
 	let ink = $state('');
 	let toolInk = $state('');
 	let nearTop = $state(false);
@@ -866,8 +870,13 @@
 			oncontextmenu={(e) => fabShown && fabContextMenu(e, fabItems, onFabSelect, '.view-chrome')}
 		>
 			<div class="view-chrome">
-				{#if covered}
-					<div class="one-cover" style:--dim={dim} style:--tool-ink={toolInk || null}>
+				{#if coverShown}
+					<div
+						class="one-cover"
+						class:missing={!covered}
+						style:--dim={dim}
+						style:--tool-ink={toolInk || null}
+					>
 						<Cover
 							url={coverUrl}
 							x={coverGeo.x}
@@ -876,6 +885,7 @@
 							bind:loaded={probe}
 							bind:adjusting
 							onSave={(x, y, z) => (view.cover = buildCover(coverGeo.ref, x, y, z))}
+							onError={() => (missingCover = coverUrl)}
 						/>
 						{#if !adjusting && moreItems.some((m) => 'value' in m && m.value === 'hide-cover')}
 							<div class="cover-corner">
@@ -1185,6 +1195,10 @@
 		margin-bottom: -200px;
 		border-radius: 6px;
 		overflow: hidden;
+	}
+
+	.one-cover.missing {
+		display: none;
 	}
 
 	.one-cover::after {
