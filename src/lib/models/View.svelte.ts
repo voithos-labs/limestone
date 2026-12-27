@@ -1914,11 +1914,7 @@ class View {
 	}
 
 	/** Rename a select/multiselect option value across all stored documents */
-	async renameOption(
-		field: ViewField,
-		oldValue: string,
-		newValue: string | null
-	): Promise<void> {
+	async renameOption(field: ViewField, oldValue: string, newValue: string | null): Promise<void> {
 		if (isBuiltinField(field) && !isStatusField(field)) return;
 		await bulkPerSource('bulk_rename_view_option', {
 			viewSlug: fieldKey(field),
