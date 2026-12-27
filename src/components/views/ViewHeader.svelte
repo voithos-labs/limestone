@@ -975,7 +975,7 @@
 <EmojiPicker bind:open={emojiOpen} anchor={emojiAnchor} onPick={setEmoji} />
 
 <div class="one" class:covered class:docked>
-	<div class="side">
+	<div class="side" data-still>
 		{@render arrows()}
 	</div>
 	<div class="one-row" bind:clientWidth={rowW}>
@@ -1136,7 +1136,7 @@
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		padding-left: 24px;
+		padding-left: calc(24px + var(--rail-gap, 0px));
 	}
 
 	.side.end {
@@ -1145,7 +1145,7 @@
 	}
 
 	.covered > .side {
-		padding-left: calc(24px - var(--cover-gap));
+		padding-left: calc(24px + var(--rail-gap, 0px) - var(--cover-gap));
 	}
 
 	.covered > .side.end {

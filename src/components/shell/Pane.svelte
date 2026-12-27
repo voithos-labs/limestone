@@ -35,9 +35,8 @@
 			resolveWindowStyle(session.settings.get<string>('appearance.window_style') ?? null) !==
 				'macos'
 	);
-	const flush = $derived(
-		(railed || editor !== session.editors[0]) && !!tab && tab === editor.strip[0]
-	);
+	const leads = $derived(!!tab && tab === editor.strip[0]);
+	const flush = $derived(leads && (railed || editor !== session.editors[0]));
 	let el: HTMLElement | undefined = $state();
 	let docEditor: DocumentEditor | undefined = $state();
 	let focusSeen = 0;
@@ -78,6 +77,7 @@
 <main
 	class="content-area"
 	class:active
+	class:leads
 	class:flush
 	bind:this={el}
 	onpointerdowncapture={() => session.activate(editor)}

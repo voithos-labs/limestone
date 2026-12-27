@@ -355,7 +355,7 @@
 	</span>
 {/snippet}
 
-<div class="side-head" bind:offsetHeight={height}>
+<div class="side-head" data-still bind:offsetHeight={height}>
 	<div class="title-line">
 		{#if back || forward}
 			<div class="nav">
