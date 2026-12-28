@@ -1299,7 +1299,10 @@
 		height: 44px;
 		padding: 0 7px;
 		border-radius: 999px;
-		background: var(--box-bg);
+		background: linear-gradient(var(--box-bg), var(--box-bg)) transparent;
+		transition:
+			background-color 160ms ease,
+			box-shadow 160ms ease;
 	}
 
 	:global(:root[data-theme-type='light']) .layout-pill {
@@ -1307,7 +1310,7 @@
 	}
 
 	.layout-pill.solid {
-		background: linear-gradient(var(--box-bg), var(--box-bg)) var(--color-surface);
+		background-color: var(--color-surface);
 		box-shadow: var(--menu-shadow);
 	}
 
@@ -1338,10 +1341,27 @@
 		height: 44px;
 		padding: 0 18px;
 		font-size: 15px;
+		--tint: var(--chip-bg);
+		background: linear-gradient(var(--tint), var(--tint)) transparent;
+		transition:
+			--tint 120ms ease,
+			background-color 160ms ease,
+			color 120ms ease,
+			box-shadow 160ms ease;
 	}
 
-	.one-search.covered .search-chip {
-		background: linear-gradient(var(--chip-bg), var(--chip-bg)) var(--color-surface);
+	.one-search .search-chip:hover,
+	.one-search .search-chip:focus-within,
+	.one-search .search-chip:has(.search-input:not(:placeholder-shown)) {
+		--tint: var(--chip-bg-hover);
+		background: linear-gradient(var(--tint), var(--tint)) transparent;
+	}
+
+	.one-search.covered .search-chip,
+	.one-search.covered .search-chip:hover,
+	.one-search.covered .search-chip:focus-within,
+	.one-search.covered .search-chip:has(.search-input:not(:placeholder-shown)) {
+		background-color: var(--color-surface);
 		box-shadow: var(--menu-shadow);
 	}
 
