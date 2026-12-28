@@ -1,60 +1,60 @@
 <script lang="ts">
-	import { toasts, type Toast, type ToastVariant } from '#lib/overlays.svelte.js';
-	import { splitMessage } from '#lib/overlays.svelte.js';
-	import { X, CircleX, CircleCheck, CircleArrowUp } from '@lucide/svelte';
+	import { splitMessage, toastParts, toasts, type Toast } from '#lib/overlays.svelte.js';
+	import { CircleArrowUp, FileX, Info, TriangleAlert, X } from '@lucide/svelte';
 	import MarkText from '../ui/MarkText.svelte';
+	import NoticeRow from '../ui/NoticeRow.svelte';
 
 	function act(t: Toast) {
 		t.action?.run();
 		toasts.dismiss(t.id);
 	}
+
+	function plain(text: string): string {
+		return toastParts(text)
+			.map((part) => part.text)
+			.join('')
+			.replace(/\.$/, '');
+	}
+
+	function tile(t: Toast) {
+		if (t.icon) return t.icon;
+		if (t.variant === 'update') return CircleArrowUp;
+		if (t.variant === 'info') return Info;
+		return toastParts(t.message).some((part) => part.kind === 'note') ? FileX : TriangleAlert;
+	}
 </script>
-
-{#snippet icon(variant: ToastVariant)}
-	<span class="toast-icon">
-		{#if variant === 'update'}
-			<CircleArrowUp size={15} strokeWidth={2} />
-		{:else if variant === 'info'}
-			<CircleCheck size={15} strokeWidth={2} />
-		{:else}
-			<CircleX size={15} strokeWidth={2} />
-		{/if}
-	</span>
-{/snippet}
-
-{#snippet close(t: Toast)}
-	<button class="toast-close" aria-label="Dismiss" onclick={() => toasts.dismiss(t.id)}>
-		<X size={13} strokeWidth={2.25} />
-	</button>
-{/snippet}
 
 <div class="toast-host" role="status" aria-live="polite">
 	{#each toasts.items as t (t.id)}
 		{@const [title, detail] = splitMessage(t.message)}
-		{#if detail}
-			<div class="toast card toast-{t.variant}">
-				{@render icon(t.variant)}
-				<div class="card-body">
-					<span class="card-title"><MarkText text={title} /></span>
-					<span class="card-detail"><MarkText text={detail} /></span>
-					{#if t.code}<span class="card-code">{t.code}</span>{/if}
-					{#if t.action}
-						<div class="card-actions">
-							<button class="toast-action" onclick={() => act(t)}>{t.action.label}</button>
-						</div>
-					{/if}
-				</div>
-				{@render close(t)}
+		{#if t.variant === 'info' && t.passing && !t.person && !t.icon && !detail}
+			<div class="toast pill">
+				<span class="pill-text">{plain(title)}</span>
+				{#if t.action}
+					<button class="pill-action" onclick={() => act(t)}>{t.action.label}</button>
+				{/if}
 			</div>
 		{:else}
-			<div class="toast line toast-{t.variant}">
-				{@render icon(t.variant)}
-				<span class="line-text"><MarkText text={title} /></span>
-				{#if t.action}
-					<button class="toast-action" onclick={() => act(t)}>{t.action.label}</button>
-				{/if}
-				{@render close(t)}
+			<div class="toast row">
+				<NoticeRow
+					icon={t.person ? undefined : tile(t)}
+					person={t.person}
+					title={plain(title)}
+					detail={detail ? says : null}
+					error={t.variant === 'error'}
+					wrap
+				>
+					{#snippet action()}
+						{#if t.action}
+							<button class="notice-action" onclick={() => act(t)}>{t.action.label}</button>
+						{/if}
+					{/snippet}
+				</NoticeRow>
+				<button class="close" aria-label="Dismiss" onclick={() => toasts.dismiss(t.id)}>
+					<X size={11} strokeWidth={2.25} />
+				</button>
 			</div>
+			{#snippet says()}<MarkText text={detail ?? ''} />{/snippet}
 		{/if}
 	{/each}
 </div>
@@ -73,13 +73,7 @@
 	}
 
 	.toast {
-		display: flex;
-		border-radius: 10px;
-		background: var(--color-surface);
-		border: 1px solid var(--color-border);
 		box-shadow: var(--menu-shadow);
-		font-family: var(--font-ui);
-		color: var(--color-text-primary);
 		animation: toast-pop 0.16s ease-out;
 	}
 
@@ -94,125 +88,85 @@
 		}
 	}
 
-	.line {
+	.row {
+		position: relative;
+		box-sizing: border-box;
+		width: 340px;
+		max-width: 100%;
+		padding: 10px 12px;
+		border: 1px solid var(--color-border);
+		border-radius: 8px;
+		background: var(--color-bg);
+	}
+
+	.close {
+		position: absolute;
+		top: -8px;
+		right: -8px;
+		display: flex;
 		align-items: center;
-		gap: 9px;
-		max-width: min(560px, 100%);
-		height: 36px;
-		padding: 0 6px 0 12px;
+		justify-content: center;
+		width: 20px;
+		height: 20px;
+		padding: 0;
+		border: 1px solid var(--color-border);
+		border-radius: 50%;
+		background: var(--color-bg);
+		color: var(--color-ui-dulled);
+		cursor: pointer;
+		opacity: 0;
+	}
+
+	.row:hover .close,
+	.close:focus-visible {
+		opacity: 1;
+	}
+
+	.close:hover {
+		color: var(--color-text-primary);
+	}
+
+	.pill {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		box-sizing: border-box;
+		height: 34px;
+		max-width: 100%;
+		padding: 0 6px 0 14px;
+		border-radius: 17px;
+		background: linear-gradient(var(--chip-bg), var(--chip-bg)), var(--color-bg);
+		color: var(--color-text-secondary);
+		font-family: var(--font-ui);
 		font-size: 12.5px;
 	}
 
-	.line-text {
-		flex: 1;
+	.pill-text {
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 
-	.card {
-		position: relative;
-		align-items: flex-start;
-		gap: 10px;
-		width: fit-content;
-		min-width: min(300px, 100%);
-		max-width: min(440px, 100%);
-		padding: 11px 14px 12px 13px;
+	.pill-text:last-child {
+		padding-right: 8px;
 	}
 
-	.card-body {
-		display: flex;
-		flex: 1;
-		flex-direction: column;
-		gap: 3px;
-		min-width: 0;
-	}
-
-	.card-title {
-		padding-right: 22px;
-		font-size: 13px;
-		font-weight: 550;
-		line-height: 20px;
-	}
-
-	.card-detail {
-		font-size: 12px;
-		line-height: 1.45;
-		color: var(--color-text-secondary);
-	}
-
-	.card-code {
-		margin-top: 6px;
-		padding: 6px 8px;
-		border-radius: 5px;
-		background: var(--chip-bg);
-		font-family: var(--font-mono);
-		font-size: 11.5px;
-		color: var(--color-text-primary);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-
-	.card-actions {
-		display: flex;
-		gap: 4px;
-		margin: 5px 0 -3px -7px;
-	}
-
-	.toast-icon {
-		display: flex;
-		flex-shrink: 0;
-		color: var(--error-fg);
-	}
-
-	.card .toast-icon {
-		margin-top: 1.5px;
-	}
-
-	.toast-update .toast-icon,
-	.toast-info .toast-icon {
-		color: var(--color-accent);
-	}
-
-	.toast-action {
+	.pill-action {
 		flex-shrink: 0;
 		height: 24px;
-		padding: 0 7px;
+		padding: 0 10px;
 		border: none;
-		border-radius: 5px;
-		background: transparent;
+		border-radius: 12px;
+		background: var(--chip-bg);
 		color: var(--color-text-primary);
 		font-family: var(--font-ui);
-		font-size: 12px;
-		font-weight: 560;
+		font-size: 12.5px;
+		font-weight: 600;
 		cursor: pointer;
 	}
 
-	.toast-close {
-		flex-shrink: 0;
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		width: 24px;
-		height: 24px;
-		border: none;
-		border-radius: 5px;
-		background: transparent;
-		color: var(--color-ui-muted, var(--color-text-secondary));
-		cursor: pointer;
-	}
-
-	.card .toast-close {
-		position: absolute;
-		top: 7px;
-		right: 7px;
-	}
-
-	.toast-action:hover,
-	.toast-close:hover {
-		background: var(--menu-item-hover);
-		color: var(--color-text-primary);
+	.pill-action:hover {
+		background: var(--chip-bg-hover);
 	}
 </style>

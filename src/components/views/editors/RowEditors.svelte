@@ -311,7 +311,7 @@
 	async function copyOut(row: MemberRow, folder: string) {
 		try {
 			const copy = await copyToNotes({ id: row.id, source: { id: row.source_id } }, folder);
-			toasts.push(`${mark('note', copy.title)} copied to your notes.`);
+			toasts.push(`${mark('note', copy.title)} copied to your notes.`, { variant: 'info' });
 		} catch (e) {
 			reportError(e, describeShareError(e), () => copyOut(row, folder));
 		}

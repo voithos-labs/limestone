@@ -14,8 +14,9 @@ export interface Toast {
 	message: string;
 	action?: ToastAction;
 	variant: ToastVariant;
-	/** text shown as-is under the message, like the citation that was just copied */
-	code?: string;
+	passing: boolean;
+	icon?: Component;
+	person?: { id: string; name: string | null } | null;
 }
 
 export type MarkKind = 'source' | 'project' | 'folder' | 'tag' | 'note';
@@ -48,17 +49,19 @@ class ToastController {
 			timeout?: number;
 			variant?: ToastVariant;
 			sticky?: boolean;
-			code?: string;
+			icon?: Component;
+			person?: Toast['person'];
 		} = {}
 	): number {
-		const shown = this.items.find((t) => t.message === message && t.code === opts.code);
+		const shown = this.items.find((t) => t.message === message);
 		if (shown) return shown.id;
 		const id = ++this.seq;
+		const timeout = opts.sticky ? 0 : (opts.timeout ?? (opts.action ? 0 : 5000));
+		const { action, variant = 'error', icon, person } = opts;
 		this.items = [
 			...this.items,
-			{ id, message, action: opts.action, variant: opts.variant ?? 'error', code: opts.code }
+			{ id, message, action, variant, passing: timeout > 0, icon, person }
 		];
-		const timeout = opts.sticky ? 0 : (opts.timeout ?? (opts.action ? 0 : 5000));
 		if (timeout > 0) setTimeout(() => this.dismiss(id), timeout);
 		return id;
 	}

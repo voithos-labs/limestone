@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
+	import { CloudAlert, CloudOff } from '@lucide/svelte';
 	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
 	import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -26,6 +27,7 @@
 	import { startWatching, onSourceReconciled } from '#lib/models/Source.js';
 	import { startCloudSync } from '#lib/services/cloud.js';
 	import { openLinks } from '#lib/services/links.js';
+	import { startNotifications } from '#lib/services/notifications.svelte.js';
 	import MarkdownHandle from '#lib/models/MarkdownHandle.js';
 
 	let session = $state<Session>();
@@ -86,16 +88,18 @@
 
 	$effect(() => {
 		if (!signedOut) return;
-		toasts.push('You were signed out, so your notes have stopped syncing.', {
+		toasts.push('You were signed out. Your notes have stopped syncing.', {
 			variant: 'info',
+			icon: CloudOff,
 			action: { label: 'Sign in', run: () => settingsRequest.open('account') }
 		});
 	});
 
 	$effect(() => {
 		if (!storageFull) return;
-		toasts.push('Your cloud storage is full, so new files are staying on this device.', {
+		toasts.push('Your cloud storage is full. New files are staying on this device.', {
 			variant: 'info',
+			icon: CloudAlert,
 			action: { label: 'Manage storage', run: () => settingsRequest.open('account') }
 		});
 	});
@@ -216,6 +220,7 @@
 		);
 	}
 
+	onMount(() => startNotifications());
 	onMount(() => startCloudSync());
 
 	$effect(() => {

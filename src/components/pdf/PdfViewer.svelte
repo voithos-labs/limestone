@@ -1745,7 +1745,7 @@
 		const n = elsewhere.length + inkLeft.length;
 		if (asking !== null || viewing || !annotations.loaded || !looseInk.loaded || !n) return;
 		asking = toasts.push(
-			`This PDF has changed since ${n} of its marks ${n === 1 ? 'was' : 'were'} made`,
+			`This PDF has changed. ${n === 1 ? '1 mark was' : `${n} marks were`} made on an earlier version`,
 			{
 				variant: 'info',
 				action: { label: 'Carry them over', run: () => void carry() }

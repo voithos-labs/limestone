@@ -72,7 +72,9 @@ async function ownDoc(entry: HistoryEntry): Promise<Doc> {
 	const me = await writer();
 	const held = entry.doc;
 	if ((Automerge.getAuthor(held) ?? undefined) !== me.author) {
-		entry.doc = Automerge.clone(held, me);
+		entry.doc = me.author
+			? Automerge.clone(held, me)
+			: Automerge.load<DocHistoryShape>(Automerge.save(held), me);
 		setTimeout(() => Automerge.free(held));
 	}
 	return entry.doc;

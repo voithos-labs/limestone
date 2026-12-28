@@ -1399,6 +1399,7 @@ async function requestAll(deep = true): Promise<void> {
 	}
 	for (const id of cloud?.sources ?? []) requestSync(id);
 	if (cloud) requestAccount(deep, true);
+	noticeListener?.();
 }
 
 /* ----------------------- Account: views and settings ---------------------- */
@@ -1812,6 +1813,7 @@ async function forget(expired = true): Promise<void> {
 	hangUp();
 	cloudStatus.expired = expired;
 	await noteAccount();
+	noticeListener?.();
 }
 
 export async function signOut(): Promise<void> {
@@ -2589,6 +2591,7 @@ async function listen(): Promise<void> {
 	ws.onmessage = (e) => {
 		const message = JSON.parse(e.data);
 		if (message.here || message.away) return liveListener?.hear(message);
+		if (message.notifications) return noticeListener?.();
 		const { ready, devices, source, assets, account, cursors, changes } = message;
 		if (ready) {
 			heard = true;
@@ -2618,6 +2621,56 @@ async function listen(): Promise<void> {
 		liveListener?.down();
 		if (live) setTimeout(() => void listen(), LIVE_RETRY_MS);
 	};
+}
+
+/* ------------------------------ Notifications ----------------------------- */
+
+export interface CloudNotice {
+	id: number;
+	kind: string;
+	actor: { id: string; name: string | null } | null;
+	source_id: string | null;
+	document_id: string | null;
+	folder_id: string | null;
+	title: string;
+	created_at: string;
+	read_at: string | null;
+}
+
+export interface NoticePage {
+	account: string;
+	notifications: CloudNotice[];
+	more: boolean;
+	unread: number;
+}
+
+let noticeListener: (() => void) | null = null;
+
+export function onNotices(listener: () => void): () => void {
+	noticeListener = listener;
+	return () => (noticeListener = null);
+}
+
+export async function fetchNotices(before?: number): Promise<NoticePage | 'signed-out' | null> {
+	const cloud = await cloudConfig();
+	if (!cloud) return 'signed-out';
+	try {
+		const res = await call(cloud, `/notifications${before ? `?before=${before}` : ''}`);
+		if (res.status === 404) return null;
+		if (!res.ok) throw new Error(`notifications failed with ${res.status}`);
+		return { account: cloud.account, ...(await res.json()) };
+	} catch (e) {
+		if (e instanceof Offline || e instanceof SignedOut || e instanceof Unconfirmed) return null;
+		throw e;
+	}
+}
+
+export async function sendNoticesRead(ids: number[] | 'all'): Promise<void> {
+	const cloud = await cloudConfig();
+	if (!cloud) return;
+	const body = ids === 'all' ? { all: true } : { ids };
+	const res = await send(cloud, 'POST', '/notifications/read', body);
+	if (!res.ok) throw new Error(`marking notifications read failed with ${res.status}`);
 }
 
 /* ---------------------------------- Start --------------------------------- */
