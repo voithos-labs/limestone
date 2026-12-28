@@ -104,6 +104,7 @@
 		onClose,
 		onSettled,
 		onOpen,
+		onMenu,
 		onChanged,
 		ghost
 	}: {
@@ -131,6 +132,7 @@
 		onClose: () => void;
 		onSettled?: () => void;
 		onOpen?: (rowId: string, newTab?: boolean | 'side') => void;
+		onMenu?: (e: MouseEvent) => void;
 		onChanged?: () => void;
 		ghost?: { origin: () => HTMLElement | null; instant: boolean; onDone: () => void };
 	} = $props();
@@ -666,6 +668,7 @@
 			style:max-height={up ? `${frame.max}px` : null}
 			style:min-height={floor !== null && !laid && !lifted && !slim ? `${floor}px` : null}
 			onclick={onCardClick}
+			oncontextmenu={(e) => !active && onMenu?.(e)}
 			onkeydown={onCardKey}
 			onkeyup={() => (formatBar = true)}
 			onpointerup={() => (formatBar = true)}

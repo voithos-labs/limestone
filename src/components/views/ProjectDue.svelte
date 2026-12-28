@@ -10,13 +10,15 @@
 
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { Check } from '@lucide/svelte';
+	import { ArrowUpRight, Check, Columns2, SquareArrowOutUpRight } from '@lucide/svelte';
 	import type View from '#lib/models/View.svelte.js';
 	import { ViewFace, TODO_DONE, type FilterNode } from '#lib/models/View.svelte.js';
 	import { onSourceReconciled } from '#lib/models/Source.js';
 	import { openHow, leave } from '#lib/views/FaceRows.svelte.js';
 	import { dueState, rawStatefulValue } from '#lib/views/fieldValue.js';
 	import { formatDateCompact } from '#lib/views/dateFormat.js';
+	import { ctxMenu, type CtxEntry } from '#lib/overlays.svelte.js';
+	import RowEditors from './editors/RowEditors.svelte';
 
 	let {
 		view,
@@ -63,6 +65,15 @@
 		() => LIMIT
 	);
 	let latest: { id: string; title: string } | null = $state(null);
+	let editors: RowEditors = $state()!;
+
+	function latestMenu(id: string): CtxEntry[] {
+		return [
+			{ label: 'Open', icon: ArrowUpRight, action: () => onOpenRow?.(id) },
+			{ label: 'Open in new tab', icon: SquareArrowOutUpRight, action: () => onOpenRow?.(id, true) },
+			{ label: 'Open to the side', icon: Columns2, action: () => onOpenRow?.(id, 'side') }
+		];
+	}
 
 	async function load() {
 		void rows.load(true);
@@ -89,7 +100,13 @@
 	{#each rows.rows as row (row.id)}
 		{@const state = dueField ? dueState(row, dueField) : null}
 		{@const date = dueField ? (rawStatefulValue(row, dueField) as string | null) : null}
-		<div class="todo" data-id={row.id} out:leave={{ mode: 'row' }}>
+		<div
+			class="todo"
+			data-id={row.id}
+			role="presentation"
+			oncontextmenu={(e) => editors.menu(e, row.id)}
+			out:leave={{ mode: 'row' }}
+		>
 			<button
 				class="check"
 				type="button"
@@ -120,6 +137,7 @@
 				type="button"
 				title="Latest note"
 				data-id={note.id}
+				use:ctxMenu={() => latestMenu(note.id)}
 				onclick={(e) => open(e, note.id)}
 			>
 				{note.title || 'untitled'}
@@ -130,6 +148,8 @@
 		{/if}
 	</div>
 </div>
+
+<RowEditors bind:this={editors} {view} {rows} onOpen={onOpenRow} />
 
 <style>
 	.due {

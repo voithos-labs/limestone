@@ -6,6 +6,9 @@
 	import {
 		Search,
 		FileText,
+		ArrowUpRight,
+		Columns2,
+		Funnel,
 		Folder as FolderIcon,
 		FolderInput,
 		TextAlignStart,
@@ -41,7 +44,13 @@
 	import View, { listSavedViewJSON, sanitizeName } from '#lib/models/View.svelte.js';
 	import { actions, isMac, keysFor, keyTokens, type Action } from '#lib/shortcuts.js';
 	import { highlightTitle, highlightSnippet } from '#lib/util/dom.js';
-	import { palette, type ShareTarget } from '#lib/overlays.svelte.js';
+	import {
+		contextMenu,
+		ctxMenu,
+		palette,
+		type CtxEntry,
+		type ShareTarget
+	} from '#lib/overlays.svelte.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import {
 		applyProjectTemplate,
@@ -70,7 +79,7 @@
 		snippet?: string;
 		place?: string;
 		project?: View;
-		open?: (how: boolean | 'side') => void;
+		open?: (how: boolean | 'side') => unknown;
 		run: () => unknown;
 	};
 	type Section = { title: string; items: Item[] };
@@ -253,6 +262,11 @@
 			match: r.match_indices,
 			deleted: r.deleted,
 			snippet: r.snippet?.trim() ? highlightSnippet(r.snippet) : undefined,
+			open: async (how) =>
+				(how === 'side' ? editor.beside() : editor).openDoc(
+					await Doc.load(r.id),
+					r.page ? { [OPEN_AT_PAGE]: r.page } : {}
+				),
 			run: async () => {
 				editor.openDoc(await Doc.load(r.id), r.page ? { [OPEN_AT_PAGE]: r.page } : {});
 			}
@@ -446,6 +460,8 @@
 						hint: [srcOf(d.source_id), dirOf(d.rel_path)].filter(Boolean).join(' / '),
 						icon: d.document_type === 'pdf' ? PdfIcon : TextAlignStart,
 						kind: 'doc' as const,
+						open: async (how: boolean | 'side') =>
+							(how === 'side' ? editor.beside() : editor).openDoc(await Doc.load(d.id)),
 						run: async () => editor.openDoc(await Doc.load(d.id))
 					}))
 				});
@@ -633,10 +649,10 @@
 		});
 	});
 
-	async function pick(item: Item) {
+	async function pick(item: Item, how: boolean | 'side' = false) {
 		palette.close();
 		try {
-			await item.run();
+			await (how && item.open ? item.open(how) : item.run());
 		} catch (e) {
 			const kind = item.kind === 'doc' ? 'note' : item.kind === 'view' ? 'project' : item.kind;
 			reportError(
@@ -661,11 +677,7 @@
 
 	function choose(item: Item, e: KeyboardEvent | MouseEvent) {
 		const how = item.open && e instanceof MouseEvent && openHow(e);
-		if (how) {
-			palette.close();
-			item.open?.(how);
-			return;
-		}
+		if (how) return void pick(item, how);
 		if (e.shiftKey && item.place && hereView) {
 			palette.close();
 			hereView.addPlaceFilter(item.place);
@@ -673,6 +685,38 @@
 		}
 		pick(item);
 	}
+
+	function rowMenu(item: Item): CtxEntry[] | null {
+		if (item.kind === 'command' || shareMode || pickMode) return null;
+		const place = item.place;
+		const here = hereView;
+		const v = item.project;
+		return [
+			{ label: 'Open', icon: ArrowUpRight, action: () => void pick(item) },
+			...(item.open
+				? [{ label: 'Open to the side', icon: Columns2, action: () => void pick(item, 'side') }]
+				: []),
+			...(place && here
+				? [
+						{
+							label: 'Add as filter',
+							icon: Funnel,
+							action: () => {
+								palette.close();
+								here.addPlaceFilter(place);
+							}
+						}
+					]
+				: []),
+			...(v
+				? [{ label: v.pinned ? 'Unpin' : 'Pin', icon: Pin, action: () => void togglePin(v) }]
+				: [])
+		];
+	}
+
+	$effect(() => {
+		if (palette.open && !contextMenu.open) inputEl?.focus();
+	});
 
 	function onKey(e: KeyboardEvent) {
 		if (e.key === 'Escape') {
@@ -790,6 +834,7 @@
 								data-active={i === active ? '' : undefined}
 								type="button"
 								onmouseenter={() => (active = i)}
+								use:ctxMenu={() => rowMenu(item)}
 								class:tall={item.snippet}
 								onclick={(e) => choose(item, e)}
 							>

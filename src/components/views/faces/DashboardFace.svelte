@@ -40,6 +40,7 @@
 		ArrowUpAZ,
 		ChevronRight,
 		CircleDashed,
+		Columns2,
 		EyeOff,
 		FolderPlus,
 		Funnel,
@@ -47,6 +48,7 @@
 		Pencil,
 		Plus,
 		SlidersHorizontal,
+		SquareArrowOutUpRight,
 		SquareCheck,
 		Tag,
 		X
@@ -466,7 +468,19 @@
 				{ label: 'Arrange fields', icon: LayoutArrowDown, action: () => (arrangeOpen = true) }
 			);
 		if (s.id === 'about')
-			own.push({ label: 'Edit', icon: Pencil, action: () => about && onOpenRow?.(about.id) });
+			own.push(
+				{ label: 'Edit', icon: Pencil, action: () => about && onOpenRow?.(about.id) },
+				{
+					label: 'Open in new tab',
+					icon: SquareArrowOutUpRight,
+					action: () => about && onOpenRow?.(about.id, true)
+				},
+				{
+					label: 'Open to the side',
+					icon: Columns2,
+					action: () => about && onOpenRow?.(about.id, 'side')
+				}
+			);
 		return [
 			...own,
 			...(own.length ? [{ divider: true } as CtxEntry] : []),
