@@ -1,7 +1,12 @@
+<script lang="ts" module>
+	import { SvelteSet } from 'svelte/reactivity';
+
+	const flipped = new SvelteSet<string>();
+</script>
+
 <script lang="ts">
 	import { itemKey } from '#lib/focus.js';
 	import { onMount, untrack } from 'svelte';
-	import { SvelteSet } from 'svelte/reactivity';
 	import {
 		Cat,
 		Check,
@@ -219,7 +224,6 @@
 		)
 	);
 
-	const flipped = new SvelteSet<string>();
 	const groups = $derived.by(() => {
 		if (!byProject) return [todos];
 		const of = new Map<string, MemberRow[]>();

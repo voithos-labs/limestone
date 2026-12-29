@@ -1413,6 +1413,7 @@ interface AccountRecord {
 	seen?: string[];
 	refused?: string[];
 	settings?: { rev: number; base: ViewConfig };
+	notices?: ViewConfig;
 }
 
 const LOCAL_SETTINGS = [
@@ -1420,11 +1421,13 @@ const LOCAL_SETTINGS = [
 	'sync',
 	'version',
 	'indexing',
+	'general.notification_toasts',
 	'appearance.mica',
 	'appearance.window_style',
 	'appearance.ui_scale_percent'
 ];
 
+const NOTICE_SETTINGS = 'notifications.';
 const WHOLE_SETTINGS = ['shortcuts'];
 const SEED_SETTINGS = [
 	'appearance.mode',
@@ -1465,6 +1468,42 @@ function flatSettings(value: object, prefix = '', out: ViewConfig = {}): ViewCon
 	return out;
 }
 
+function noticeSettings(from: ViewConfig): ViewConfig {
+	return Object.fromEntries(Object.entries(from).filter(([k]) => k.startsWith(NOTICE_SETTINGS)));
+}
+
+async function applySettings(mine: ViewConfig, merged: ViewConfig, held: string[] = []) {
+	const differing = [...new Set([...Object.keys(mine), ...Object.keys(merged)])].filter(
+		(key) => !held.includes(key) && !equal(mine[key], merged[key])
+	);
+	for (const key of differing) {
+		if (key in merged) await invoke('set_setting_global', { key, value: merged[key] });
+		else await invoke('reset_setting_global', { key });
+	}
+	if (differing.length) await appSettings?.load();
+}
+
+async function syncNoticeSettings(
+	cloud: CloudConfig,
+	record: AccountRecord,
+	keep: () => Promise<void>,
+	mine: ViewConfig,
+	full: boolean
+): Promise<void> {
+	if (!full && record.notices && equal(mine, record.notices)) return;
+	const res = await call(cloud, '/settings');
+	if (!res.ok) throw new Error(`settings failed with ${res.status}`);
+	const theirs = noticeSettings(((await res.json()) as { config: ViewConfig }).config);
+	const merged = record.notices ? mergeKeys(mine, record.notices, theirs) : { ...mine, ...theirs };
+	if (!equal(merged, theirs)) {
+		const put = await send(cloud, 'PUT', '/settings/notifications', { config: merged });
+		if (!put.ok) throw new Error(`notification settings push failed with ${put.status}`);
+	}
+	await applySettings(mine, merged);
+	record.notices = merged;
+	await keep();
+}
+
 async function syncSettings(
 	cloud: CloudConfig,
 	record: AccountRecord,
@@ -1472,16 +1511,19 @@ async function syncSettings(
 	full: boolean
 ): Promise<void> {
 	const raw = await invoke<{ sync?: { settings?: boolean } }>('get_all_settings');
-	if (raw.sync?.settings === false) return;
 	const all = flatSettings(raw);
 	const defaults = flatSettings(await invoke<object>('get_default_settings'));
 	const mine = Object.fromEntries(Object.entries(all).filter(([k, v]) => !equal(v, defaults[k])));
+	if (raw.sync?.settings === false) {
+		return syncNoticeSettings(cloud, record, keep, noticeSettings(mine), full);
+	}
 	if (!full && record.settings && equal(mine, record.settings.base)) return;
 	if (!full && record.settings) {
 		const put = await send(cloud, 'PUT', '/settings', { config: mine, rev: record.settings.rev });
 		if (!put.ok && put.status !== 409) throw new Error(`settings push failed with ${put.status}`);
 		if (put.ok) {
 			record.settings = { rev: (await put.json()).rev, base: mine };
+			record.notices = noticeSettings(mine);
 			return keep();
 		}
 	}
@@ -1512,20 +1554,14 @@ async function syncSettings(
 			if (!put.ok) throw new Error(`settings push failed with ${put.status}`);
 			rev = (await put.json()).rev;
 		}
-		const differing = [...new Set([...Object.keys(mine), ...Object.keys(merged)])].filter(
-			(key) => !held.includes(key) && !equal(mine[key], merged[key])
-		);
-		for (const key of differing) {
-			if (key in merged) await invoke('set_setting_global', { key, value: merged[key] });
-			else await invoke('reset_setting_global', { key });
-		}
-		if (differing.length) await appSettings?.load();
+		await applySettings(mine, merged, held);
 		const base = { ...merged };
 		for (const key of held) {
 			if (key in mine) base[key] = mine[key];
 			else delete base[key];
 		}
 		record.settings = { rev, base };
+		record.notices = noticeSettings(merged);
 		await keep();
 		return;
 	}

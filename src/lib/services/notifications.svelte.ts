@@ -1,5 +1,6 @@
 import { load, type Store } from '@tauri-apps/plugin-store';
 import { Bell } from '@lucide/svelte';
+import { appSettings } from '#lib/models/Settings.svelte.js';
 import { mark, toasts } from '#lib/overlays.svelte.js';
 import { fetchNotices, onNotices, sendNoticesRead, type CloudNotice } from './cloud.js';
 
@@ -135,7 +136,8 @@ class Notifications {
 		this.more = page.more;
 		this.unread = Math.max(0, page.unread - unsent.length);
 		await this.save();
-		if (fresh.length && !this.open) this.toast(fresh);
+		const quiet = appSettings?.get<boolean>('general.notification_toasts') === false;
+		if (fresh.length && !this.open && !quiet) this.toast(fresh);
 		if (unsent.length) await sendNoticesRead(unsent);
 	}
 

@@ -34,7 +34,12 @@
 	},
 	"general": {
 		"action_hints": true,
+		"notification_toasts": true,
 		"folders": "show"
+	},
+	"notifications": {
+		"assigned": "email",
+		"shared": "email"
 	},
 	"todo": {
 		"statuses": [
