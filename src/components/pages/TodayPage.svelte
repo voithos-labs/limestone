@@ -1,7 +1,7 @@
 <script lang="ts" module>
 	import { SvelteSet } from 'svelte/reactivity';
 
-	const flipped = new SvelteSet<string>();
+	const unfoldedRows = new SvelteSet<string>();
 </script>
 
 <script lang="ts">
@@ -17,7 +17,6 @@
 		Group,
 		Image as ImageIcon,
 		Lightbulb,
-		ListChecks,
 		NotebookPen,
 		Plus,
 		Repeat,
@@ -117,7 +116,6 @@
 	const showNote = $derived(settings.get<boolean>('today.note') ?? true);
 	const showCat = $derived(settings.get<boolean>('today.cat') ?? true);
 	const byProject = $derived(settings.get<boolean>('today.by_project') ?? false);
-	const showSubtasks = $derived(settings.get<boolean>('today.subtasks') ?? false);
 	const showSuggestions = $derived(settings.get<boolean>('today.suggestions') ?? true);
 	let pageEl: HTMLElement | null = $state(null);
 	let pageWidth = $state(0);
@@ -471,7 +469,6 @@
 	const optionItems = $derived<MenuEntry[]>([
 		{ value: 'note', label: 'Daily note', icon: NotebookPen },
 		{ value: 'suggestions', label: 'Suggestions', icon: Lightbulb },
-		{ value: 'subtasks', label: 'Subtasks', icon: ListChecks },
 		{ value: 'by_project', label: 'Group by project', icon: Group },
 		...(narrow || !showNote ? [] : [{ value: 'cat', label: 'Cat', icon: Cat }]),
 		{ kind: 'divider' },
@@ -486,7 +483,6 @@
 	const optionsOn = $derived([
 		...(showNote ? ['note'] : []),
 		...(showSuggestions ? ['suggestions'] : []),
-		...(showSubtasks ? ['subtasks'] : []),
 		...(byProject ? ['by_project'] : []),
 		...(showCat ? ['cat'] : [])
 	]);
@@ -503,7 +499,6 @@
 			else folderOpen = true;
 			return;
 		}
-		if (value === 'subtasks') flipped.clear();
 		settings
 			.set(`today.${value}`, !optionsOn.includes(value))
 			.catch((e) => reportError(e, "That couldn't be saved."));
@@ -593,7 +588,7 @@
 							{@const checked = isDone(row)}
 							{@const place = places.of(row)}
 							{@const subtasks = valueFor(subtaskField, row)}
-							{@const unfolded = !!subtasks && showSubtasks !== flipped.has(row.id)}
+							{@const unfolded = !!subtasks && unfoldedRows.has(row.id)}
 							<div
 								class="row"
 								class:done={checked}
@@ -640,7 +635,9 @@
 										aria-expanded={unfolded}
 										title={unfolded ? 'Hide subtasks' : 'Show subtasks'}
 										onclick={() =>
-											flipped.has(row.id) ? flipped.delete(row.id) : flipped.add(row.id)}
+											unfoldedRows.has(row.id)
+												? unfoldedRows.delete(row.id)
+												: unfoldedRows.add(row.id)}
 									>
 										{subtasks}
 									</button>
