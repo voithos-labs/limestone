@@ -1,4 +1,5 @@
-import type { Component } from 'svelte';
+import type { Component, Snippet } from 'svelte';
+import { on } from 'svelte/events';
 import type EditorState from '#lib/models/EditorState.svelte.js';
 import type { FocusTarget } from '#lib/models/EditorState.svelte.js';
 
@@ -175,6 +176,11 @@ export function reportError(
  * App-wide custom context menu (right click menu)
  */
 
+export interface CtxPanel {
+	draw: Snippet<[HTMLElement, string]>;
+	id: string;
+}
+
 export interface CtxItem {
 	label: string;
 	icon?: Component;
@@ -185,6 +191,8 @@ export interface CtxItem {
 	checked?: boolean; // drawn with a check, for a choice among several
 	keepOpen?: boolean; // the menu stays up after this action (toggles, choices)
 	children?: CtxEntry[]; // a flyout instead of an action
+	panel?: CtxPanel;
+	id?: string;
 	aux?: { icon: Component; label: string; action: () => void }; // a second way, on the row's right
 	pill?: number; // the label drawn as a pill in this colour
 }
@@ -257,14 +265,12 @@ export function ctxMenu(node: HTMLElement, getItems: () => CtxEntry[] | null | u
 		e.stopPropagation();
 		contextMenu.show(e.clientX, e.clientY, () => provide() ?? []);
 	}
-	node.addEventListener('contextmenu', handle);
+	const off = on(node, 'contextmenu', handle);
 	return {
 		update(next: () => CtxEntry[] | null | undefined) {
 			provide = next;
 		},
-		destroy() {
-			node.removeEventListener('contextmenu', handle);
-		}
+		destroy: off
 	};
 }
 

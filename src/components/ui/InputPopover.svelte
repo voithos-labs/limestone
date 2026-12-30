@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { returnFocus } from '#lib/focus.js';
+	import { besideMenu } from '#lib/util/flyout.js';
 	import { untrack, type Component } from 'svelte';
 	import { nameGuard, type NameKind } from '#lib/util/paths.js';
 
@@ -35,6 +36,11 @@
 		if (!anchor || !popEl) return;
 		const a = anchor.getBoundingClientRect();
 		const m = popEl.getBoundingClientRect();
+		const fly = besideMenu(anchor, m);
+		if (fly) {
+			pos = fly;
+			return;
+		}
 		const margin = 4;
 		let top = a.bottom + margin;
 		let left = a.left;

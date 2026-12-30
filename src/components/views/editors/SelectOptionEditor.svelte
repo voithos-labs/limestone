@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { returnFocus } from '#lib/focus.js';
+	import { besideMenu } from '#lib/util/flyout.js';
 	/**
 	 * todo:
 	 */
@@ -305,6 +306,11 @@
 		if (!anchor || !popEl) return;
 		const a = anchor.getBoundingClientRect();
 		const m = popEl.getBoundingClientRect();
+		const fly = besideMenu(anchor, m);
+		if (fly) {
+			pos = fly;
+			return;
+		}
 		const margin = 4;
 		let top = a.bottom + margin;
 		let left = a.left;
@@ -331,7 +337,8 @@
 	}
 
 	function onKey(e: KeyboardEvent) {
-		if (!open || confirmPrompt.current || contextMenu.open) return;
+		if (!open || confirmPrompt.current) return;
+		if (contextMenu.open && !anchor?.closest('.ctx-menu')) return;
 		if (e.key === 'Escape') {
 			open = false;
 			e.preventDefault();

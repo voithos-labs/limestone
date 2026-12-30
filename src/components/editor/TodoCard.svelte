@@ -37,6 +37,7 @@
 	import { readPerson } from '#lib/views/people.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import { repeatEntries } from '#lib/views/repeatMenu.svelte.js';
+	import { scheduleEntries } from '#lib/views/scheduleMenu.js';
 	import CellEditor from '../views/editors/CellEditor.svelte';
 	import { tagIcon } from '#lib/views/filterDisplay.js';
 
@@ -197,11 +198,7 @@
 			items.push({
 				label: 'Assign to…',
 				icon: UserRound,
-				action: () => {
-					editing = whoField;
-					editAnchor = chipEl;
-					editOpen = true;
-				}
+				panel: { draw: fieldPanel, id: whoField.id }
 			});
 		if (repeatField)
 			items.push({
@@ -218,15 +215,15 @@
 				icon: Sun,
 				action: () => write(schedField, isoDay(today))
 			});
-		if (schedField && !dateOf(schedField))
+		if (schedField && row)
 			items.push({
 				label: 'Schedule',
 				icon: CalendarClock,
-				action: () => {
-					editing = schedField;
-					editAnchor = chipEl;
-					editOpen = true;
-				}
+				children: scheduleEntries(
+					rawStatefulValue(row, schedField),
+					{ draw: fieldPanel, id: schedField.id },
+					(v) => write(schedField, v)
+				)
 			});
 		if (dueField) {
 			items.push({
@@ -267,7 +264,6 @@
 		return { destroy: () => node.remove() };
 	}
 
-	let chipEl: HTMLElement | null = $state(null);
 	let editing: ViewField | null = $state(null);
 	let editAnchor: HTMLElement | null = $state(null);
 
@@ -299,7 +295,7 @@
 
 {#if view && row}
 	{@const TodoIcon = tagIcon(TODO)}
-	<div class="todo" class:done class:soft bind:this={chipEl} use:ctxMenu={menu}>
+	<div class="todo" class:done class:soft use:ctxMenu={menu}>
 		{#if handle && !soft}<span class="label">
 				<TodoIcon size={12} strokeWidth={1.75} />todo
 			</span>{/if}
@@ -394,22 +390,41 @@
 		{/if}
 	</div>
 	{#if editing}
-		<CellEditor
-			bind:open={editOpen}
-			anchor={editAnchor}
-			field={editing}
-			value={rawStatefulValue(row, editing)}
-			sourceId={handle?.source.id}
-			relPath={handle?.relPath}
-			docId={handle?.id}
-			title={editing.id === schedField?.id ? 'Scheduled' : 'Due'}
-			day={repeatDay(row)}
-			repeat={repeatField && rawStatefulValue(row, repeatField)}
-			onRepeat={repeatField && editing !== whoField ? setRepeat : undefined}
-			onChange={(v) => editing && (editing === repeatField ? setRepeat(v) : write(editing, v))}
-		/>
+		{@render cell(row, editing, editAnchor, editOpen, (open) => (editOpen = open))}
 	{/if}
 {/if}
+
+{#snippet cell(
+	row: MemberRow,
+	field: ViewField,
+	anchor: HTMLElement | null,
+	open: boolean,
+	setOpen: (open: boolean) => void
+)}
+	<CellEditor
+		bind:open={() => open, setOpen}
+		{anchor}
+		{field}
+		value={rawStatefulValue(row, field)}
+		sourceId={handle?.source.id}
+		relPath={handle?.relPath}
+		docId={handle?.id}
+		title={field.id === schedField?.id ? 'Scheduled' : 'Due'}
+		day={repeatDay(row)}
+		repeat={repeatField && rawStatefulValue(row, repeatField)}
+		onRepeat={repeatField && field.id !== whoField?.id ? setRepeat : undefined}
+		onChange={(v) => (field.id === repeatField?.id ? setRepeat(v) : write(field, v))}
+	/>
+{/snippet}
+
+{#snippet fieldPanel(anchor: HTMLElement, id: string)}
+	{@const field = view?.fields.find((f) => f.id === id)}
+	{#if row && field}
+		{@render cell(row, field, anchor, true, (open) => {
+			if (!open) contextMenu.close();
+		})}
+	{/if}
+{/snippet}
 
 <style>
 	/* a chip of the meta row, its buttons flush to its edges */
