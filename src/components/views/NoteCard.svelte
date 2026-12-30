@@ -128,7 +128,7 @@
 	data-id={row.id}
 	data-leaving={rows.leaving.has(row.id) ? '' : undefined}
 	tabindex="-1"
-	draggable={moveable}
+	draggable={moveable && rows.canMove(row)}
 	out:leave={{ mode: body === 'none' ? 'row' : 'card' }}
 	ondragstart={(e) => startMove(e, { kind: 'doc', id: row.id })}
 	ondragend={endMove}
@@ -154,6 +154,7 @@
 				tabindex="-1"
 				aria-label="Change status"
 				title={sv}
+				disabled={rows.locked(row, checkField)}
 				onclick={(e) => {
 					e.stopPropagation();
 					editors?.edit(row, checkField, e.currentTarget as HTMLElement);
@@ -174,6 +175,7 @@
 				role="checkbox"
 				aria-checked={done}
 				aria-label={done ? 'Mark not done' : 'Mark done'}
+				disabled={rows.locked(row, checkField)}
 				onclick={(e) => {
 					e.stopPropagation();
 					rows.toggle(row, checkField);
@@ -597,7 +599,7 @@
 			color 100ms ease;
 	}
 
-	.check:hover .box {
+	.check:enabled:hover .box {
 		border-color: var(--color-text-secondary);
 	}
 

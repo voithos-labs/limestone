@@ -75,6 +75,7 @@
 	const setEditOpen = (open: boolean) => (editOpen = open);
 
 	export function edit(row: MemberRow, field: ViewField, anchor: HTMLElement) {
+		if (rows.locked(row, field)) return;
 		if (editOpen && editing?.rowId === row.id && editing?.fieldId === field.id) {
 			editOpen = false;
 			return;
@@ -104,6 +105,7 @@
 	}
 
 	export function tags(row: MemberRow, anchor: HTMLElement) {
+		if (!rows.canEdit(row)) return;
 		loadTags(row);
 		tagMenuAnchor = anchor;
 		tagMenuOpen = true;
@@ -183,7 +185,9 @@
 		if (row.deleted_at)
 			return [
 				{ label: 'Open', icon: ArrowUpRight, action: () => onOpen?.(rowId) },
-				{ label: 'Restore', icon: RotateCcw, action: () => rows.restoreRow(rowId) },
+				...(rows.canMove(row)
+					? [{ label: 'Restore', icon: RotateCcw, action: () => rows.restoreRow(rowId) }]
+					: []),
 				...(cloudStatus.guest(row.source_id)
 					? []
 					: [
@@ -201,7 +205,7 @@
 							}
 						])
 			];
-		const canEdit = cloudStatus.canEdit(row.source_id, row.rel_path, row.id);
+		const canEdit = rows.canEdit(row);
 		const isTodo = rows.tagSlugsFor(rowId).includes('todo');
 		const onToday = rows.todayToggle(row);
 		const settable = [
@@ -255,7 +259,7 @@
 						}
 					]
 				: []),
-			...(canEdit
+			...(rows.canMove(row)
 				? [
 						{
 							label: 'Move to…',
@@ -281,23 +285,27 @@
 						}
 					]
 				: []),
-			isTodo
-				? {
-						label: 'Remove from #todo',
-						icon: SquareMinus,
-						action: () => rows.setTag(rowId, 'todo', false)
-					}
-				: {
-						label: 'Add to #todo',
-						icon: SquareCheck,
-						action: () => rows.setTag(rowId, 'todo', true)
-					},
+			...(canEdit
+				? [
+						isTodo
+							? {
+									label: 'Remove from #todo',
+									icon: SquareMinus,
+									action: () => rows.setTag(rowId, 'todo', false)
+								}
+							: {
+									label: 'Add to #todo',
+									icon: SquareCheck,
+									action: () => rows.setTag(rowId, 'todo', true)
+								}
+					]
+				: []),
 			...removeEntries(row)
 		];
 	}
 
 	function removeEntries(row: MemberRow): CtxEntry[] {
-		if (cloudStatus.canDelete(row.source_id, row.rel_path))
+		if (rows.canMove(row))
 			return [
 				{ divider: true },
 				confirmDelete

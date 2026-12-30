@@ -184,6 +184,22 @@ export class FaceRows {
 		};
 	}
 
+	canEdit(row: MemberRow): boolean {
+		return cloudStatus.canEdit(row.source_id, row.rel_path, row.id);
+	}
+
+	canRename(row: MemberRow): boolean {
+		return this.canEdit(row) && (row.document_type === 'md' || !cloudStatus.guest(row.source_id));
+	}
+
+	canMove(row: MemberRow): boolean {
+		return cloudStatus.canDelete(row.source_id, row.rel_path);
+	}
+
+	locked(row: MemberRow, field: ViewField): boolean {
+		return field.id !== TODO_SCHEDULED && !this.canEdit(row);
+	}
+
 	sharing(row: MemberRow): Sharing | null {
 		const unit = this.view().subfolder ?? this.view().unit;
 		const within =
@@ -572,6 +588,7 @@ export class FaceRows {
 	private readonly caughtUp = new Set<string>();
 
 	async writeCell(row: MemberRow, field: ViewField, value: unknown): Promise<void> {
+		if (this.locked(row, field)) return;
 		const turn = this.turnFor(row, field, value);
 		if (turn) {
 			const done = checkDone(row, field);
@@ -667,7 +684,7 @@ export class FaceRows {
 
 	async setTag(rowId: string, slug: string, on: boolean): Promise<RowTag[] | null> {
 		const row = this.rows.find((r) => r.id === rowId);
-		if (!row) return null;
+		if (!row || !this.canEdit(row)) return null;
 		history.push(this.view().id, {
 			back: async () => void (await this.applyTag(rowId, slug, !on)),
 			forward: async () => void (await this.applyTag(rowId, slug, on)),
@@ -708,7 +725,7 @@ export class FaceRows {
 
 	async rename(rowId: string, title: string): Promise<void> {
 		const row = this.rows.find((r) => r.id === rowId);
-		if (!row || !title.trim() || title.trim() === row.title) return;
+		if (!row || !this.canRename(row) || !title.trim() || title.trim() === row.title) return;
 		const prev = row.title;
 		history.push(this.view().id, {
 			back: () => this.applyRename(rowId, prev),

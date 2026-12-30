@@ -527,6 +527,7 @@
 
 	let shareOpen = $state(false);
 	const guest = $derived(!!cloudStatus.guest(source.id));
+	const canMove = $derived(cloudStatus.canDelete(source.id, relPath));
 	const locked = $derived(!cloudStatus.canEdit(source.id, relPath, handle.id));
 	const denied = $derived(cloudStatus.denied(source.id, relPath, handle.id));
 
@@ -600,14 +601,14 @@
 			place.push({ value: 'parent', label: `Go to ${locPlace.kind}`, icon: FolderOpen });
 		}
 		place.push({ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink });
-		if (!guest) place.push({ value: 'move', label: 'Move to…', icon: FolderInput });
+		if (canMove) place.push({ value: 'move', label: 'Move to…', icon: FolderInput });
 		if (isNote && cloudStatus.canPlace(source.id, folderDir(relPath))) {
 			place.push({ value: 'duplicate', label: 'Duplicate document', icon: Copy });
 		}
 		if (isNote && guest) {
 			place.push({ value: 'copy-out', label: 'Copy to your notes…', icon: FolderInput });
 		}
-		if (cloudStatus.canDelete(source.id, relPath)) {
+		if (canMove) {
 			remove.push(
 				confirmingDelete
 					? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
@@ -764,7 +765,7 @@
 									: undefined}
 							bind:this={titleInput}
 							bind:value={title}
-							readonly={locked}
+							readonly={locked || (guest && !isNote)}
 							use:nameGuard
 							onblur={commitTitle}
 							onkeydown={onTitleKeydown}
@@ -852,10 +853,10 @@
 					bind:this={pickAnchor}
 					title={opensPlace
 						? `Open ${fullPath}`
-						: guest
-							? fullPath
-							: `Move document from ${fullPath}`}
-					disabled={guest && !opensPlace}
+						: canMove
+							? `Move document from ${fullPath}`
+							: fullPath}
+					disabled={!canMove && !opensPlace}
 					onclick={(e) => {
 						if (opensPlace) onOpenFolder?.(locPlace.id, locPlace.name, !!openHow(e));
 						else folderOpen = !folderOpen;

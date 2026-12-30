@@ -258,6 +258,9 @@ export function projectMenuItems(view: View): MenuEntry[] {
 			? 'tag'
 			: null;
 	const unitIsRoot = unitKind === 'folder' && isSourceRoot(view.unit!);
+	const canChange =
+		unitKind !== 'folder' ||
+		cloudStatus.canChangeFolder(folderIdSource(view.unit!), folderIdPath(view.unit!));
 	if (unitKind === 'folder' && !view.temporary && cloudStatus.guest(folderIdSource(view.unit!))) {
 		return [
 			{ value: 'share', label: 'Share…', icon: Users },
@@ -279,7 +282,7 @@ export function projectMenuItems(view: View): MenuEntry[] {
 		});
 		if (unitIsRoot) {
 			items.push({ value: 'configure', label: 'Configure source', icon: Settings });
-		} else {
+		} else if (canChange) {
 			items.push({ value: 'rename', label: 'Rename', icon: Pencil });
 		}
 		if (unitKind === 'folder') {
@@ -288,6 +291,11 @@ export function projectMenuItems(view: View): MenuEntry[] {
 			if (!unitIsRoot && appSettings?.get('today.folder') !== view.unit)
 				items.push({ value: 'today', label: 'Use for Today', icon: Sun });
 		}
+		if (
+			unitKind === 'folder' &&
+			!cloudStatus.canPlace(folderIdSource(view.unit!), folderIdPath(view.unit!))
+		)
+			return items;
 		items.push({ kind: 'divider' });
 		items.push(...cover);
 		items.push(
@@ -295,7 +303,7 @@ export function projectMenuItems(view: View): MenuEntry[] {
 				? { value: 'project', label: 'Turn into project', icon: Bookmark }
 				: { value: 'unproject', label: 'Remove project', icon: Bookmark }
 		);
-		if (unitIsRoot && cloudStatus.guest(folderIdSource(view.unit!))) return items;
+		if (!canChange) return items;
 		items.push({ kind: 'divider' });
 		if (unitIsRoot) items.push(...sourceRemovalItems(folderIdSource(view.unit!)));
 		else {

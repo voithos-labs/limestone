@@ -79,6 +79,9 @@
 	const shared = $derived(
 		!!handle && !!cloudStatus.sharing(handle.source.id, handle.relPath, handle.id)
 	);
+	const locked = $derived(
+		!!handle && !cloudStatus.canEdit(handle.source.id, handle.relPath, handle.id)
+	);
 	const done = $derived(!!row && isTodoDone(row));
 
 	const due = $derived(row && dueField ? dueState(row, dueField) : null);
@@ -186,21 +189,21 @@
 	function menu(): CtxEntry[] {
 		const items: CtxEntry[] = [];
 		const today = startOfDay(new Date());
-		if (doneField)
+		if (doneField && !locked)
 			items.push({
 				label: done ? 'Mark not done' : 'Mark done',
 				icon: Check,
 				action: () => setDone(!done)
 			});
-		if (statusField && row)
+		if (statusField && row && !locked)
 			items.push({ label: 'Set status', icon: CircleDashed, children: statusItems() });
-		if (whoField && handle)
+		if (whoField && handle && !locked)
 			items.push({
 				label: 'Assign to…',
 				icon: UserRound,
 				panel: { draw: fieldPanel, id: whoField.id }
 			});
-		if (repeatField)
+		if (repeatField && !locked)
 			items.push({
 				label: 'Repeat',
 				icon: Repeat,
@@ -208,7 +211,7 @@
 					? repeatEntries(rawStatefulValue(row, repeatField), repeatDay(row), setRepeat)
 					: []
 			});
-		if (dueField || schedField) items.push({ divider: true });
+		if (!locked && (dueField || schedField)) items.push({ divider: true });
 		if (schedField && ![schedField, dueField].some(isToday))
 			items.push({
 				label: 'Add to today',
@@ -225,7 +228,7 @@
 					(v) => write(schedField, v)
 				)
 			});
-		if (dueField) {
+		if (dueField && !locked) {
 			items.push({
 				label: 'Due today',
 				icon: Calendar,
@@ -237,7 +240,7 @@
 				action: () => write(dueField, isoDay(addDays(today, 1)))
 			});
 		}
-		if ((schedField && dateOf(schedField)) || (dueField && dateOf(dueField)))
+		if ((schedField && dateOf(schedField)) || (!locked && dueField && dateOf(dueField)))
 			items.push({ divider: true });
 		if (schedField && dateOf(schedField))
 			items.push({
@@ -245,8 +248,9 @@
 				icon: CalendarX,
 				action: () => write(schedField, null)
 			});
-		if (dueField && dateOf(dueField))
+		if (dueField && !locked && dateOf(dueField))
 			items.push({ label: 'Clear due date', icon: CalendarX, action: () => write(dueField, null) });
+		if (locked) return items;
 		items.push({ divider: true });
 		items.push({ label: 'Remove from #todo', icon: SquareMinus, action: () => onRemove?.() });
 		return items;
@@ -323,6 +327,7 @@
 			type="button"
 			title="Due"
 			aria-label={dateOf(dueField) ? `Due ${dateOf(dueField)}` : 'Due'}
+			disabled={locked}
 			onclick={(e) => edit(e, dueField)}
 		>
 			<Calendar size={soft ? 14 : 12} strokeWidth={1.75} />
@@ -336,19 +341,21 @@
 				type="button"
 				title="Repeats"
 				aria-label="Repeats {repeats.toLowerCase()}"
+				disabled={locked}
 				onclick={(e) => edit(e, repeatField)}
 			>
 				<Repeat size={soft ? 14 : 12} strokeWidth={1.75} />
 				<span class="date-value">{repeats}</span>
 			</button>
 		{/if}
-		{#if whoField && (who || shared)}
+		{#if whoField && (who || (shared && !locked))}
 			{#if !soft}<span class="sep"></span>{/if}
 			<button
 				class="date"
 				class:set={!!who}
 				type="button"
 				title={who ? `Assigned to ${who.name}` : 'Assign to someone'}
+				disabled={locked}
 				onclick={(e) => edit(e, whoField)}
 			>
 				{#if who}
@@ -368,6 +375,7 @@
 				aria-checked={done}
 				aria-label={done ? 'Mark not done' : 'Mark done'}
 				title={done ? 'Todo: done' : 'Todo: not done'}
+				disabled={locked}
 				onclick={() => setDone(!done)}
 			>
 				<span class="box"><Check size={soft ? 10 : 8} strokeWidth={soft ? 3 : 3.5} /></span>
@@ -412,7 +420,7 @@
 		title={field.id === schedField?.id ? 'Scheduled' : 'Due'}
 		day={repeatDay(row)}
 		repeat={repeatField && rawStatefulValue(row, repeatField)}
-		onRepeat={repeatField && field.id !== whoField?.id ? setRepeat : undefined}
+		onRepeat={repeatField && !locked && field.id !== whoField?.id ? setRepeat : undefined}
 		onChange={(v) => (field.id === repeatField?.id ? setRepeat(v) : write(field, v))}
 	/>
 {/snippet}
@@ -492,7 +500,7 @@
 			color 100ms ease;
 	}
 
-	.check:hover .box {
+	.check:enabled:hover .box {
 		border-color: var(--color-text-secondary);
 	}
 
@@ -554,7 +562,7 @@
 		background: var(--error-bg);
 	}
 
-	.date:hover:not(.today):not(.overdue) {
+	.date:enabled:hover:not(.today):not(.overdue) {
 		background: var(--chip-bg-hover);
 		color: var(--color-text-primary);
 	}
@@ -578,7 +586,7 @@
 		color: var(--color-text-secondary);
 	}
 
-	.todo.soft .check:hover {
+	.todo.soft .check:enabled:hover {
 		background: var(--chip-bg-hover);
 	}
 

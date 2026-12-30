@@ -19,6 +19,7 @@
 	} from '@lucide/svelte';
 	import { reportError, type MenuEntry } from '#lib/overlays.svelte.js';
 	import { moveNote } from '#lib/views/move.svelte.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import MarkdownHandle from '#lib/models/MarkdownHandle.js';
 	import type PdfHandle from '#lib/models/PdfHandle.js';
 	import { getSource, sourceName, listSources, type Source } from '#lib/models/Source.js';
@@ -94,6 +95,8 @@
 	});
 
 	const ext = $derived(relPath.match(/\.[^.]+$/)?.[0] ?? '.pdf');
+	const canMove = $derived(cloudStatus.canDelete(source.id, relPath));
+	const locked = $derived(!cloudStatus.canEdit(source.id, relPath, handle.id));
 	const srcName = $derived(sourceName(source));
 	const dirParts = $derived(folderDir(relPath).split('/').filter(Boolean));
 	const project = $derived.by(() => {
@@ -313,11 +316,15 @@
 		...(onOpenFolder
 			? [{ value: 'parent', label: `Go to ${locPlace.kind}`, icon: FolderOpen } as MenuEntry]
 			: []),
-		{ value: 'move', label: 'Move to…', icon: FolderInput },
+		...(canMove ? [{ value: 'move', label: 'Move to…', icon: FolderInput } as MenuEntry] : []),
 		{ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink },
-		confirmingDelete
-			? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
-			: { value: 'delete', label: 'Delete document', icon: Trash2, keepOpen: true }
+		...(!canMove
+			? []
+			: [
+					confirmingDelete
+						? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
+						: { value: 'delete', label: 'Delete document', icon: Trash2, keepOpen: true }
+				])
 	]);
 
 	async function revealDoc() {
@@ -416,6 +423,7 @@
 						? 'A document with this name is already in this folder.'
 						: title}
 				bind:value={title}
+				readonly={!canMove}
 				use:nameGuard
 				onblur={commitTitle}
 				onkeydown={onTitleKeydown}
@@ -427,7 +435,8 @@
 			<button
 				class="loc-chip"
 				type="button"
-				title="Move document from {fullPath}"
+				title={canMove ? `Move document from ${fullPath}` : fullPath}
+				disabled={!canMove}
 				onclick={() => (folderOpen = !folderOpen)}
 			>
 				{#if project?.emoji}
@@ -448,25 +457,28 @@
 				bind:this={tagAnchor}
 				role="button"
 				tabindex="-1"
-				title={tagMenuOpen ? '' : 'Edit tags'}
-				onclick={() => (tagMenuOpen = !tagMenuOpen)}
+				title={tagMenuOpen || locked ? '' : 'Edit tags'}
+				hidden={locked && !chipTags.length}
+				onclick={() => !locked && (tagMenuOpen = !tagMenuOpen)}
 			>
 				{#each chipTags as t (t.id)}
 					{@const Icon = tagIcon(t.id)}
 					<span class="tag">
 						<Icon size={12} strokeWidth={1.75} />{t.slug}
-						<button
-							class="tag-x"
-							type="button"
-							tabindex="-1"
-							aria-label="Remove {t.slug}"
-							onclick={(e) => {
-								e.stopPropagation();
-								void toggleTag(t);
-							}}
-						>
-							<X size={9} strokeWidth={2.5} />
-						</button>
+						{#if !locked}
+							<button
+								class="tag-x"
+								type="button"
+								tabindex="-1"
+								aria-label="Remove {t.slug}"
+								onclick={(e) => {
+									e.stopPropagation();
+									void toggleTag(t);
+								}}
+							>
+								<X size={9} strokeWidth={2.5} />
+							</button>
+						{/if}
 					</span>
 				{/each}
 				{#if !chipTags.length}

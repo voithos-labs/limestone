@@ -133,6 +133,7 @@ export function canMoveInto(targetId: string, p: MovePayload | null): boolean {
 	if (folderIdSource(p.id) !== folderIdSource(targetId)) return false;
 	const from = folderIdPath(p.id);
 	const to = folderIdPath(targetId);
+	if (!cloudStatus.canChangeFolder(folderIdSource(p.id), from)) return false;
 	const parent = from.includes('/') ? from.slice(0, from.lastIndexOf('/')) : '';
 	return to !== from && !to.startsWith(from + '/') && to !== parent;
 }
@@ -387,6 +388,9 @@ export async function moveNote(
 			toasts.push("PDFs can't be moved into shared folders yet.");
 			return false;
 		}
+	} else if (dir !== dirOf(doc.relPath) && !cloudStatus.canDelete(target.id, doc.relPath)) {
+		toasts.push("You can't move that out of its folder.");
+		return false;
 	}
 	const go = (rel: string) =>
 		target.id === doc.source.id ? doc.moveToPath(rel) : doc.moveToSource(target, rel);

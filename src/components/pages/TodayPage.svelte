@@ -612,6 +612,7 @@
 									role="checkbox"
 									aria-checked={checked}
 									aria-label="Done"
+									disabled={!rows.canEdit(row)}
 									onclick={() => rows.toggle(row, done)}
 								>
 									<span class="box"><Check size={12} strokeWidth={3} /></span>
@@ -649,6 +650,7 @@
 										tabindex="-1"
 										title={repeatLabel(rawStatefulValue(row, repeat))}
 										aria-label="Repeats: {repeatLabel(rawStatefulValue(row, repeat))}"
+										disabled={!rows.canEdit(row)}
 										onclick={(e) => editors?.edit(row, repeat, e.currentTarget)}
 									>
 										<Repeat size={14} strokeWidth={1.75} />
@@ -1074,7 +1076,7 @@
 		color: transparent;
 	}
 
-	.check:hover .box {
+	.check:enabled:hover .box {
 		border-color: var(--color-accent);
 	}
 

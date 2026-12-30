@@ -395,11 +395,11 @@
 					done={doneField && rows.memberOf(row, doneField) ? checkDone(row, doneField) : null}
 					{slim}
 					onBody={(blank) => row.bodyless !== blank && rows.setBodyless(row.id, blank)}
-					onToggle={() => doneField && rows.toggle(row, doneField)}
+					onToggle={rows.canEdit(row) ? () => doneField && rows.toggle(row, doneField) : undefined}
 					warm={warmFor(row.id, i)}
 					{estimate}
 					{zoom}
-					{moveable}
+					moveable={moveable && rows.canMove(row)}
 					{editor}
 					{settings}
 					active={activeId === row.id}

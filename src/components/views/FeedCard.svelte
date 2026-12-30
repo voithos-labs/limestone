@@ -612,6 +612,7 @@
 		role="checkbox"
 		aria-checked={done}
 		aria-label={done ? 'Mark not done' : 'Mark done'}
+		disabled={!onToggle}
 		onclick={onToggle}
 	>
 		<span class="box"><Check size={11} strokeWidth={3} /></span>
@@ -1274,7 +1275,7 @@
 		color: transparent;
 	}
 
-	.check:hover .box {
+	.check:enabled:hover .box {
 		border-color: var(--color-text-secondary);
 	}
 

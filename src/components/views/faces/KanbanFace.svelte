@@ -626,7 +626,7 @@
 
 	function applyDrop(d: Drag, to: { col: string; index: number }) {
 		const col = columns.find((c) => c.key === to.col);
-		if (!col || !colField) return;
+		if (!col || !colField || (to.col !== d.home && rows.locked(d.row, colField))) return;
 		const peers = col.items.filter((r) => r.id !== d.row.id);
 		const i = to.index < 0 ? peers.length : to.index;
 		const ids = rows.rows.map((r) => r.id).filter((id) => id !== d.row.id);

@@ -120,6 +120,11 @@ class CloudStatus {
 		return /\.md$/i.test(relPath) && this.canPlace(sourceId, dir);
 	}
 
+	canChangeFolder(sourceId: string, path: string): boolean {
+		if (!this.guest(sourceId)) return true;
+		return path !== '' && this.canPlace(sourceId, path.split('/').slice(0, -1).join('/'));
+	}
+
 	noteRoot(sourceId: string, relPath: string, docId: string): ShareRoot | null {
 		const roots = this.guest(sourceId)?.roots.filter((r) => covers(r, relPath, docId)) ?? [];
 		return roots.length === 1 && roots[0].document_id ? roots[0] : null;

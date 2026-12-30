@@ -269,6 +269,7 @@
 	const canRestore = $derived(
 		!!unavailable &&
 			canRestoreKind(unavailable.kind) &&
+			(!handle?.deletedAt || cloudStatus.canDelete(handle.source.id, handle.relPath)) &&
 			(unavailable.held !== null || unavailable.fromHistory)
 	);
 

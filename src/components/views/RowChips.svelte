@@ -85,7 +85,10 @@
 	const isDate = (f: ViewField) =>
 		f.type === 'date' || f.type === 'created_at' || f.type === 'updated_at';
 	const editable = (f: ViewField) =>
-		editMode && !isReadOnlyField(f) && (f.type === 'tags' || !isDerived(f.type));
+		editMode &&
+		!rows.locked(row, f) &&
+		!isReadOnlyField(f) &&
+		(f.type === 'tags' || !isDerived(f.type));
 
 	const offered = (f: ViewField) =>
 		editable(f) &&

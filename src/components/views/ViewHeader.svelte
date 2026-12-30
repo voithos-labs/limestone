@@ -62,6 +62,7 @@
 	import { tick, untrack } from 'svelte';
 	import { ctxMenu } from '#lib/overlays.svelte.js';
 	import { canMoveInto, isMove, moveInto, movingNow, readMove } from '#lib/views/move.svelte.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import { nameGuard, type NameKind } from '#lib/util/paths.js';
 	import NoteBar from './NoteBar.svelte';
 	import type { FilterNode } from '#lib/models/View.svelte.js';
@@ -579,6 +580,10 @@
 		);
 	}
 
+	const titleFixed = $derived(
+		!!view.unit?.startsWith('folder:') &&
+			!cloudStatus.canChangeFolder(folderIdSource(view.unit), folderIdPath(view.unit))
+	);
 	const slugEmpty = $derived(!sanitizeName(slugDraft));
 	const slugTrouble = $derived(
 		slugDraft.trim() === view.slug ? null : titleProblem(sanitizeName(slugDraft))
@@ -770,6 +775,7 @@
 				title={slugTrouble ?? undefined}
 				bind:this={titleEl}
 				bind:value={slugDraft}
+				readonly={titleFixed}
 				use:nameGuard={titleKind}
 				onblur={commitSlug}
 				onkeydown={slugKey}

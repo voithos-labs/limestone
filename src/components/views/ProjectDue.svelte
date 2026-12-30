@@ -70,7 +70,11 @@
 	function latestMenu(id: string): CtxEntry[] {
 		return [
 			{ label: 'Open', icon: ArrowUpRight, action: () => onOpenRow?.(id) },
-			{ label: 'Open in new tab', icon: SquareArrowOutUpRight, action: () => onOpenRow?.(id, true) },
+			{
+				label: 'Open in new tab',
+				icon: SquareArrowOutUpRight,
+				action: () => onOpenRow?.(id, true)
+			},
 			{ label: 'Open to the side', icon: Columns2, action: () => onOpenRow?.(id, 'side') }
 		];
 	}
@@ -113,6 +117,7 @@
 				role="checkbox"
 				aria-checked="false"
 				aria-label="Mark done"
+				disabled={!rows.canEdit(row)}
 				onclick={(e) => {
 					e.stopPropagation();
 					if (doneField) rows.toggle(row, doneField);
@@ -193,7 +198,7 @@
 		color: transparent;
 	}
 
-	.check:hover .box {
+	.check:enabled:hover .box {
 		border-color: var(--color-accent);
 		color: var(--color-ui-muted);
 	}
