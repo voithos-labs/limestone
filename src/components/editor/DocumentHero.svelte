@@ -67,6 +67,7 @@
 	let {
 		handle,
 		onDelete,
+		onLeave,
 		onDuplicated,
 		loaded = true,
 		frontmatterError = null,
@@ -94,6 +95,7 @@
 	}: {
 		handle: AnyDoc;
 		onDelete?: () => void;
+		onLeave?: () => void;
 		onDuplicated?: (copy: MarkdownHandle) => void;
 		loaded?: boolean;
 		frontmatterError?: string | null;
@@ -605,12 +607,14 @@
 		if (isNote && guest) {
 			place.push({ value: 'copy-out', label: 'Copy to your notes…', icon: FolderInput });
 		}
-		if (!guest) {
+		if (cloudStatus.canDelete(source.id, relPath)) {
 			remove.push(
 				confirmingDelete
 					? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
 					: { value: 'delete', label: 'Delete document', icon: Trash2, keepOpen: true }
 			);
+		} else if (onLeave && cloudStatus.noteRoot(source.id, relPath, handle.id)) {
+			remove.push({ value: 'leave', label: 'Remove from shared', icon: X });
 		}
 		return [share, look, place, remove]
 			.filter((section) => section.length)
@@ -674,6 +678,7 @@
 		if (value === 'copy-out') copyOpen = true;
 		if (value === 'reveal') revealDoc();
 		if (value === 'confirm-delete') onDelete?.();
+		if (value === 'leave') onLeave?.();
 	}
 
 	onMount(() => {

@@ -13,7 +13,8 @@
 		SquareMinus,
 		TextCursorInput,
 		Trash2,
-		Sun
+		Sun,
+		X
 	} from '@lucide/svelte';
 	import type View from '#lib/models/View.svelte.js';
 	import type { MemberRow, ViewField } from '#lib/models/View.svelte.js';
@@ -28,7 +29,7 @@
 		type CtxEntry,
 		type CtxItem
 	} from '#lib/overlays.svelte.js';
-	import { copyToNotes, describeShareError } from '#lib/services/cloud.js';
+	import { copyToNotes, describeShareError, leaveShare } from '#lib/services/cloud.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import {
 		SCHEDULED_FIELD,
@@ -48,7 +49,7 @@
 	import CellTextEditor from './CellTextEditor.svelte';
 	import TagMenu from './TagMenu.svelte';
 	import MoveDialog from '../../dialogs/MoveDialog.svelte';
-	import { confirmPrompt } from '#lib/views/confirm.svelte.js';
+	import { askLeaveNote, confirmPrompt } from '#lib/views/confirm.svelte.js';
 
 	// The popovers a face needs once, whatever it draws its rows as: the value editor, the tag
 	// menu, and the row menu at the pointer on right-click
@@ -183,18 +184,22 @@
 			return [
 				{ label: 'Open', icon: ArrowUpRight, action: () => onOpen?.(rowId) },
 				{ label: 'Restore', icon: RotateCcw, action: () => rows.restoreRow(rowId) },
-				{ divider: true },
-				{
-					label: 'Delete forever',
-					icon: Trash2,
-					danger: true,
-					action: () =>
-						confirmPrompt.ask({
-							title: `Delete "${row.title}" forever?`,
-							body: "This can't be undone.",
-							run: () => rows.purge(rowId)
-						})
-				}
+				...(cloudStatus.guest(row.source_id)
+					? []
+					: [
+							{ divider: true as const },
+							{
+								label: 'Delete forever',
+								icon: Trash2,
+								danger: true,
+								action: () =>
+									confirmPrompt.ask({
+										title: `Delete "${row.title}" forever?`,
+										body: "This can't be undone.",
+										run: () => rows.purge(rowId)
+									})
+							}
+						])
 			];
 		const canEdit = cloudStatus.canEdit(row.source_id, row.rel_path, row.id);
 		const isTodo = rows.tagSlugsFor(rowId).includes('todo');
@@ -287,16 +292,47 @@
 						icon: SquareCheck,
 						action: () => rows.setTag(rowId, 'todo', true)
 					},
-			{ divider: true },
-			confirmDelete
-				? {
-						label: 'Confirm delete',
-						icon: Trash2,
-						danger: true,
-						action: () => rows.delete(rowId)
-					}
-				: { label: 'Delete', icon: Trash2, keepOpen: true, action: () => (confirmDelete = true) }
+			...removeEntries(row)
 		];
+	}
+
+	function removeEntries(row: MemberRow): CtxEntry[] {
+		if (cloudStatus.canDelete(row.source_id, row.rel_path))
+			return [
+				{ divider: true },
+				confirmDelete
+					? {
+							label: 'Confirm delete',
+							icon: Trash2,
+							danger: true,
+							action: () => rows.delete(row.id)
+						}
+					: { label: 'Delete', icon: Trash2, keepOpen: true, action: () => (confirmDelete = true) }
+			];
+		if (!cloudStatus.noteRoot(row.source_id, row.rel_path, row.id)) return [];
+		return [
+			{ divider: true },
+			{
+				label: 'Remove from shared',
+				icon: X,
+				action: () => askLeaveNote(row.source_id, row.title, () => leaveNote(row))
+			}
+		];
+	}
+
+	async function leaveNote(row: MemberRow) {
+		const root = cloudStatus.noteRoot(row.source_id, row.rel_path, row.id);
+		if (!root) return;
+		try {
+			await leaveShare(row.source_id, root);
+			await rows.load(true);
+		} catch (e) {
+			reportError(
+				e,
+				`${mark('note', row.title)} couldn't be removed. ${describeShareError(e)}`,
+				() => leaveNote(row)
+			);
+		}
 	}
 
 	export function menu(e: MouseEvent, rowId: string) {

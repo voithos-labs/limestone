@@ -84,3 +84,10 @@ export async function askDeleteFolder(id: string, name: string, run: () => unkno
 	const project = await projectNote((unit) => unit === id || unit.startsWith(`${id}/`));
 	confirmPrompt.ask({ title: `Delete ${name}?`, body: `${what} to the ${BIN}.${project}`, run });
 }
+
+export function askLeaveNote(sourceId: string, name: string, run: () => unknown): void {
+	const body = cloudStatus.guest(sourceId)?.active
+		? 'You lose access to it. The owner can share it with you again.'
+		: 'This deletes the copy kept on this device.';
+	confirmPrompt.ask({ title: `Remove ${name}?`, body, action: 'Remove', run });
+}
