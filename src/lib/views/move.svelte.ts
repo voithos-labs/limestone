@@ -15,6 +15,7 @@ import { history } from '#lib/views/FaceRows.svelte.js';
 import { mark, errorKind, toasts, undoHint } from '#lib/overlays.svelte.js';
 import { getSource, sourceName, type Source } from '#lib/models/Source.js';
 import { flushAll } from '#lib/services/platform.js';
+import { plan } from '#lib/services/plan.svelte.js';
 import { copyIntoShare, describeShareError, dropCopy, sendShareCopy } from '#lib/services/cloud.js';
 import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 
@@ -300,6 +301,7 @@ class ShareMoveController {
 				return false;
 			}
 			this.sent = true;
+			await plan.rename({ [doc.id]: copy.id });
 			this.onMoved?.(doc.id, copy);
 			await tick();
 			await flushAll();

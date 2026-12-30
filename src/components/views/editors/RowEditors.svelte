@@ -227,7 +227,7 @@
 						}
 					]
 				: []),
-			...(isTodo && canEdit
+			...(isTodo
 				? [
 						{
 							label: 'Schedule',

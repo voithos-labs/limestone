@@ -39,6 +39,7 @@ import {
 	settleHistory
 } from '#lib/services/history.js';
 import { sanitizeSegment } from '#lib/util/paths.js';
+import { plan, takePlanned } from '#lib/services/plan.svelte.js';
 import { creationSource, defaultNoteDir, noteSelfWrite, type Source } from './Source';
 import Tag, { tagSlug } from './Tag';
 import Doc, { type DocumentRow } from './Doc';
@@ -201,12 +202,13 @@ class MarkdownHandle extends Doc {
 		// Title must match the de-duplicated filename (e.g. "Untitled 2"), not the
 		// requested title, or two files end up sharing one title in the UI
 		const title = relPath.split('/').pop()!.replace(/\.md$/i, '');
+		const { properties, planned } = takePlanned(opts.properties ?? {});
 		const doc = await MarkdownHandle.create(
 			source,
 			title,
 			relPath,
 			opts.groupIds ?? [],
-			opts.properties ?? {},
+			properties,
 			opts.id
 		);
 		if (base === 'Untitled') MarkdownHandle.unopened.add(doc.id);
@@ -215,6 +217,7 @@ class MarkdownHandle extends Doc {
 		} else {
 			await doc.saveContent(opts.body ?? '');
 		}
+		if (planned) await plan.set(doc.id, planned);
 		return doc;
 	}
 

@@ -60,9 +60,12 @@ import {
 	type Share,
 	type ShareRoot
 } from '#lib/services/cloudStatus.svelte.js';
+import { plan } from '#lib/services/plan.svelte.js';
+import { settleRepeats } from '#lib/views/repeating.js';
 import {
 	equal,
 	mergeKeys,
+	mergeProperties,
 	syncSource,
 	type Change,
 	type FolderRow,
@@ -111,6 +114,7 @@ interface At {
 type Saved = SyncState & Partial<At> & { refs?: string[] };
 
 const PAGE = '$page.';
+const PROPERTY_TRIES = 4;
 
 function pageKeys(id: string): Row['properties'] {
 	const page = Object.entries(pageStyles.of(id));
@@ -615,7 +619,10 @@ class SourceStore implements SyncStore {
 			id
 		});
 		const inBody = new Set(have.body.map(tagSlug));
-		const tags = want.filter((t) => !inBody.has(t));
+		const known = JSON.parse(r.tags) as string[];
+		const added = have.metadata.map(tagSlug).filter((t) => !known.includes(t));
+		const tags = [...new Set([...want, ...added])].filter((t) => !inBody.has(t));
+		r.tags = JSON.stringify([...new Set([...want, ...added])]);
 		if (sameSet(tags, have.metadata.map(tagSlug))) return;
 		const mtime = await invoke<number>('set_document_tags', {
 			id,
@@ -626,7 +633,7 @@ class SourceStore implements SyncStore {
 		noteSelfWrite(this.sourceId, r.rel_path, mtime);
 	}
 
-	async applyRow(row: Row): Promise<void> {
+	async applyRow(row: Row): Promise<Row | void> {
 		const cur = this.local.get(row.id);
 		const createdAt = ms(row.created_at);
 		if (row.purged_at) {
@@ -699,18 +706,12 @@ class SourceStore implements SyncStore {
 			cur.created_at = createdAt;
 		}
 		const { page, properties } = splitPage(row);
+		let landed = properties;
 		if (!equal(page, pageStyles.of(row.id))) {
 			await pageStyles.save(this.ref(row.id), cur.rel_path, page);
 		}
 		if (!equal(properties, JSON.parse(cur.properties))) {
-			const mtime = await invoke<number>('set_document_properties', {
-				id: row.id,
-				sourceId: this.sourceId,
-				relPath: cur.rel_path,
-				properties
-			});
-			noteSelfWrite(this.sourceId, cur.rel_path, mtime);
-			cur.properties = JSON.stringify(properties);
+			landed = await this.writeProperties(cur, properties);
 		}
 		const updatedAt = ms(row.updated_at);
 		if (updatedAt !== null && updatedAt > cur.updated_at) {
@@ -718,6 +719,36 @@ class SourceStore implements SyncStore {
 			cur.updated_at = updatedAt;
 		}
 		this.pendingTags.set(row.id, row.tags);
+		if (landed !== properties) return { ...row, properties: { ...landed, ...pageKeys(row.id) } };
+	}
+
+	private async writeProperties(
+		cur: LocalRow,
+		properties: Row['properties']
+	): Promise<Row['properties']> {
+		const base: Row['properties'] = JSON.parse(cur.properties);
+		let expected = base;
+		let next = properties;
+		for (let tries = 0; tries < PROPERTY_TRIES; tries++) {
+			const { mtime, current } = await invoke<{
+				mtime: number;
+				current: Row['properties'] | null;
+			}>('set_document_properties', {
+				id: cur.id,
+				sourceId: this.sourceId,
+				relPath: cur.rel_path,
+				properties: next,
+				expected
+			});
+			if (!current) {
+				noteSelfWrite(this.sourceId, cur.rel_path, mtime);
+				cur.properties = JSON.stringify(next);
+				return next;
+			}
+			expected = current;
+			next = mergeProperties(current, base, properties);
+		}
+		throw new Error('this note kept changing while it synced');
 	}
 
 	async leave(id: string): Promise<void> {
@@ -1567,6 +1598,26 @@ async function syncSettings(
 	}
 }
 
+function syncPlan(cloud: CloudConfig, full: boolean): Promise<void> {
+	return plan.sync(
+		{
+			async read() {
+				const res = await call(cloud, '/schedule');
+				if (res.status === 404) return null;
+				if (!res.ok) throw new Error(`plan failed with ${res.status}`);
+				return res.json();
+			},
+			async write(config, rev) {
+				const res = await send(cloud, 'PUT', '/schedule', { config, rev });
+				if (res.status === 409) return null;
+				if (!res.ok) throw new Error(`plan push failed with ${res.status}`);
+				return (await res.json()).rev;
+			}
+		},
+		full
+	);
+}
+
 async function syncAccount(cloud: CloudConfig, full: boolean, join: boolean): Promise<void> {
 	const text = await invoke<string | null>('account_sync_read');
 	let record: AccountRecord | null = text ? JSON.parse(text) : null;
@@ -1575,6 +1626,10 @@ async function syncAccount(cloud: CloudConfig, full: boolean, join: boolean): Pr
 	const keep = () => invoke<void>('account_sync_write', { text: JSON.stringify(kept) });
 	const failed = await syncViews(cloud, kept, keep, full).catch((e) => e);
 	if (failed instanceof SignedOut || failed instanceof Unconfirmed) throw failed;
+	await syncPlan(cloud, full).catch((e) => {
+		if (e instanceof SignedOut || e instanceof Unconfirmed) throw e;
+		console.error('plan sync failed', e);
+	});
 	await syncSettings(cloud, kept, keep, full);
 	if (join) await joinMissing(cloud, kept, keep);
 	if (failed) throw failed;
@@ -1836,6 +1891,7 @@ async function noteAccount(): Promise<void> {
 	const me = cloud?.id ?? null;
 	if (me !== cloudStatus.me) cloudStatus.name = '';
 	cloudStatus.me = me;
+	await plan.use(me).catch((e) => console.error('could not open the plan', e));
 	cloudStatus.email = cloud?.email ?? '';
 }
 
@@ -2110,6 +2166,7 @@ export async function enableCloudSync(sourceId: string, separate = false): Promi
 	const ids = await invoke<Record<string, string>>('reroll_source', { id: sourceId });
 	try {
 		await rerollSaved(ids[sourceId], ids);
+		await plan.rename(ids);
 		await startSync(ids[sourceId]);
 		await reconcileSource(ids[sourceId]);
 	} finally {
@@ -2728,6 +2785,7 @@ export function startCloudSync(): () => void {
 	const offViews = onViewFileChange(changed);
 	const offAppViews = onAppViewChange(() => requestAccount(false));
 	const offSettings = onSettingChange(() => requestAccount(false));
+	const offPlan = plan.onChange(() => requestAccount(false));
 	let polls = 0;
 	const poll = setInterval(
 		() => void requestAll(!heard || ++polls % SYNC_DEEP_POLLS === 0),
@@ -2741,6 +2799,7 @@ export function startCloudSync(): () => void {
 			void noteAccount();
 			void requestAll();
 			void listen();
+			settleRepeats().catch((e) => console.error('could not settle repeats', e));
 		});
 	return () => {
 		offAppend();
@@ -2748,6 +2807,7 @@ export function startCloudSync(): () => void {
 		offViews();
 		offAppViews();
 		offSettings();
+		offPlan();
 		clearInterval(poll);
 		clearTimeout(accountTimer);
 		live = false;

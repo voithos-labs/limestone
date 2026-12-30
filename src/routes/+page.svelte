@@ -25,6 +25,7 @@
 	import { runStartupUpdateCheck, notePostUpdate } from '#lib/services/updater.svelte.js';
 	import { toasts } from '#lib/overlays.svelte.js';
 	import { startWatching, onSourceReconciled } from '#lib/models/Source.js';
+	import { plan } from '#lib/services/plan.svelte.js';
 	import { startCloudSync } from '#lib/services/cloud.js';
 	import { openLinks } from '#lib/services/links.js';
 	import { startNotifications } from '#lib/services/notifications.svelte.js';
@@ -221,6 +222,7 @@
 	}
 
 	onMount(() => startNotifications());
+	onMount(() => void plan.start().catch((e) => console.error('could not open the plan', e)));
 	onMount(() => startCloudSync());
 
 	$effect(() => {

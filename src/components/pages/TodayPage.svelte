@@ -148,28 +148,31 @@
 		const until = isoDay(addDays(clock.today, AHEAD_DAYS));
 		const near = (id: string) =>
 			and(leaf(id, 'on_or_after', from), leaf(id, 'on_or_before', until));
-		const planned = [
-			leaf(TODO_SCHEDULED, 'eq', iso),
-			leaf(TODO_DUE, 'eq', iso),
-			leaf(FINISHED_FIELD.id, 'eq', iso)
-		];
+		const planned = leaf(TODO_SCHEDULED, 'eq', iso);
+		const waiting = [leaf(TODO_DUE, 'eq', iso), leaf(FINISHED_FIELD.id, 'eq', iso)];
 		if (isToday)
-			planned.push(
+			waiting.push(
 				and(
 					leaf(TODO_REPEAT, 'is_not_empty'),
 					leaf(TODO_DONE, 'eq', false),
-					or(leaf(TODO_SCHEDULED, 'before', iso), leaf(TODO_DUE, 'before', iso))
+					leaf(TODO_DUE, 'before', iso)
 				)
 			);
-		if (!isToday || !showSuggestions) return and(isTodo, mine, or(...planned));
+		if (!isToday || !showSuggestions) return and(isTodo, or(planned, and(mine, or(...waiting))));
 		return and(
 			isTodo,
-			mine,
 			or(
-				...planned,
+				planned,
+				and(leaf(TODO_DONE, 'eq', false), near(TODO_SCHEDULED)),
 				and(
-					leaf(TODO_DONE, 'eq', false),
-					or(near(TODO_DUE), near(TODO_SCHEDULED), leaf(createdId, 'on_or_after', from))
+					mine,
+					or(
+						...waiting,
+						and(
+							leaf(TODO_DONE, 'eq', false),
+							or(near(TODO_DUE), leaf(createdId, 'on_or_after', from))
+						)
+					)
 				)
 			)
 		);
@@ -239,7 +242,6 @@
 	const suggestions = $derived(
 		(isToday && showSuggestions ? rows.rows : [])
 			.filter((r) => !todos.includes(r) && !isDone(r) && !(dayOf(r, scheduled) > iso))
-			.filter((r) => cloudStatus.canEdit(r.source_id, r.rel_path, r.id))
 			.map((row) => ({ row, rank: rank(row) }))
 			.sort((a, b) => a.rank - b.rank)
 			.slice(0, MAX_SUGGESTIONS)
@@ -333,12 +335,7 @@
 		findView.state.search = query;
 		await finder.load(true);
 		if (finder.error) throw new Error(finder.error);
-		const found = finder.rows.filter(
-			(r) =>
-				dayOf(r, scheduled) !== iso &&
-				dayOf(r, due) !== iso &&
-				cloudStatus.canEdit(r.source_id, r.rel_path, r.id)
-		);
+		const found = finder.rows.filter((r) => dayOf(r, scheduled) !== iso && dayOf(r, due) !== iso);
 		if (!query)
 			found.sort((a, b) => sooner(a).localeCompare(sooner(b)) || b.created_at - a.created_at);
 		const items = found.map((row): PickItem => {

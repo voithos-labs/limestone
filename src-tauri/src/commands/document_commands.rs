@@ -471,6 +471,12 @@ pub async fn set_document_tags(
     Ok(mtime(&full_path))
 }
 
+#[derive(Serialize)]
+pub struct PropertyWrite {
+    mtime: i64,
+    current: Option<Value>,
+}
+
 #[tauri::command]
 pub async fn set_document_properties(
     app_data: State<'_, AppData>,
@@ -479,15 +485,21 @@ pub async fn set_document_properties(
     source_id: String,
     rel_path: String,
     properties: serde_json::Map<String, Value>,
-) -> Result<i64, OpError> {
+    expected: serde_json::Map<String, Value>,
+) -> Result<PropertyWrite, OpError> {
     let root = root_of(&app, &source_id)?;
     let full_path = resolve_in_source(&root, &rel_path).map_err(OpError::from)?;
+    let found = std::cell::RefCell::new(None);
     metadata::rewrite(&root, &id, &rel_path, |meta| {
-        metadata::set_properties(meta, &properties)
+        *found.borrow_mut() = metadata::replace_properties(meta, &expected, &properties);
     })
     .map_err(OpError::from)?;
 
     let mtime = mtime(&full_path);
+    let current = found.into_inner();
+    if current.is_some() {
+        return Ok(PropertyWrite { mtime, current });
+    }
     let stored = metadata::properties(&Value::Object(properties));
     sqlx::query("UPDATE documents SET properties = ?1, mtime = ?2 WHERE id = ?3")
         .bind(stored)
@@ -496,7 +508,7 @@ pub async fn set_document_properties(
         .execute(&app_data.db)
         .await
         .map_err(OpError::from)?;
-    Ok(mtime)
+    Ok(PropertyWrite { mtime, current })
 }
 
 #[derive(Serialize)]

@@ -50,7 +50,7 @@ export interface SyncStore {
 	/** the changes made after `pushed`, and the heads they lead to */
 	unpushed(id: string, pushed: string[]): Promise<{ heads: string[]; changes: Change[] }>;
 	/** make the local doc match this row, creating it if it isn't here yet */
-	applyRow(row: Row): Promise<void>;
+	applyRow(row: Row): Promise<Row | void>;
 	/** store changes from the server and bring the body up to date, returns the new heads */
 	applyChanges(id: string, changes: string[]): Promise<string[]>;
 	saveSync(id: string, sync: SyncState): Promise<void>;
@@ -130,7 +130,7 @@ function merge(mine: Row, base: Row | null, theirs: Row): Row {
 		if ((theirs[f] ?? '') > ((mine[f] as string | null) ?? '')) out[f] = theirs[f];
 	}
 	if (base && !theirs.purged_at) {
-		out.properties = mergeKeys(mine.properties, base.properties, theirs.properties);
+		out.properties = mergeProperties(mine.properties, base.properties, theirs.properties);
 		const dropped = base.tags.filter((t) => !mine.tags.includes(t));
 		const added = mine.tags.filter((t) => !base.tags.includes(t));
 		out.tags = [...new Set([...theirs.tags, ...added])].filter((t) => !dropped.includes(t)).sort();
@@ -139,6 +139,28 @@ function merge(mine: Row, base: Row | null, theirs: Row): Row {
 }
 
 type Keyed = Record<string, unknown>;
+
+const nested = (v: unknown): v is Keyed | undefined =>
+	v === undefined || (typeof v === 'object' && v !== null && !Array.isArray(v));
+
+function mergeNested(mine: Keyed, base: Keyed, theirs: Keyed, depth: number): Keyed {
+	const out = mergeKeys(mine, base, theirs);
+	if (!depth) return out;
+	for (const key of new Set([...Object.keys(mine), ...Object.keys(theirs)])) {
+		const [m, b, t] = [mine[key], base[key], theirs[key]];
+		if (!nested(m) || !nested(t)) continue;
+		const merged = mergeNested(m ?? {}, (nested(b) && b) || {}, t ?? {}, depth - 1);
+		if (Object.keys(merged).length) out[key] = merged;
+		else delete out[key];
+	}
+	return out;
+}
+
+export function mergeProperties(mine: Keyed, base: Keyed, theirs: Keyed): Keyed {
+	const { views: _, ...out } = mergeKeys(mine, base, theirs);
+	const pick = (p: Keyed): Keyed => ('views' in p ? { views: p.views } : {});
+	return { ...out, ...mergeNested(pick(mine), pick(base), pick(theirs), 2) };
+}
 
 export function mergeKeys(mine: Keyed, base: Keyed, theirs: Keyed): Keyed {
 	const out: Keyed = {};
@@ -321,10 +343,10 @@ export async function syncSource(
 			if (mine ? !server.deleted_at : !row.deleted_at && touched) merged.deleted_at = null;
 		}
 		if (!merged.deleted_at) await vacate(merged.rel_path, id);
-		if (!doc || !equal(merged, row)) await store.applyRow(merged);
+		const landed = !doc || !equal(merged, row) ? await store.applyRow(merged) : null;
 		const sync = doc?.sync ?? { rev: 0, cursor: 0, pushed: [], base: null };
 		docs.set(id, {
-			row: merged,
+			row: landed || merged,
 			sync: { ...sync, rev: server.rev as number, base: rowOf(server) }
 		});
 		stale.add(id);

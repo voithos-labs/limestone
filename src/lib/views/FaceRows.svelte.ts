@@ -52,7 +52,6 @@ import {
 	planTurn,
 	repeatStart,
 	runTurn,
-	skipDay,
 	type Turn,
 	type Write
 } from '#lib/views/repeating.js';
@@ -86,6 +85,7 @@ import { tagId } from '#lib/models/Tag.js';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { SvelteSet } from 'svelte/reactivity';
 import { resolveRelativeDate, wallClockToMs } from '#lib/views/dateFormat.js';
+import { plan } from '#lib/services/plan.svelte.js';
 import { cloudStatus, type Sharing } from '#lib/services/cloudStatus.svelte.js';
 import { readTextFile } from '@tauri-apps/plugin-fs';
 import { cubicOut } from 'svelte/easing';
@@ -176,12 +176,11 @@ export class FaceRows {
 
 	todayToggle(row: MemberRow): { on: boolean; run: () => void } | null {
 		if (row.deleted_at || !this.tagSlugsFor(row.id).includes('todo')) return null;
-		if (!cloudStatus.canEdit(row.source_id, row.rel_path, row.id)) return null;
 		if (todoDay(row, TODO_DUE) === this.today) return null;
 		const on = todoDay(row, TODO_SCHEDULED) === this.today;
 		return {
 			on,
-			run: () => void this.writeCell(row, SCHEDULED_FIELD, on ? skipDay(row) : this.today)
+			run: () => void this.writeCell(row, SCHEDULED_FIELD, on ? null : this.today)
 		};
 	}
 
@@ -203,7 +202,7 @@ export class FaceRows {
 		const view = this.view();
 		const face = this.face();
 		const scope = this.scope();
-		return [
+		const parts = [
 			view.unit ?? '',
 			view.subfolder ?? '',
 			nodeSig(view.filter),
@@ -214,6 +213,7 @@ export class FaceRows {
 			((face.config.order as string[] | undefined) ?? []).join(','),
 			this.query
 		].join('#');
+		return parts.includes(TODO_SCHEDULED) ? parts + plan.days : parts;
 	}
 
 	init(): void {

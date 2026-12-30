@@ -17,7 +17,7 @@
 	import type Doc from '#lib/models/Doc.js';
 	import { rawStatefulValue, withStatefulValue } from '#lib/views/fieldValue.js';
 	import { repeatLabel } from '#lib/views/repeat.js';
-	import { planTurn, repeatStart, runTurn, skipDay } from '#lib/views/repeating.js';
+	import { planTurn, repeatStart, runTurn } from '#lib/views/repeating.js';
 	import { formatDateCompact } from '#lib/views/dateFormat.js';
 	import {
 		dueState,
@@ -255,7 +255,7 @@
 	async function toggleToday() {
 		if (!schedField) return;
 		if (!row) return;
-		await write(schedField, isToday(schedField) ? skipDay(row) : isoDay(new Date()));
+		await write(schedField, isToday(schedField) ? null : isoDay(new Date()));
 		todayHost?.onChange();
 	}
 
@@ -275,7 +275,7 @@
 	}
 </script>
 
-{#if view && row && handle && todayHost && schedField && !done && !isToday(dueField) && cloudStatus.canEdit(handle.source.id, handle.relPath, handle.id)}
+{#if view && row && handle && todayHost && schedField && !done && !isToday(dueField)}
 	{@const on = isToday(schedField)}
 	{#key todayHost.el}
 		<button
