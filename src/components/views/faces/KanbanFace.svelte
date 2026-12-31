@@ -182,6 +182,7 @@
 				action: () => toggleCol(col.key)
 			}
 		];
+		if (view.locked) return common;
 		if (!opt) {
 			if (!col.key || colField?.type !== 'select') return common;
 			const adopt = (color: number) => setOptions([...options, { value: col.key, color } as Opt]);
@@ -730,8 +731,8 @@
 	});
 
 	function armColDrag(e: PointerEvent, col: Col) {
-		if (e.button !== 0 || dragId || colDrag || colField?.type !== 'select' || !optionOf(col))
-			return;
+		if (view.locked || e.button !== 0 || dragId || colDrag) return;
+		if (colField?.type !== 'select' || !optionOf(col)) return;
 		const el = (e.currentTarget as HTMLElement).closest<HTMLElement>('.col');
 		if (!el) return;
 		colPress = { key: col.key, el, x: e.clientX, y: e.clientY };

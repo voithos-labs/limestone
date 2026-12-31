@@ -1478,6 +1478,14 @@ class View {
 		if (folder !== undefined) this.state.folder = folder;
 	}
 
+	get locked(): boolean {
+		const unit = this.unit;
+		return (
+			!!unit?.startsWith('folder:') &&
+			!cloudStatus.canPlace(folderIdSource(unit), folderIdPath(unit))
+		);
+	}
+
 	get builtin(): boolean {
 		return !!this.unit && isBuiltinUnit(this.unit);
 	}
@@ -1723,10 +1731,12 @@ class View {
 		this.saving = true;
 		try {
 			await this.absorb();
-			const json = this.stored();
+			const mine = this.stored();
+			const own = { state: mine.state, pinned: mine.pinned, accessed_at: mine.accessed_at };
+			const json: ViewJSON = this.locked ? { ...JSON.parse(this.fileBase), ...own } : mine;
 			await saveViewJSON(json);
-			this.base = JSON.stringify(json);
-			this.fileBase = this.base;
+			this.base = JSON.stringify(this.locked ? { ...JSON.parse(this.base), ...own } : json);
+			this.fileBase = JSON.stringify(json);
 		} finally {
 			this.saving = false;
 		}

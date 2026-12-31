@@ -378,7 +378,7 @@
 
 	const canManage = $derived(!view.temporary && !!view.unit);
 	const hasOptions = $derived(
-		!!activeFace && (settings.length > 0 || canManage || arrangesFields(activeFace))
+		!!activeFace && !view.locked && (settings.length > 0 || canManage || arrangesFields(activeFace))
 	);
 
 	// ── Filters popover: view filters and the active face's subfilters ─────────
@@ -718,7 +718,8 @@
 			<button
 				class="view-emoji"
 				bind:this={emojiAnchor}
-				title="Set an emoji"
+				title={view.locked ? undefined : 'Set an emoji'}
+				disabled={view.locked}
 				onclick={() => (emojiOpen = !emojiOpen)}
 			>
 				{#if view.emoji}{view.emoji}{:else}<Globe size={16} strokeWidth={1.75} />{/if}
@@ -1562,7 +1563,11 @@
 		align-self: center;
 	}
 
-	.view-emoji:hover {
+	.view-emoji:disabled {
+		cursor: default;
+	}
+
+	.view-emoji:enabled:hover {
 		background: var(--chip-bg);
 	}
 
@@ -1570,7 +1575,7 @@
 		color: var(--color-ui-dulled);
 	}
 
-	.view-emoji:hover :global(svg) {
+	.view-emoji:enabled:hover :global(svg) {
 		color: var(--color-ui-muted);
 	}
 

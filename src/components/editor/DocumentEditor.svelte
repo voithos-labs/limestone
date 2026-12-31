@@ -266,10 +266,16 @@
 	let restoring = $state(false);
 	let restoreFailed = $state(false);
 
+	const mayRestore = $derived(
+		!handle ||
+			(unavailable?.kind === 'not_found'
+				? cloudStatus.canDelete(handle.source.id, handle.relPath)
+				: cloudStatus.canEdit(handle.source.id, handle.relPath, handle.id))
+	);
 	const canRestore = $derived(
 		!!unavailable &&
 			canRestoreKind(unavailable.kind) &&
-			(!handle?.deletedAt || cloudStatus.canDelete(handle.source.id, handle.relPath)) &&
+			mayRestore &&
 			(unavailable.held !== null || unavailable.fromHistory)
 	);
 
@@ -388,6 +394,11 @@
 					detail: 'Check that the folder lets Limestone read it, then try again.'
 				};
 			case 'not_found':
+				if (!mayRestore)
+					return {
+						headline: 'this note was deleted',
+						detail: 'Someone who can edit its folder can bring it back.'
+					};
 				if (handle?.deletedAt)
 					return {
 						headline: 'this note was deleted',

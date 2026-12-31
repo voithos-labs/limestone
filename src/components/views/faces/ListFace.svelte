@@ -1088,7 +1088,7 @@
 						>
 							{#snippet heading()}{@render groupTitle(g)}{/snippet}
 							{#snippet lead()}
-								{#if selectGroups && reorderable}
+								{#if selectGroups && reorderable && !view.locked}
 									<span
 										class="grip"
 										role="presentation"
