@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { barKey, enterBar } from '#lib/focus.js';
-	import { highlightTitle } from '#lib/util/dom.js';
+	import { highlightTitle, portal } from '#lib/util/dom.js';
 	import { invoke } from '@tauri-apps/api/core';
 	import { reportError, type ReportError } from '#lib/overlays.svelte.js';
 	import { moveNote } from '#lib/views/move.svelte.js';
@@ -966,70 +966,78 @@
 	</div>
 </div>
 
-<Menu
-	bind:open={menuOpen}
-	anchor={menuAnchor}
-	items={menuItems}
-	onSelect={onMenuSelect}
-	minWidth={140}
-	header={syncInMenu ? syncHeader : undefined}
-/>
-
-<Menu bind:open={fmMenuOpen} anchor={fmAnchor} items={fmItems} onSelect={onFmSelect} minWidth={220}>
-	{#snippet header()}
-		<div class="fm-error-head">
-			<span class="fm-error-title">Frontmatter couldn't be parsed</span>
-			<span class="fm-error-msg">{frontmatterError}</span>
-			<span class="fm-error-msg">
-				Fix it in place, keep it as text under new frontmatter, or rebuild from what the app has
-				(tags and properties in the block are not recovered).
-			</span>
-		</div>
-	{/snippet}
-</Menu>
-<Menu
-	bind:open={deniedMenuOpen}
-	anchor={deniedAnchor}
-	items={deniedItems}
-	onSelect={onDeniedSelect}
-	minWidth={220}
->
-	{#snippet header()}
-		<div class="fm-error-head">
-			<span class="fm-error-title">You can view this note but not change it</span>
-			<span class="fm-error-msg">
-				Your edits are only on this device. Restoring replaces them with the shared version.
-			</span>
-		</div>
-	{/snippet}
-</Menu>
-{#if isNote}
-	<ShareDialog
-		bind:open={shareOpen}
-		name={handle.title}
-		sourceId={source.id}
-		path={relPath}
-		docId={handle.id}
+<div use:portal={metaHost?.closest<HTMLElement>('.content-area')}>
+	<Menu
+		bind:open={menuOpen}
+		anchor={menuAnchor}
+		items={menuItems}
+		onSelect={onMenuSelect}
+		minWidth={140}
+		header={syncInMenu ? syncHeader : undefined}
 	/>
-{/if}
 
-<MoveDialog bind:open={copyOpen} value={currentFolderId} name={title} copy onMove={copyOut} />
-<MoveDialog
-	bind:open={folderOpen}
-	value={currentFolderId}
-	name={title}
-	onMove={(id) => onPickFolder(id)}
-/>
-<TagMenu
-	bind:open={tagMenuOpen}
-	anchor={tagAnchor}
-	selectedIds={[...tagList.map((t) => t.id), ...textTagPlaces.keys()]}
-	inText={textTagPlaces}
-	onToggle={askToggle}
-	onCreate={createTag}
-	onMutated={tagsMutated}
-	builtinAddOnly
-/>
+	<Menu
+		bind:open={fmMenuOpen}
+		anchor={fmAnchor}
+		items={fmItems}
+		onSelect={onFmSelect}
+		minWidth={220}
+	>
+		{#snippet header()}
+			<div class="fm-error-head">
+				<span class="fm-error-title">Frontmatter couldn't be parsed</span>
+				<span class="fm-error-msg">{frontmatterError}</span>
+				<span class="fm-error-msg">
+					Fix it in place, keep it as text under new frontmatter, or rebuild from what the app has
+					(tags and properties in the block are not recovered).
+				</span>
+			</div>
+		{/snippet}
+	</Menu>
+	<Menu
+		bind:open={deniedMenuOpen}
+		anchor={deniedAnchor}
+		items={deniedItems}
+		onSelect={onDeniedSelect}
+		minWidth={220}
+	>
+		{#snippet header()}
+			<div class="fm-error-head">
+				<span class="fm-error-title">You can view this note but not change it</span>
+				<span class="fm-error-msg">
+					Your edits are only on this device. Restoring replaces them with the shared version.
+				</span>
+			</div>
+		{/snippet}
+	</Menu>
+	{#if isNote}
+		<ShareDialog
+			bind:open={shareOpen}
+			name={handle.title}
+			sourceId={source.id}
+			path={relPath}
+			docId={handle.id}
+		/>
+	{/if}
+
+	<MoveDialog bind:open={copyOpen} value={currentFolderId} name={title} copy onMove={copyOut} />
+	<MoveDialog
+		bind:open={folderOpen}
+		value={currentFolderId}
+		name={title}
+		onMove={(id) => onPickFolder(id)}
+	/>
+	<TagMenu
+		bind:open={tagMenuOpen}
+		anchor={tagAnchor}
+		selectedIds={[...tagList.map((t) => t.id), ...textTagPlaces.keys()]}
+		inText={textTagPlaces}
+		onToggle={askToggle}
+		onCreate={createTag}
+		onMutated={tagsMutated}
+		builtinAddOnly
+	/>
+</div>
 
 <style>
 	.doc-hero {
