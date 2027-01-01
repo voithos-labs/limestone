@@ -175,6 +175,32 @@ pub fn set_properties(fm: &mut Value, properties: &Map<String, Value>) {
     }
 }
 
+pub fn replace_properties(
+    fm: &mut Value,
+    expected: &Map<String, Value>,
+    properties: &Map<String, Value>,
+) -> Option<Value> {
+    let current: Value = serde_json::from_str(&self::properties(fm)).unwrap_or_default();
+    if !same(&current, &Value::Object(expected.clone())) {
+        return Some(current);
+    }
+    set_properties(fm, properties);
+    None
+}
+
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| same(v, w)))
+        }
+        _ => a == b,
+    }
+}
+
 /// Navigate to a nested object by key path
 fn object_at<'a>(root: &'a mut Value, path: &[&str]) -> &'a mut Map<String, Value> {
     let mut cur = root;
@@ -340,6 +366,28 @@ pub fn remove_tag(fm: &mut Value, slug: &str) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn replace_properties_refuses_a_changed_note() {
+        let map = |v: Value| v.as_object().cloned().unwrap();
+        let start = json!({ "id": "x", "tags": ["a"], "views": { "todo": { "n": 1, "due": "d" } } });
+        let next = map(json!({ "views": { "todo": { "done": true } } }));
+
+        let mut v = start.clone();
+        let stale = map(json!({ "views": { "todo": { "n": 1 } } }));
+        assert_eq!(
+            replace_properties(&mut v, &stale, &next),
+            Some(json!({ "views": { "todo": { "n": 1, "due": "d" } } }))
+        );
+        assert_eq!(v, start);
+
+        let seen = map(json!({ "views": { "todo": { "due": "d", "n": 1.0 } } }));
+        assert_eq!(replace_properties(&mut v, &seen, &next), None);
+        assert_eq!(
+            v,
+            json!({ "id": "x", "tags": ["a"], "views": { "todo": { "done": true } } })
+        );
+    }
 
     #[test]
     fn set_creates_nested() {

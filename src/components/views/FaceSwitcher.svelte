@@ -171,7 +171,7 @@
 
 	function armDrag(e: PointerEvent, id: string, tabs = false) {
 		if (e.button !== 0) return;
-		if (renamingId || confirmFor) return;
+		if (view.locked || renamingId || confirmFor) return;
 		if ((e.target as HTMLElement).closest('.icon-btn, .confirm-btn, input')) return;
 		dragArm = { id, x: e.clientX, y: e.clientY, tabs };
 		window.addEventListener('pointermove', onDragMove);
@@ -245,6 +245,7 @@
 	}
 
 	async function startRename(f: ViewFace) {
+		if (view.locked) return;
 		if (!pills && !open) {
 			show(switchEl);
 			await tick();
@@ -264,7 +265,9 @@
 		f.name = next;
 	}
 
-	const faceMenu = (f: ViewFace) => (): CtxEntry[] => [
+	const faceMenu = (f: ViewFace) => (): CtxEntry[] => (view.locked ? [] : faceEntries(f));
+
+	const faceEntries = (f: ViewFace): CtxEntry[] => [
 		{ label: 'Rename', icon: Pencil, action: () => void startRename(f) },
 		{ label: 'Duplicate', icon: Copy, action: () => duplicateFace(f.id) },
 		{
@@ -445,17 +448,19 @@
 			</span>
 		{/each}
 	</div>
-	<button
-		class="face-pill tune plus"
-		class:on={plusOpen}
-		type="button"
-		title="New face"
-		aria-label="New face"
-		bind:this={plusEl}
-		onclick={() => (plusOpen = !plusOpen)}
-	>
-		<Plus size={15} strokeWidth={1.75} />
-	</button>
+	{#if !view.locked}
+		<button
+			class="face-pill tune plus"
+			class:on={plusOpen}
+			type="button"
+			title="New face"
+			aria-label="New face"
+			bind:this={plusEl}
+			onclick={() => (plusOpen = !plusOpen)}
+		>
+			<Plus size={15} strokeWidth={1.75} />
+		</button>
+	{/if}
 	<Menu
 		bind:open={plusOpen}
 		anchor={plusEl}
@@ -536,23 +541,25 @@
 							Confirm
 						</button>
 					{:else}
-						<button
-							class="icon-btn"
-							type="button"
-							aria-label="Rename"
-							onclick={() => startRename(f)}
-						>
-							<Pencil size={13} strokeWidth={1.75} />
-						</button>
-						<button
-							class="icon-btn"
-							type="button"
-							aria-label="Duplicate"
-							onclick={() => duplicateFace(f.id)}
-						>
-							<Copy size={13} strokeWidth={1.75} />
-						</button>
-						{#if view.faces.length > 1}
+						{#if !view.locked}
+							<button
+								class="icon-btn"
+								type="button"
+								aria-label="Rename"
+								onclick={() => startRename(f)}
+							>
+								<Pencil size={13} strokeWidth={1.75} />
+							</button>
+							<button
+								class="icon-btn"
+								type="button"
+								aria-label="Duplicate"
+								onclick={() => duplicateFace(f.id)}
+							>
+								<Copy size={13} strokeWidth={1.75} />
+							</button>
+						{/if}
+						{#if view.faces.length > 1 && !view.locked}
 							<button
 								class="icon-btn"
 								type="button"
@@ -568,18 +575,20 @@
 					{/if}
 				</div>
 			{/each}
-			<button
-				class="action add-face"
-				type="button"
-				data-nav
-				data-flyout
-				bind:this={addFaceEl}
-				onclick={() => (addFaceOpen = !addFaceOpen)}
-			>
-				<Plus size={14} strokeWidth={1.75} />
-				<span>Add face</span>
-				<ChevronRight size={13} strokeWidth={2} />
-			</button>
+			{#if !view.locked}
+				<button
+					class="action add-face"
+					type="button"
+					data-nav
+					data-flyout
+					bind:this={addFaceEl}
+					onclick={() => (addFaceOpen = !addFaceOpen)}
+				>
+					<Plus size={14} strokeWidth={1.75} />
+					<span>Add face</span>
+					<ChevronRight size={13} strokeWidth={2} />
+				</button>
+			{/if}
 			<Menu
 				bind:open={addFaceOpen}
 				anchor={addFaceEl}

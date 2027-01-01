@@ -1,7 +1,12 @@
+<script lang="ts" module>
+	import { SvelteSet } from 'svelte/reactivity';
+
+	const unfoldedRows = new SvelteSet<string>();
+</script>
+
 <script lang="ts">
 	import { itemKey } from '#lib/focus.js';
 	import { onMount, untrack } from 'svelte';
-	import { SvelteSet } from 'svelte/reactivity';
 	import {
 		Cat,
 		Check,
@@ -12,7 +17,6 @@
 		Group,
 		Image as ImageIcon,
 		Lightbulb,
-		ListChecks,
 		NotebookPen,
 		Plus,
 		Repeat,
@@ -112,7 +116,6 @@
 	const showNote = $derived(settings.get<boolean>('today.note') ?? true);
 	const showCat = $derived(settings.get<boolean>('today.cat') ?? true);
 	const byProject = $derived(settings.get<boolean>('today.by_project') ?? false);
-	const showSubtasks = $derived(settings.get<boolean>('today.subtasks') ?? false);
 	const showSuggestions = $derived(settings.get<boolean>('today.suggestions') ?? true);
 	let pageEl: HTMLElement | null = $state(null);
 	let pageWidth = $state(0);
@@ -143,28 +146,31 @@
 		const until = isoDay(addDays(clock.today, AHEAD_DAYS));
 		const near = (id: string) =>
 			and(leaf(id, 'on_or_after', from), leaf(id, 'on_or_before', until));
-		const planned = [
-			leaf(TODO_SCHEDULED, 'eq', iso),
-			leaf(TODO_DUE, 'eq', iso),
-			leaf(FINISHED_FIELD.id, 'eq', iso)
-		];
+		const planned = leaf(TODO_SCHEDULED, 'eq', iso);
+		const waiting = [leaf(TODO_DUE, 'eq', iso), leaf(FINISHED_FIELD.id, 'eq', iso)];
 		if (isToday)
-			planned.push(
+			waiting.push(
 				and(
 					leaf(TODO_REPEAT, 'is_not_empty'),
 					leaf(TODO_DONE, 'eq', false),
-					or(leaf(TODO_SCHEDULED, 'before', iso), leaf(TODO_DUE, 'before', iso))
+					leaf(TODO_DUE, 'before', iso)
 				)
 			);
-		if (!isToday || !showSuggestions) return and(isTodo, mine, or(...planned));
+		if (!isToday || !showSuggestions) return and(isTodo, or(planned, and(mine, or(...waiting))));
 		return and(
 			isTodo,
-			mine,
 			or(
-				...planned,
+				planned,
+				and(leaf(TODO_DONE, 'eq', false), near(TODO_SCHEDULED)),
 				and(
-					leaf(TODO_DONE, 'eq', false),
-					or(near(TODO_DUE), near(TODO_SCHEDULED), leaf(createdId, 'on_or_after', from))
+					mine,
+					or(
+						...waiting,
+						and(
+							leaf(TODO_DONE, 'eq', false),
+							or(near(TODO_DUE), leaf(createdId, 'on_or_after', from))
+						)
+					)
 				)
 			)
 		);
@@ -219,7 +225,6 @@
 		)
 	);
 
-	const flipped = new SvelteSet<string>();
 	const groups = $derived.by(() => {
 		if (!byProject) return [todos];
 		const of = new Map<string, MemberRow[]>();
@@ -235,7 +240,6 @@
 	const suggestions = $derived(
 		(isToday && showSuggestions ? rows.rows : [])
 			.filter((r) => !todos.includes(r) && !isDone(r) && !(dayOf(r, scheduled) > iso))
-			.filter((r) => cloudStatus.canEdit(r.source_id, r.rel_path, r.id))
 			.map((row) => ({ row, rank: rank(row) }))
 			.sort((a, b) => a.rank - b.rank)
 			.slice(0, MAX_SUGGESTIONS)
@@ -329,12 +333,7 @@
 		findView.state.search = query;
 		await finder.load(true);
 		if (finder.error) throw new Error(finder.error);
-		const found = finder.rows.filter(
-			(r) =>
-				dayOf(r, scheduled) !== iso &&
-				dayOf(r, due) !== iso &&
-				cloudStatus.canEdit(r.source_id, r.rel_path, r.id)
-		);
+		const found = finder.rows.filter((r) => dayOf(r, scheduled) !== iso && dayOf(r, due) !== iso);
 		if (!query)
 			found.sort((a, b) => sooner(a).localeCompare(sooner(b)) || b.created_at - a.created_at);
 		const items = found.map((row): PickItem => {
@@ -470,7 +469,6 @@
 	const optionItems = $derived<MenuEntry[]>([
 		{ value: 'note', label: 'Daily note', icon: NotebookPen },
 		{ value: 'suggestions', label: 'Suggestions', icon: Lightbulb },
-		{ value: 'subtasks', label: 'Subtasks', icon: ListChecks },
 		{ value: 'by_project', label: 'Group by project', icon: Group },
 		...(narrow || !showNote ? [] : [{ value: 'cat', label: 'Cat', icon: Cat }]),
 		{ kind: 'divider' },
@@ -485,7 +483,6 @@
 	const optionsOn = $derived([
 		...(showNote ? ['note'] : []),
 		...(showSuggestions ? ['suggestions'] : []),
-		...(showSubtasks ? ['subtasks'] : []),
 		...(byProject ? ['by_project'] : []),
 		...(showCat ? ['cat'] : [])
 	]);
@@ -502,7 +499,6 @@
 			else folderOpen = true;
 			return;
 		}
-		if (value === 'subtasks') flipped.clear();
 		settings
 			.set(`today.${value}`, !optionsOn.includes(value))
 			.catch((e) => reportError(e, "That couldn't be saved."));
@@ -592,7 +588,7 @@
 							{@const checked = isDone(row)}
 							{@const place = places.of(row)}
 							{@const subtasks = valueFor(subtaskField, row)}
-							{@const unfolded = !!subtasks && showSubtasks !== flipped.has(row.id)}
+							{@const unfolded = !!subtasks && unfoldedRows.has(row.id)}
 							<div
 								class="row"
 								class:done={checked}
@@ -616,6 +612,7 @@
 									role="checkbox"
 									aria-checked={checked}
 									aria-label="Done"
+									disabled={!rows.canEdit(row)}
 									onclick={() => rows.toggle(row, done)}
 								>
 									<span class="box"><Check size={12} strokeWidth={3} /></span>
@@ -639,7 +636,9 @@
 										aria-expanded={unfolded}
 										title={unfolded ? 'Hide subtasks' : 'Show subtasks'}
 										onclick={() =>
-											flipped.has(row.id) ? flipped.delete(row.id) : flipped.add(row.id)}
+											unfoldedRows.has(row.id)
+												? unfoldedRows.delete(row.id)
+												: unfoldedRows.add(row.id)}
 									>
 										{subtasks}
 									</button>
@@ -651,6 +650,7 @@
 										tabindex="-1"
 										title={repeatLabel(rawStatefulValue(row, repeat))}
 										aria-label="Repeats: {repeatLabel(rawStatefulValue(row, repeat))}"
+										disabled={!rows.canEdit(row)}
 										onclick={(e) => editors?.edit(row, repeat, e.currentTarget)}
 									>
 										<Repeat size={14} strokeWidth={1.75} />
@@ -1076,7 +1076,7 @@
 		color: transparent;
 	}
 
-	.check:hover .box {
+	.check:enabled:hover .box {
 		border-color: var(--color-accent);
 	}
 

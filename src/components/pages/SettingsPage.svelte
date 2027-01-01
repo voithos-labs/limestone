@@ -1261,6 +1261,16 @@
 		return def.installedFonts ? fontName(String(value)) : String(value);
 	}
 
+	const NOTIFY_OPTIONS = [
+		{ value: 'email', label: 'Email and app' },
+		{ value: 'app', label: 'App only' },
+		{ value: 'off', label: 'Off' }
+	];
+	const NOTIFY_DEFS: SettingDef[] = [
+		{ key: 'notifications.assigned', label: 'Assigned to me' },
+		{ key: 'notifications.shared', label: 'Shared with me' }
+	].map((d) => ({ ...d, type: 'string', control: 'select', options: NOTIFY_OPTIONS }));
+
 	let selectMenuOpen = $state(false);
 	let selectAnchor: HTMLElement | null = $state(null);
 	let openSelectDef: SettingDef | null = $state(null);
@@ -2266,6 +2276,39 @@
 									{/each}
 								</section>
 								{#if status.confirmed}
+									<section>
+										<h2 class="label">Notifications</h2>
+										{#each NOTIFY_DEFS as def (def.key)}
+											<div class="line">
+												<span class="line-text">{def.label}</span>
+												<span class="aside">
+													<button
+														class="chip-select"
+														type="button"
+														aria-label={def.label}
+														onclick={(e) => openSelect(def, e)}
+													>
+														<span class="chip-select-value">{selectLabel(def)}</span>
+														<ChevronDown size={13} strokeWidth={2} />
+													</button>
+												</span>
+											</div>
+										{/each}
+										<div class="line">
+											<span class="line-text">Toasts on this device</span>
+											<span class="aside">
+												<Toggle
+													bind:checked={
+														() => settings.get<boolean>('general.notification_toasts') ?? true,
+														(v) => settings.set('general.notification_toasts', v)
+													}
+												/>
+											</span>
+										</div>
+										<p class="fine">
+											Shares are emailed right away, assignments after 10 minutes unread.
+										</p>
+									</section>
 									<section>
 										<h2 class="label">Settings</h2>
 										<div class="line">

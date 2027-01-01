@@ -55,6 +55,7 @@
 	import CellEditor from './editors/CellEditor.svelte';
 	import CellValue from './CellValue.svelte';
 	import Menu from '../ui/Menu.svelte';
+	import ScrollThumb from '../ui/ScrollThumb.svelte';
 
 	let {
 		draftKey,
@@ -181,6 +182,7 @@
 	let alive = true;
 	let preset: [ViewField, unknown] | null = null;
 	const importing = new Set<Promise<unknown>>();
+	let textEl: HTMLElement | null = $state(null);
 	let composerEl: HTMLElement | null = $state(null);
 	let instance: EditorInstance | undefined = $state();
 	let projectEl: HTMLElement | null = $state(null);
@@ -628,23 +630,26 @@
 				transition:slide={{ duration: OPEN_MS }}
 			/>
 		{/if}
-		<div class="text" role="presentation" onclick={onBodyClick}>
-			<Editor
-				bind:this={instance}
-				source={kept.body}
-				presentationMode="live"
-				scrollMode="host"
-				theme={currentThemeType()}
-				blockDragHandles={false}
-				searchBar={false}
-				placeholder={todo === null ? 'Take a note…' : open ? 'Add details…' : 'Add a todo…'}
-				{plugins}
-				syntax={EDITOR_SYNTAX}
-				{resolveImageUrl}
-				{onPasteImage}
-				{onLinkActivate}
-				onError={logPluginError}
-			/>
+		<div class="body">
+			<div class="text" role="presentation" bind:this={textEl} onclick={onBodyClick}>
+				<Editor
+					bind:this={instance}
+					source={kept.body}
+					presentationMode="live"
+					scrollMode="host"
+					theme={currentThemeType()}
+					blockDragHandles={false}
+					searchBar={false}
+					placeholder={todo === null ? 'Take a note…' : open ? 'Add details…' : 'Add a todo…'}
+					{plugins}
+					syntax={EDITOR_SYNTAX}
+					{resolveImageUrl}
+					{onPasteImage}
+					{onLinkActivate}
+					onError={logPluginError}
+				/>
+			</div>
+			{#if open}<ScrollThumb scroller={textEl} top={8} />{/if}
 		</div>
 		{#if open}
 			<div
@@ -808,10 +813,13 @@
 		border: none;
 		border-radius: calc(var(--box) / 2);
 		outline: none;
-		background: var(--chip-bg-hover);
+		background: linear-gradient(var(--chip-bg-hover), var(--chip-bg-hover)) transparent;
 		font-family: var(--font-ui);
 		font-size: 15px;
 		color: var(--color-text-primary);
+		transition:
+			background-color 160ms ease,
+			box-shadow 160ms ease;
 	}
 
 	.finder::placeholder {
@@ -829,25 +837,24 @@
 		padding: 0;
 		border: none;
 		border-radius: 999px;
-		background: var(--box-bg);
+		--tint: var(--box-bg);
+		background: linear-gradient(var(--tint), var(--tint)) transparent;
 		color: var(--color-ui-dulled);
 		cursor: pointer;
+		transition:
+			background-color 160ms ease,
+			box-shadow 160ms ease;
 	}
 
 	.find-btn:hover {
-		background: var(--chip-bg-hover);
+		--tint: var(--chip-bg-hover);
 		color: var(--color-text-primary);
 	}
 
 	.covered .finder,
 	.covered .find-btn {
-		background: linear-gradient(var(--box-bg), var(--box-bg)) var(--color-surface);
+		background-color: var(--color-surface);
 		box-shadow: var(--menu-shadow);
-	}
-
-	.covered .finder,
-	.covered .find-btn:hover {
-		background: linear-gradient(var(--chip-bg-hover), var(--chip-bg-hover)) var(--color-surface);
 	}
 
 	.note-bar.searching .find-btn {
@@ -859,16 +866,19 @@
 		position: relative;
 		width: calc(100% - var(--find));
 		border-radius: calc(var(--box) / 2);
-		background: var(--box-bg);
+		--tint: var(--box-bg);
+		background: linear-gradient(var(--tint), var(--tint)) transparent;
 		cursor: text;
 		transition:
-			background-color 140ms ease,
+			--tint 140ms ease,
+			background-color 160ms ease,
+			box-shadow 160ms ease,
 			border-radius 130ms cubic-bezier(0.33, 1, 0.68, 1);
 	}
 
 	.composer:hover,
 	.composer.open {
-		background: var(--chip-bg-hover);
+		--tint: var(--chip-bg-hover);
 	}
 
 	.composer.open {
@@ -876,13 +886,8 @@
 	}
 
 	.covered .composer {
-		background: linear-gradient(var(--box-bg), var(--box-bg)) var(--color-surface);
+		background-color: var(--color-surface);
 		box-shadow: var(--menu-shadow);
-	}
-
-	.covered .composer:hover,
-	.covered .composer.open {
-		background: linear-gradient(var(--chip-bg-hover), var(--chip-bg-hover)) var(--color-surface);
 	}
 
 	.title {
@@ -915,6 +920,10 @@
 		transition:
 			min-height 130ms cubic-bezier(0.33, 1, 0.68, 1),
 			padding-top 130ms cubic-bezier(0.33, 1, 0.68, 1);
+	}
+
+	.body {
+		position: relative;
 	}
 
 	.composer.open .text {
@@ -1052,13 +1061,13 @@
 
 	.float .composer.open {
 		z-index: 1;
-		background: linear-gradient(var(--chip-bg-hover), var(--chip-bg-hover)) var(--color-surface);
+		background-color: var(--color-surface);
 		box-shadow: var(--menu-shadow);
 	}
 
 	.float .composer.open .text {
 		max-height: 50vh;
 		overflow-y: auto;
-		scrollbar-width: thin;
+		scrollbar-width: none;
 	}
 </style>

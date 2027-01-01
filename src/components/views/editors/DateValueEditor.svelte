@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { returnFocus } from '#lib/focus.js';
+	import { besideMenu } from '#lib/util/flyout.js';
 	import { untrack } from 'svelte';
 	import { ChevronLeft, ChevronRight, Clock, Repeat, X } from '@lucide/svelte';
 	import { repeatLabel } from '#lib/views/repeat.js';
@@ -507,6 +508,11 @@
 		if (!anchor?.isConnected || !popEl) return;
 		const a = anchor.getBoundingClientRect();
 		const m = popEl.getBoundingClientRect();
+		const fly = besideMenu(anchor, m);
+		if (fly) {
+			pos = fly;
+			return;
+		}
 		const margin = 4;
 		const pad = 8;
 		// Prefer below the anchor; flip above if it would overflow the bottom

@@ -35,11 +35,10 @@ export function dragCitation(e: DragEvent, title: string): void {
 /** Copies the embed and says so, offering the plain link instead. */
 export async function copyCitation(title: string): Promise<void> {
 	await navigator.clipboard.writeText(citationEmbed(title));
-	toasts.push('Citation copied: paste into any note to embed the quote and annotation.', {
+	toasts.push('Citation copied', {
 		variant: 'info',
 		timeout: 6000,
-		code: citationEmbed(title),
-		action: { label: 'Copy as link instead', run: () => void copyLink(title) }
+		action: { label: 'Copy link', run: () => void copyLink(title) }
 	});
 }
 
@@ -80,11 +79,7 @@ export function parseExcerpt(inner: string): Excerpt | null {
 export async function copyExcerpt(e: Excerpt): Promise<void> {
 	const embed = excerptEmbed(e);
 	await navigator.clipboard.writeText(embed);
-	toasts.push('Citation copied: paste into any note.', {
-		variant: 'info',
-		timeout: 6000,
-		code: embed
-	});
+	toasts.push('Citation copied', { variant: 'info' });
 }
 
 /* ------------------------ Opening at an annotation ------------------------ */

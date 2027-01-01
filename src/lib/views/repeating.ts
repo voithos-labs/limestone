@@ -1,7 +1,9 @@
 import MarkdownHandle from '#lib/models/MarkdownHandle.js';
 import type View from '#lib/models/View.svelte.js';
 import type { BulkResult, MemberRow, ViewField } from '#lib/models/View.svelte.js';
-import { TODO_DUE, TODO_SCHEDULED } from '#lib/models/View.svelte.js';
+import { invoke } from '@tauri-apps/api/core';
+import { select } from '#lib/services/db.js';
+import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 import { flushAll } from '#lib/services/platform.js';
 import {
 	DUE_FIELD,
@@ -11,18 +13,10 @@ import {
 	finishedToday,
 	rawStatefulValue,
 	repeatDay,
-	repeatOf,
-	todoDay
+	repeatOf
 } from '#lib/views/fieldValue.js';
 import { isoDay } from '#lib/views/journalDays.svelte.js';
-import {
-	clearBoxes,
-	dayGap,
-	latestDay,
-	nextDay,
-	parseRepeat,
-	shiftDay
-} from '#lib/views/repeat.js';
+import { clearBoxes, latestDay, nextDay, parseRepeat, shiftDay } from '#lib/views/repeat.js';
 
 export type Write = { field: ViewField; value: unknown };
 
@@ -41,17 +35,8 @@ const today = () => isoDay(new Date());
 
 function dateWrites(row: MemberRow, day: string): Write[] {
 	const anchor = repeatDay(row);
-	if (!anchor) return [{ field: SCHEDULED_FIELD, value: day }];
-	const gap = dayGap(anchor, day);
-	return [
-		{ id: TODO_SCHEDULED, field: SCHEDULED_FIELD },
-		{ id: TODO_DUE, field: DUE_FIELD }
-	]
-		.filter(({ id }) => todoDay(row, id))
-		.map(({ id, field }) => ({
-			field,
-			value: shiftDay(todoDay(row, id), gap) + String(rawStatefulValue(row, field)).slice(10)
-		}));
+	const time = anchor ? String(rawStatefulValue(row, DUE_FIELD)).slice(10) : '';
+	return [{ field: DUE_FIELD, value: day + time }];
 }
 
 function turnTo(row: MemberRow, writes: Write[], clears: boolean): Turn {
@@ -64,12 +49,8 @@ function turnTo(row: MemberRow, writes: Write[], clears: boolean): Turn {
 export function repeatStart(row: MemberRow, value: unknown): Write | null {
 	const r = parseRepeat(value);
 	if (!r || repeatDay(row)) return null;
-	return { field: SCHEDULED_FIELD, value: nextDay(r, today(), shiftDay(today(), -1)) };
-}
-
-export function skipDay(row: MemberRow): string | null {
-	const r = repeatOf(row);
-	return r ? nextDay(r, repeatDay(row) || today(), today()) : null;
+	const planned = rawStatefulValue(row, SCHEDULED_FIELD);
+	return { field: DUE_FIELD, value: planned || nextDay(r, today(), shiftDay(today(), -1)) };
 }
 
 export function planTurn(row: MemberRow, done: boolean): Turn | null {
@@ -79,7 +60,9 @@ export function planTurn(row: MemberRow, done: boolean): Turn | null {
 	const anchor = repeatDay(row) || now;
 	if (done) {
 		const day = nextDay(r, anchor, anchor > now ? anchor : now);
-		return turnTo(row, [...dateWrites(row, day), { field: FINISHED_FIELD, value: now }], true);
+		const to: Write[] = [...dateWrites(row, day), { field: FINISHED_FIELD, value: now }];
+		if (rawStatefulValue(row, SCHEDULED_FIELD)) to.push({ field: SCHEDULED_FIELD, value: null });
+		return turnTo(row, to, true);
 	}
 	if (!finishedToday(row)) return null;
 	const last = turns.get(row.id);
@@ -133,4 +116,25 @@ export async function runTurn(view: View, turn: Turn): Promise<BulkResult | null
 		turns.set(turn.row.id, turn);
 	else turns.delete(turn.row.id);
 	return null;
+}
+
+export async function settleRepeats(): Promise<void> {
+	const at = (name: string) => `json_extract(properties, '$.views.todo.${name}')`;
+	const rows = await select<Pick<MemberRow, 'id' | 'source_id' | 'rel_path'> & { day: string }>(
+		`SELECT id, source_id, rel_path, ${at('scheduled')} AS day FROM documents
+		 WHERE deleted_at IS NULL AND ${at('repeat')} IS NOT NULL
+		   AND ${at('due')} IS NULL AND ${at('scheduled')} IS NOT NULL`
+	);
+	for (const { id, source_id: sourceId, rel_path, day } of rows) {
+		if (!cloudStatus.canEdit(sourceId, rel_path, id)) continue;
+		const write = (fieldName: string, value: string | null) =>
+			invoke<BulkResult>('bulk_set_view_field', {
+				sourceId,
+				viewSlug: 'todo',
+				fieldName,
+				value,
+				docIds: [id]
+			});
+		if ((await write('due', day)).failed === 0) await write('scheduled', null);
+	}
 }

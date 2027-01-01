@@ -92,6 +92,10 @@
 		return path === '' || cloudStatus.shareRoot(folderIdSource(id), path);
 	}
 
+	function canChange(id: string): boolean {
+		return !isRoot(id) && cloudStatus.canChangeFolder(folderIdSource(id), folderIdPath(id));
+	}
+
 	function sharingOf(f: F) {
 		const sourceId = folderIdSource(f.id);
 		const inside = within?.startsWith('folder:') && folderIdSource(within) === sourceId;
@@ -118,7 +122,7 @@
 			return;
 		if (document.querySelector('.menu, .pop, .overlay, .ctx-menu, [role="dialog"]')) return;
 		const f = folders.find((o) => o.id === selected);
-		if (!f || isRoot(f.id)) return;
+		if (!f || !canChange(f.id)) return;
 		e.preventDefault();
 		if (e.key === 'F2') startRename(f);
 		else void askDeleteFolder(f.id, f.slug, () => deleteFolder(f));
@@ -263,6 +267,8 @@
 	function entries(f: F): CtxEntry[] {
 		if (isRoot(f.id)) return [];
 		const isProject = projects.has(f.id);
+		const editable = canChange(f.id);
+		const adopt = cloudStatus.canPlace(folderIdSource(f.id), folderIdPath(f.id)) && onMakeProject;
 		return [
 			{ label: 'Open', icon: ChevronRight, action: () => onOpen(f) },
 			...(onOpenNewTab
@@ -275,8 +281,8 @@
 					]
 				: []),
 			{ divider: true },
-			{ label: 'Rename', icon: Pencil, action: () => startRename(f) },
-			...(owner
+			...(editable ? [{ label: 'Rename', icon: Pencil, action: () => startRename(f) }] : []),
+			...(owner && editable
 				? [
 						{
 							label: 'Move to…',
@@ -292,8 +298,8 @@
 			...(owner && appSettings?.get('today.folder') !== f.id
 				? [{ label: 'Use for Today', icon: Sun, action: () => void useForToday(f.id) }]
 				: []),
-			{ divider: true },
-			...(isProject
+			...(editable || (adopt && !isProject) ? [{ divider: true as const }] : []),
+			...(isProject && editable
 				? [
 						{
 							label: 'Remove project',
@@ -307,18 +313,22 @@
 						},
 						{ divider: true as const }
 					]
-				: onMakeProject
+				: adopt && !isProject
 					? [
-							{ label: 'Turn into project', icon: Bookmark, action: () => onMakeProject(f) },
-							{ divider: true as const }
+							{ label: 'Turn into project', icon: Bookmark, action: () => adopt(f) },
+							...(editable ? [{ divider: true as const }] : [])
 						]
 					: []),
-			{
-				label: 'Delete folder',
-				icon: Trash2,
-				danger: true,
-				action: () => void askDeleteFolder(f.id, f.slug, () => deleteFolder(f))
-			}
+			...(editable
+				? [
+						{
+							label: 'Delete folder',
+							icon: Trash2,
+							danger: true,
+							action: () => void askDeleteFolder(f.id, f.slug, () => deleteFolder(f))
+						}
+					]
+				: [])
 		];
 	}
 
@@ -362,7 +372,7 @@
 			class:selected={selected === f.id}
 			role="button"
 			tabindex="-1"
-			draggable={!root && renamingId !== f.id}
+			draggable={canChange(f.id) && renamingId !== f.id}
 			use:ctxMenu={() => entries(f)}
 			ondragstart={(e) => startMove(e, { kind: 'folder', id: f.id })}
 			ondragend={endMove}

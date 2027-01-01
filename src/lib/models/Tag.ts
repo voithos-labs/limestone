@@ -154,7 +154,8 @@ class Tag {
 		);
 		if (n > 0) {
 			toasts.push(
-				`${mark('tag', tag.slug)} stays on ${n} ${n === 1 ? 'note' : 'notes'} shared with you.`
+				`${mark('tag', tag.slug)} stays on ${n} ${n === 1 ? 'note' : 'notes'} shared with you.`,
+				{ variant: 'info' }
 			);
 		}
 	}

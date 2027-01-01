@@ -62,6 +62,7 @@
 	import { tick, untrack } from 'svelte';
 	import { ctxMenu } from '#lib/overlays.svelte.js';
 	import { canMoveInto, isMove, moveInto, movingNow, readMove } from '#lib/views/move.svelte.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import { nameGuard, type NameKind } from '#lib/util/paths.js';
 	import NoteBar from './NoteBar.svelte';
 	import type { FilterNode } from '#lib/models/View.svelte.js';
@@ -377,7 +378,7 @@
 
 	const canManage = $derived(!view.temporary && !!view.unit);
 	const hasOptions = $derived(
-		!!activeFace && (settings.length > 0 || canManage || arrangesFields(activeFace))
+		!!activeFace && !view.locked && (settings.length > 0 || canManage || arrangesFields(activeFace))
 	);
 
 	// ── Filters popover: view filters and the active face's subfilters ─────────
@@ -579,6 +580,10 @@
 		);
 	}
 
+	const titleFixed = $derived(
+		!!view.unit?.startsWith('folder:') &&
+			!cloudStatus.canChangeFolder(folderIdSource(view.unit), folderIdPath(view.unit))
+	);
 	const slugEmpty = $derived(!sanitizeName(slugDraft));
 	const slugTrouble = $derived(
 		slugDraft.trim() === view.slug ? null : titleProblem(sanitizeName(slugDraft))
@@ -713,7 +718,8 @@
 			<button
 				class="view-emoji"
 				bind:this={emojiAnchor}
-				title="Set an emoji"
+				title={view.locked ? undefined : 'Set an emoji'}
+				disabled={view.locked}
 				onclick={() => (emojiOpen = !emojiOpen)}
 			>
 				{#if view.emoji}{view.emoji}{:else}<Globe size={16} strokeWidth={1.75} />{/if}
@@ -770,6 +776,7 @@
 				title={slugTrouble ?? undefined}
 				bind:this={titleEl}
 				bind:value={slugDraft}
+				readonly={titleFixed}
 				use:nameGuard={titleKind}
 				onblur={commitSlug}
 				onkeydown={slugKey}
@@ -1299,7 +1306,10 @@
 		height: 44px;
 		padding: 0 7px;
 		border-radius: 999px;
-		background: var(--box-bg);
+		background: linear-gradient(var(--box-bg), var(--box-bg)) transparent;
+		transition:
+			background-color 160ms ease,
+			box-shadow 160ms ease;
 	}
 
 	:global(:root[data-theme-type='light']) .layout-pill {
@@ -1307,7 +1317,7 @@
 	}
 
 	.layout-pill.solid {
-		background: linear-gradient(var(--box-bg), var(--box-bg)) var(--color-surface);
+		background-color: var(--color-surface);
 		box-shadow: var(--menu-shadow);
 	}
 
@@ -1338,10 +1348,27 @@
 		height: 44px;
 		padding: 0 18px;
 		font-size: 15px;
+		--tint: var(--chip-bg);
+		background: linear-gradient(var(--tint), var(--tint)) transparent;
+		transition:
+			--tint 120ms ease,
+			background-color 160ms ease,
+			color 120ms ease,
+			box-shadow 160ms ease;
 	}
 
-	.one-search.covered .search-chip {
-		background: linear-gradient(var(--chip-bg), var(--chip-bg)) var(--color-surface);
+	.one-search .search-chip:hover,
+	.one-search .search-chip:focus-within,
+	.one-search .search-chip:has(.search-input:not(:placeholder-shown)) {
+		--tint: var(--chip-bg-hover);
+		background: linear-gradient(var(--tint), var(--tint)) transparent;
+	}
+
+	.one-search.covered .search-chip,
+	.one-search.covered .search-chip:hover,
+	.one-search.covered .search-chip:focus-within,
+	.one-search.covered .search-chip:has(.search-input:not(:placeholder-shown)) {
+		background-color: var(--color-surface);
 		box-shadow: var(--menu-shadow);
 	}
 
@@ -1536,7 +1563,11 @@
 		align-self: center;
 	}
 
-	.view-emoji:hover {
+	.view-emoji:disabled {
+		cursor: default;
+	}
+
+	.view-emoji:enabled:hover {
 		background: var(--chip-bg);
 	}
 
@@ -1544,7 +1575,7 @@
 		color: var(--color-ui-dulled);
 	}
 
-	.view-emoji:hover :global(svg) {
+	.view-emoji:enabled:hover :global(svg) {
 		color: var(--color-ui-muted);
 	}
 

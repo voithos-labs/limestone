@@ -1,49 +1,63 @@
 <script lang="ts">
 	import { byKeyboard, returnFocus, typing } from '#lib/focus.js';
 	import { contextMenu, isCtxItem, type CtxEntry, type CtxItem } from '#lib/overlays.svelte.js';
-	import { onMount, tick } from 'svelte';
+	import { besideMenu } from '#lib/util/flyout.js';
+	import { flushSync, onMount, tick } from 'svelte';
 	import { Check, ChevronRight } from '@lucide/svelte';
 
 	let menuEl: HTMLDivElement | null = $state(null);
 	let pos: { top: number; left: number } | null = $state(null);
 
-	// one flyout at a time, opened by hovering an item with children; it hangs off that
-	// item's right edge and falls back to the left when the viewport is short
-	let flyFor: number | null = $state(null);
-	let flyEl: HTMLDivElement | null = $state(null);
-	let flyPos: { top: number; left: number } | null = $state(null);
-	const flyItems = $derived.by((): CtxEntry[] => {
-		const e = flyFor === null ? undefined : contextMenu.items[flyFor];
-		return e && isCtxItem(e) ? (e.children ?? []) : [];
+	const SWITCH_MS = 120;
+	let trail: { key: string; row: HTMLElement }[] = $state.raw([]);
+	let flyEls: (HTMLDivElement | null)[] = $state([]);
+	let panelEl: HTMLDivElement | null = $state(null);
+	let switching = 0;
+	let typed = false;
+
+	const keyOf = (e: CtxItem) => e.id ?? e.label;
+	const chain = $derived.by(() => {
+		const levels: CtxEntry[][] = [];
+		let items = contextMenu.items;
+		for (const step of trail) {
+			const e = items.filter(isCtxItem).find((e) => keyOf(e) === step.key);
+			if (e?.panel) return { levels, panel: { ...e.panel, row: step.row } };
+			if (!e?.children?.length) break;
+			levels.push((items = e.children));
+		}
+		return { levels, panel: null };
 	});
 
 	$effect(() => {
-		if (!contextMenu.open) flyFor = null;
+		if (!contextMenu.open) (stay(), (trail = []));
 	});
 
-	function openFly(i: number, el: HTMLElement) {
-		const entry = contextMenu.items[i];
-		if (!entry || !isCtxItem(entry) || !entry.children) {
-			flyFor = null;
-			return;
-		}
-		flyFor = i;
-		const r = el.getBoundingClientRect();
-		flyPos = { top: r.top - 4, left: r.right + 2 };
+	function stay() {
+		clearTimeout(switching);
 	}
 
-	$effect(() => {
-		if (flyFor === null || !flyEl || !flyPos) return;
-		const m = flyEl.getBoundingClientRect();
-		let { top, left } = flyPos;
-		// a flyout flips to the parent menu's other side, never overlapping it
-		if (left + m.width > window.innerWidth - 8) {
-			const anchor = menuEl?.getBoundingClientRect();
-			left = Math.max(8, (anchor?.left ?? left) - m.width - 2);
+	function openFly(depth: number, entry: CtxItem, row: HTMLElement) {
+		stay();
+		const key = keyOf(entry);
+		if (trail[depth]?.key === key) {
+			if (trail.length > depth + 1) trail = trail.slice(0, depth + 1);
+			return;
 		}
-		top = Math.max(8, Math.min(top, window.innerHeight - 8 - m.height));
-		if (top !== flyPos.top || left !== flyPos.left) flyPos = { top, left };
-	});
+		typed = false;
+		trail = [...trail.slice(0, depth), ...(entry.children || entry.panel ? [{ key, row }] : [])];
+	}
+
+	function onEnter(depth: number, entry: CtxItem, row: HTMLElement) {
+		stay();
+		if (typed && panelEl) return;
+		if (trail.length <= depth) openFly(depth, entry, row);
+		else switching = window.setTimeout(() => openFly(depth, entry, row), SWITCH_MS);
+	}
+
+	function beside(node: HTMLElement, row: HTMLElement) {
+		const at = besideMenu(row, node.getBoundingClientRect());
+		if (at) Object.assign(node.style, { top: `${at.top}px`, left: `${at.left}px` });
+	}
 
 	// Menus flip rather than slide: against the right edge the menu opens leftwards from the
 	// pointer, against the bottom it opens upwards, as every desktop menu does
@@ -80,7 +94,7 @@
 	});
 
 	function select(item: CtxItem) {
-		if (item.disabled || item.children) return;
+		if (item.disabled) return;
 		if (!item.keepOpen) contextMenu.close();
 		item.action?.();
 	}
@@ -88,8 +102,14 @@
 	function onPointerDown(e: PointerEvent) {
 		if (!contextMenu.open) return;
 		const t = e.target as Node;
-		if (menuEl?.contains(t) || flyEl?.contains(t)) return;
-		contextMenu.close();
+		if (panelEl?.contains(t)) return;
+		if ([menuEl, ...flyEls].some((el) => el?.contains(t))) {
+			if (panelEl && !typed && !trail.at(-1)?.row.contains(t))
+				flushSync(() => (trail = trail.slice(0, -1)));
+			return;
+		}
+		if (panelEl) setTimeout(() => contextMenu.close());
+		else contextMenu.close();
 	}
 
 	$effect(() => {
@@ -97,15 +117,15 @@
 		(byKeyboard() ? stops(menuEl)[0] : menuEl)?.focus({ preventScroll: true });
 	});
 
-	function stops(root: HTMLElement | null): HTMLElement[] {
+	function stops(root: HTMLElement | null | undefined): HTMLElement[] {
 		return Array.from(
 			root?.querySelectorAll<HTMLElement>('.ctx-item:not(:disabled), .swatch') ?? []
 		);
 	}
 
-	async function enterFly() {
+	async function enterFly(depth: number) {
 		await tick();
-		stops(flyEl)[0]?.focus({ preventScroll: true });
+		stops(flyEls[depth])[0]?.focus({ preventScroll: true });
 	}
 
 	function walk(root: HTMLElement | null, from: HTMLElement | null, dir: 1 | -1) {
@@ -120,18 +140,23 @@
 	function onKey(e: KeyboardEvent) {
 		if (!contextMenu.open) return;
 		const a = document.activeElement as HTMLElement | null;
-		const root = flyEl?.contains(a) ? flyEl : menuEl;
+		const roots = [menuEl, ...flyEls.slice(0, chain.levels.length)];
+		const depth = Math.max(
+			0,
+			roots.findIndex((el) => el?.contains(a))
+		);
+		const root = roots[depth];
 		const held = !!root?.contains(a);
 		const from = held ? (a?.closest<HTMLElement>('.ctx-item, .swatch') ?? null) : null;
-		const back = root === flyEl && flyFor !== null ? flyFor : null;
-		const parent = () =>
-			menuEl?.querySelector<HTMLElement>(`[data-i="${back}"]`)?.focus({ preventScroll: true });
+		const at = panelEl?.contains(a) ? trail.length : depth;
+		const back = () => {
+			trail[at - 1]?.row.focus({ preventScroll: true });
+			trail = trail.slice(0, at - 1);
+		};
 
 		if (e.key === 'Escape') {
-			if (back !== null) {
-				parent();
-				flyFor = null;
-			} else contextMenu.close();
+			if (at) back();
+			else contextMenu.close();
 		} else if (!held) return;
 		else if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) walk(root, from, 1);
 		else if (e.key === 'ArrowUp' || e.key === 'Tab') walk(root, from, -1);
@@ -144,16 +169,11 @@
 					: from.previousElementSibling) as HTMLElement | null
 			)?.focus();
 		else if (e.key === 'ArrowRight' && from) {
-			if (from.matches('[aria-haspopup]')) {
-				openFly(Number(from.dataset.i), from);
-				void enterFly();
-			} else from.querySelector<HTMLElement>('.ctx-aux')?.focus();
+			if (from.matches('[aria-haspopup]')) from.click();
+			else from.querySelector<HTMLElement>('.ctx-aux')?.focus();
 		} else if (e.key === 'ArrowLeft' && from) {
 			if (a !== from) from.focus();
-			else if (back !== null) {
-				parent();
-				flyFor = null;
-			}
+			else if (at) back();
 		} else if ((e.key === 'Enter' || e.key === ' ') && a !== from) a?.click();
 		else return;
 		e.preventDefault();
@@ -162,7 +182,7 @@
 
 	function onPointerMove() {
 		const a = document.activeElement;
-		if (a !== menuEl && (menuEl?.contains(a) || flyEl?.contains(a)))
+		if (a !== menuEl && [menuEl, ...flyEls].some((el) => el?.contains(a)))
 			menuEl?.focus({ preventScroll: true });
 	}
 
@@ -195,51 +215,66 @@
 		role="menu"
 		tabindex="-1"
 	>
-		{#each contextMenu.items as entry, i}
-			{@render item(entry, i, false)}
+		{#each contextMenu.items as entry}
+			{@render item(entry, 0)}
 		{/each}
 	</div>
-	{#if flyFor !== null && flyItems.length > 0}
+	{#each chain.levels as items, i (trail[i])}
 		<div
-			class="ctx-menu fly"
+			class="ctx-menu"
 			onpointermove={onPointerMove}
-			bind:this={flyEl}
-			style:top="{flyPos?.top ?? 0}px"
-			style:left="{flyPos?.left ?? 0}px"
+			bind:this={flyEls[i]}
+			use:beside={trail[i].row}
 			role="menu"
 			tabindex="-1"
 		>
-			{#each flyItems as entry, i}
-				{@render item(entry, i, true)}
+			{#each items as entry}
+				{@render item(entry, i + 1)}
 			{/each}
 		</div>
+	{/each}
+	{#if chain.panel}
+		{#key chain.panel.row}
+			<div
+				class="ctx-panel"
+				role="presentation"
+				bind:this={panelEl}
+				onpointerover={stay}
+				oninput={() => (typed = true)}
+				oncontextmenucapture={(e) => {
+					e.preventDefault();
+					e.stopPropagation();
+				}}
+			>
+				{@render chain.panel.draw(chain.panel.row, chain.panel.id)}
+			</div>
+		{/key}
 	{/if}
 {/if}
 
-{#snippet item(entry: CtxEntry, i: number, inFly: boolean)}
+{#snippet item(entry: CtxEntry, depth: number)}
 	{#if isCtxItem(entry)}
+		{@const flies = !!entry.children || !!entry.panel}
+		{@const flown = flies && trail[depth]?.key === keyOf(entry)}
 		{@const Icon = entry.icon}
 		<button
 			class="ctx-item"
 			class:danger={entry.danger}
-			class:open={!inFly && flyFor === i}
+			class:open={flown}
 			type="button"
 			role={entry.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
 			aria-checked={entry.checked}
-			aria-haspopup={entry.children ? 'menu' : undefined}
-			aria-expanded={entry.children ? !inFly && flyFor === i : undefined}
-			data-i={inFly ? undefined : i}
+			aria-haspopup={flies ? 'menu' : undefined}
+			aria-expanded={flies ? flown : undefined}
 			tabindex="-1"
 			disabled={entry.disabled}
 			onclick={(e) => {
-				if (entry.children) {
-					openFly(i, e.currentTarget as HTMLElement);
-					if (e.detail === 0) void enterFly();
+				if (flies) {
+					openFly(depth, entry, e.currentTarget as HTMLElement);
+					if (e.detail === 0) void enterFly(depth);
 				} else select(entry);
 			}}
-			onpointerenter={(e) => {
-				if (!inFly) openFly(i, e.currentTarget as HTMLElement);
-			}}
+			onpointerenter={(e) => onEnter(depth, entry, e.currentTarget as HTMLElement)}
 		>
 			{#if entry.emoji}
 				<span class="ctx-icon ctx-emoji">{entry.emoji}</span>
@@ -251,7 +286,7 @@
 			{:else}
 				<span class="ctx-label">{entry.label}</span>
 			{/if}
-			{#if entry.children}
+			{#if flies}
 				<span class="ctx-more"><ChevronRight size={13} strokeWidth={2} /></span>
 			{:else if entry.checked}
 				<span class="ctx-more"><Check size={13} strokeWidth={2.5} /></span>
@@ -312,6 +347,18 @@
 		font-family: var(--font-ui);
 		font-size: 13px;
 		color: var(--color-text-primary);
+	}
+
+	.ctx-panel {
+		display: contents;
+	}
+
+	.ctx-panel > :global(*) {
+		z-index: 2000;
+	}
+
+	.ctx-panel :global(.more) {
+		display: none;
 	}
 
 	.ctx-item {

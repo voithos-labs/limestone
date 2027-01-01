@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { returnFocus } from '#lib/focus.js';
+	import { besideMenu } from '#lib/util/flyout.js';
 	import { reportError } from '#lib/overlays.svelte.js';
 	import { mark } from '#lib/overlays.svelte.js';
 	import { untrack } from 'svelte';
@@ -195,6 +196,11 @@
 		if (!anchor || !menuEl) return;
 		const a = anchor.getBoundingClientRect();
 		const m = menuEl.getBoundingClientRect();
+		const fly = besideMenu(anchor, m);
+		if (fly) {
+			pos = fly;
+			return;
+		}
 		const margin = 4;
 		let top = a.bottom + margin;
 		let left = a.left;

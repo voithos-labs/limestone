@@ -2,29 +2,37 @@
 	import { TODO_ASSIGNED, TODO_DUE, TODO_REPEAT, TODO_SCHEDULED } from '#lib/models/View.svelte.js';
 	import {
 		ArrowUpRight,
-		CircleDashed,
+		CalendarClock,
 		Columns2,
 		Copy,
 		FolderInput,
-		Repeat,
+		Hash,
 		RotateCcw,
 		SquareArrowOutUpRight,
 		SquareCheck,
 		SquareMinus,
-		UserRound,
 		TextCursorInput,
 		Trash2,
-		Sun
+		Sun,
+		X
 	} from '@lucide/svelte';
 	import type View from '#lib/models/View.svelte.js';
 	import type { MemberRow, ViewField } from '#lib/models/View.svelte.js';
 	import type Tag from '#lib/models/Tag.js';
 	import type { FaceRows, RowTag } from '#lib/views/FaceRows.svelte.js';
 	import { isDerived, isReadOnlyField, isStatusField } from '#lib/models/View.svelte.js';
-	import { contextMenu, mark, reportError, toasts, type CtxEntry } from '#lib/overlays.svelte.js';
-	import { copyToNotes, describeShareError } from '#lib/services/cloud.js';
+	import {
+		contextMenu,
+		mark,
+		reportError,
+		toasts,
+		type CtxEntry,
+		type CtxItem
+	} from '#lib/overlays.svelte.js';
+	import { copyToNotes, describeShareError, leaveShare } from '#lib/services/cloud.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import {
+		SCHEDULED_FIELD,
 		fieldLabel,
 		folderDir,
 		rawStatefulValue,
@@ -36,11 +44,12 @@
 	import { folderId } from '#lib/models/Folder.js';
 	import { moveInto } from '#lib/views/move.svelte.js';
 	import { repeatEntries } from '#lib/views/repeatMenu.svelte.js';
+	import { scheduleEntries } from '#lib/views/scheduleMenu.js';
 	import CellEditor from './CellEditor.svelte';
 	import CellTextEditor from './CellTextEditor.svelte';
 	import TagMenu from './TagMenu.svelte';
 	import MoveDialog from '../../dialogs/MoveDialog.svelte';
-	import { confirmPrompt } from '#lib/views/confirm.svelte.js';
+	import { askLeaveNote, confirmPrompt } from '#lib/views/confirm.svelte.js';
 
 	// The popovers a face needs once, whatever it draws its rows as: the value editor, the tag
 	// menu, and the row menu at the pointer on right-click
@@ -63,8 +72,10 @@
 	const editingValue = $derived(
 		editingRow && editingField ? rawStatefulValue(editingRow, editingField) : null
 	);
+	const setEditOpen = (open: boolean) => (editOpen = open);
 
 	export function edit(row: MemberRow, field: ViewField, anchor: HTMLElement) {
+		if (rows.locked(row, field)) return;
 		if (editOpen && editing?.rowId === row.id && editing?.fieldId === field.id) {
 			editOpen = false;
 			return;
@@ -86,11 +97,16 @@
 		if (tagRowId === row.id) textTags = counts;
 	}
 
-	export function tags(row: MemberRow, anchor: HTMLElement) {
+	function loadTags(row: MemberRow) {
 		tagRowId = row.id;
 		tagDraft = [...(rows.rowTags[row.id] ?? [])];
 		textTags = new Map();
 		void readTextTags(row);
+	}
+
+	export function tags(row: MemberRow, anchor: HTMLElement) {
+		if (!rows.canEdit(row)) return;
+		loadTags(row);
 		tagMenuAnchor = anchor;
 		tagMenuOpen = true;
 	}
@@ -123,9 +139,10 @@
 
 	// ── Row menu ───────────────────────────────────────────────────────────────
 	let menuRowId: string | null = $state(null);
-	let menuEl: HTMLElement | null = null;
-	let pinEl: HTMLElement | null = $state(null);
-	let menuAt = $state({ x: 0, y: 0 });
+	const menuRow = $derived(rows.rows.find((r) => r.id === menuRowId));
+	const closeMenu = (open: boolean) => {
+		if (!open) contextMenu.close();
+	};
 	let confirmDelete = $state(false);
 	$effect(() => {
 		if (!contextMenu.open) {
@@ -135,10 +152,32 @@
 	});
 	const statusField = $derived(view.fields.find((f) => isStatusField(f)));
 	const assigned = $derived(view.fields.find((f) => f.id === TODO_ASSIGNED));
-	const datesRepeat = $derived(
-		editingField?.id === TODO_SCHEDULED || editingField?.id === TODO_DUE
-	);
+	const due = $derived(view.fields.find((f) => f.id === TODO_DUE));
 	const repeat = $derived(view.fields.find((f) => f.id === TODO_REPEAT));
+
+	function setEntry(row: MemberRow, f: ViewField): CtxItem {
+		const base = { id: f.id, label: fieldLabel(f), icon: getFieldIcon(f.type) };
+		if (isStatusField(f))
+			return {
+				...base,
+				children: statusOptions(f).map((o) => ({
+					label: o.value,
+					pill: o.color,
+					checked: o.value === statusOf(row, f),
+					action: () => rows.writeCell(row, f, o.value)
+				}))
+			};
+		if (f.type === 'repeat')
+			return {
+				...base,
+				children: repeatEntries(rawStatefulValue(row, f), repeatDay(row), (v) =>
+					rows.writeCell(row, f, v)
+				)
+			};
+		if (f.type === 'boolean') return { ...base, action: () => rows.toggle(row, f) };
+		if (f.type === 'tags') return { ...base, icon: Hash, panel: { draw: tagPanel, id: f.id } };
+		return { ...base, panel: { draw: fieldPanel, id: f.id } };
+	}
 
 	function rowMenu(rowId: string): CtxEntry[] {
 		const row = rows.rows.find((r) => r.id === rowId);
@@ -146,35 +185,39 @@
 		if (row.deleted_at)
 			return [
 				{ label: 'Open', icon: ArrowUpRight, action: () => onOpen?.(rowId) },
-				{ label: 'Restore', icon: RotateCcw, action: () => rows.restoreRow(rowId) },
-				{ divider: true },
-				{
-					label: 'Delete forever',
-					icon: Trash2,
-					danger: true,
-					action: () =>
-						confirmPrompt.ask({
-							title: `Delete "${row.title}" forever?`,
-							body: "This can't be undone.",
-							run: () => rows.purge(rowId)
-						})
-				}
+				...(rows.canMove(row)
+					? [{ label: 'Restore', icon: RotateCcw, action: () => rows.restoreRow(rowId) }]
+					: []),
+				...(cloudStatus.guest(row.source_id)
+					? []
+					: [
+							{ divider: true as const },
+							{
+								label: 'Delete forever',
+								icon: Trash2,
+								danger: true,
+								action: () =>
+									confirmPrompt.ask({
+										title: `Delete "${row.title}" forever?`,
+										body: "This can't be undone.",
+										run: () => rows.purge(rowId)
+									})
+							}
+						])
 			];
-		const canEdit = cloudStatus.canEdit(row.source_id, row.rel_path, row.id);
+		const canEdit = rows.canEdit(row);
 		const isTodo = rows.tagSlugsFor(rowId).includes('todo');
-		const status = statusField;
-		const current = status ? statusOf(row, status) : '';
-		const anchor = menuEl;
 		const onToday = rows.todayToggle(row);
-		const settable = rows.shown.filter(
-			(f) =>
-				rows.memberOf(row, f) &&
-				!isStatusField(f) &&
-				f.id !== TODO_ASSIGNED &&
-				f.id !== TODO_REPEAT &&
-				!isReadOnlyField(f) &&
-				(f.type === 'tags' || !isDerived(f.type))
-		);
+		const settable = [
+			...(isTodo ? [statusField, due, assigned, repeat] : []),
+			...rows.shown.filter(
+				(f) =>
+					rows.memberOf(row, f) &&
+					f.id !== TODO_SCHEDULED &&
+					!isReadOnlyField(f) &&
+					(f.type === 'tags' || !isDerived(f.type))
+			)
+		].filter((f, i, all): f is ViewField => !!f && all.indexOf(f) === i);
 		return [
 			{ label: 'Open', icon: ArrowUpRight, action: () => onOpen?.(rowId) },
 			{
@@ -190,11 +233,33 @@
 							label: onToday.on ? 'Remove from today' : 'Add to today',
 							icon: Sun,
 							action: onToday.run
+						}
+					]
+				: []),
+			...(isTodo
+				? [
+						{
+							label: 'Schedule',
+							icon: CalendarClock,
+							children: scheduleEntries(
+								rawStatefulValue(row, SCHEDULED_FIELD),
+								{ draw: fieldPanel, id: TODO_SCHEDULED },
+								(v) => rows.writeCell(row, SCHEDULED_FIELD, v)
+							)
 						},
 						{ divider: true as const }
 					]
 				: []),
-			...(canEdit
+			...(canEdit && settable.length
+				? [
+						{
+							label: 'Set property',
+							icon: TextCursorInput,
+							children: settable.map((f) => setEntry(row, f))
+						}
+					]
+				: []),
+			...(rows.canMove(row)
 				? [
 						{
 							label: 'Move to…',
@@ -220,86 +285,70 @@
 						}
 					]
 				: []),
-			...(canEdit && anchor && settable.length
+			...(canEdit
 				? [
-						{
-							label: 'Set property',
-							icon: TextCursorInput,
-							children: settable.map((f) => ({
-								label: fieldLabel(f),
-								icon: getFieldIcon(f.type),
-								action: () => {
-									if (f.type === 'boolean') rows.toggle(row, f);
-									else if (f.type === 'tags') tags(row, anchor);
-									else edit(row, f, anchor);
+						isTodo
+							? {
+									label: 'Remove from #todo',
+									icon: SquareMinus,
+									action: () => rows.setTag(rowId, 'todo', false)
 								}
-							}))
-						}
+							: {
+									label: 'Add to #todo',
+									icon: SquareCheck,
+									action: () => rows.setTag(rowId, 'todo', true)
+								}
 					]
 				: []),
-			...(isTodo && canEdit && assigned && anchor
-				? [
-						{
-							label: 'Assign to…',
-							icon: UserRound,
-							action: () => edit(row, assigned, anchor)
-						}
-					]
-				: []),
-			...(isTodo && canEdit && repeat
-				? [
-						{
-							label: 'Repeat',
-							icon: Repeat,
-							children: repeatEntries(rawStatefulValue(row, repeat), repeatDay(row), (v) =>
-								rows.writeCell(row, repeat, v)
-							)
-						}
-					]
-				: []),
-			...(isTodo && status
-				? [
-						{
-							label: 'Set status',
-							icon: CircleDashed,
-							children: statusOptions(status).map((o) => ({
-								label: o.value,
-								pill: o.color,
-								checked: o.value === current,
-								action: () => rows.writeCell(row, status, o.value)
-							}))
-						}
-					]
-				: []),
-			isTodo
-				? {
-						label: 'Remove from #todo',
-						icon: SquareMinus,
-						action: () => rows.setTag(rowId, 'todo', false)
-					}
-				: {
-						label: 'Add to #todo',
-						icon: SquareCheck,
-						action: () => rows.setTag(rowId, 'todo', true)
-					},
-			{ divider: true },
-			confirmDelete
-				? {
-						label: 'Confirm delete',
-						icon: Trash2,
-						danger: true,
-						action: () => rows.delete(rowId)
-					}
-				: { label: 'Delete', icon: Trash2, keepOpen: true, action: () => (confirmDelete = true) }
+			...removeEntries(row)
 		];
+	}
+
+	function removeEntries(row: MemberRow): CtxEntry[] {
+		if (rows.canMove(row))
+			return [
+				{ divider: true },
+				confirmDelete
+					? {
+							label: 'Confirm delete',
+							icon: Trash2,
+							danger: true,
+							action: () => rows.delete(row.id)
+						}
+					: { label: 'Delete', icon: Trash2, keepOpen: true, action: () => (confirmDelete = true) }
+			];
+		if (!cloudStatus.noteRoot(row.source_id, row.rel_path, row.id)) return [];
+		return [
+			{ divider: true },
+			{
+				label: 'Remove from shared',
+				icon: X,
+				action: () => askLeaveNote(row.source_id, row.title, () => leaveNote(row))
+			}
+		];
+	}
+
+	async function leaveNote(row: MemberRow) {
+		const root = cloudStatus.noteRoot(row.source_id, row.rel_path, row.id);
+		if (!root) return;
+		try {
+			await leaveShare(row.source_id, root);
+			await rows.load(true);
+		} catch (e) {
+			reportError(
+				e,
+				`${mark('note', row.title)} couldn't be removed. ${describeShareError(e)}`,
+				() => leaveNote(row)
+			);
+		}
 	}
 
 	export function menu(e: MouseEvent, rowId: string) {
 		e.preventDefault();
 		e.stopPropagation();
 		menuRowId = rowId;
-		menuAt = { x: e.clientX, y: e.clientY };
-		menuEl = pinEl;
+		const row = rows.rows.find((r) => r.id === rowId);
+		if (row) loadTags(row);
 		contextMenu.show(e.clientX, e.clientY, () => rowMenu(rowId));
 	}
 
@@ -311,7 +360,7 @@
 	async function copyOut(row: MemberRow, folder: string) {
 		try {
 			const copy = await copyToNotes({ id: row.id, source: { id: row.source_id } }, folder);
-			toasts.push(`${mark('note', copy.title)} copied to your notes.`);
+			toasts.push(`${mark('note', copy.title)} copied to your notes.`, { variant: 'info' });
 		} catch (e) {
 			reportError(e, describeShareError(e), () => copyOut(row, folder));
 		}
@@ -331,8 +380,6 @@
 	});
 </script>
 
-<span class="pin" bind:this={pinEl} style:left="{menuAt.x}px" style:top="{menuAt.y}px"></span>
-
 {#if editingField && editingRow}
 	{#if editingField.type === 'text'}
 		<CellTextEditor
@@ -342,35 +389,60 @@
 			onCommit={(v) => editingRow && editingField && rows.writeCell(editingRow, editingField, v)}
 		/>
 	{:else}
-		<CellEditor
-			bind:open={editOpen}
-			anchor={editAnchor}
-			field={editingField}
-			value={editingValue}
-			sourceId={editingRow.source_id}
-			relPath={editingRow.rel_path}
-			docId={editingRow.id}
-			day={repeatDay(editingRow)}
-			repeat={repeat && rawStatefulValue(editingRow, repeat)}
-			onRepeat={datesRepeat && repeat && rows.tagSlugsFor(editingRow.id).includes('todo')
-				? (v) => editingRow && rows.writeCell(editingRow, repeat, v)
-				: undefined}
-			onChange={(v) => editingRow && editingField && rows.writeCell(editingRow, editingField, v)}
-			onRenameOption={(oldV, newV) =>
-				editingField && view.renameOption(editingField, oldV, newV).then(() => rows.load(true))}
-		/>
+		{@render cell(editingRow, editingField, editAnchor, editOpen, setEditOpen)}
 	{/if}
 {/if}
 
-<TagMenu
-	bind:open={tagMenuOpen}
-	anchor={tagMenuAnchor}
-	selectedIds={tagDraft.map((t) => t.id)}
-	inText={textTags}
-	onToggle={toggleTag}
-	onCreate={createTag}
-	onMutated={() => rows.load(true)}
-/>
+{@render tagMenu(tagMenuAnchor, tagMenuOpen, (open) => (tagMenuOpen = open))}
+
+{#snippet cell(
+	row: MemberRow,
+	field: ViewField,
+	anchor: HTMLElement | null,
+	open: boolean,
+	setOpen: (open: boolean) => void
+)}
+	<CellEditor
+		bind:open={() => open, setOpen}
+		{anchor}
+		{field}
+		value={rawStatefulValue(row, field)}
+		sourceId={row.source_id}
+		relPath={row.rel_path}
+		docId={row.id}
+		day={repeatDay(row)}
+		repeat={repeat && rawStatefulValue(row, repeat)}
+		onRepeat={repeat &&
+		(field.id === TODO_SCHEDULED || field.id === TODO_DUE) &&
+		rows.tagSlugsFor(row.id).includes('todo')
+			? (v) => rows.writeCell(row, repeat, v)
+			: undefined}
+		onChange={(v) => rows.writeCell(row, field, v)}
+		onRenameOption={(oldV, newV) =>
+			view.renameOption(field, oldV, newV).then(() => rows.load(true))}
+	/>
+{/snippet}
+
+{#snippet tagMenu(anchor: HTMLElement | null, open: boolean, setOpen: (open: boolean) => void)}
+	<TagMenu
+		bind:open={() => open, setOpen}
+		{anchor}
+		selectedIds={tagDraft.map((t) => t.id)}
+		inText={textTags}
+		onToggle={toggleTag}
+		onCreate={createTag}
+		onMutated={() => rows.load(true)}
+	/>
+{/snippet}
+
+{#snippet fieldPanel(anchor: HTMLElement, id: string)}
+	{@const field = view.fields.find((f) => f.id === id) ?? SCHEDULED_FIELD}
+	{#if menuRow}{@render cell(menuRow, field, anchor, true, closeMenu)}{/if}
+{/snippet}
+
+{#snippet tagPanel(anchor: HTMLElement)}
+	{@render tagMenu(anchor, true, closeMenu)}
+{/snippet}
 
 {#if moving}
 	<MoveDialog
@@ -382,12 +454,3 @@
 		onMove={moveTo}
 	/>
 {/if}
-
-<style>
-	.pin {
-		position: fixed;
-		width: 0;
-		height: 0;
-		pointer-events: none;
-	}
-</style>

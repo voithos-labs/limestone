@@ -58,6 +58,7 @@ import {
 } from '#lib/models/Source.js';
 import { execute, select } from '#lib/services/db.js';
 import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
+import { plan } from '#lib/services/plan.svelte.js';
 import { toasts } from '#lib/overlays.svelte.js';
 import { resolveRelativeDate, wallClockToMs } from '#lib/views/dateFormat.js';
 import { appSettings, foldersHidden } from '#lib/models/Settings.svelte.js';
@@ -563,6 +564,8 @@ function resolveColumn(field: ViewField): string {
 			throw new Error(`tags field has no scalar column; handle separately`);
 		default: {
 			if (isStatusField(field)) return statusColumn(field);
+			if (field.id === TODO_SCHEDULED)
+				return `json_extract(${sqlLit(plan.days)}, '$."' || d.id || '"')`;
 			const value = `json_extract(d.properties, ${propPath(field)})`;
 			if (!field.unit?.startsWith('folder:')) return value;
 			return `CASE WHEN ${unitScopeSql(field.unit)} THEN ${value} END`;
@@ -1475,6 +1478,14 @@ class View {
 		if (folder !== undefined) this.state.folder = folder;
 	}
 
+	get locked(): boolean {
+		const unit = this.unit;
+		return (
+			!!unit?.startsWith('folder:') &&
+			!cloudStatus.canPlace(folderIdSource(unit), folderIdPath(unit))
+		);
+	}
+
 	get builtin(): boolean {
 		return !!this.unit && isBuiltinUnit(this.unit);
 	}
@@ -1720,10 +1731,12 @@ class View {
 		this.saving = true;
 		try {
 			await this.absorb();
-			const json = this.stored();
+			const mine = this.stored();
+			const own = { state: mine.state, pinned: mine.pinned, accessed_at: mine.accessed_at };
+			const json: ViewJSON = this.locked ? { ...JSON.parse(this.fileBase), ...own } : mine;
 			await saveViewJSON(json);
-			this.base = JSON.stringify(json);
-			this.fileBase = this.base;
+			this.base = JSON.stringify(this.locked ? { ...JSON.parse(this.base), ...own } : json);
+			this.fileBase = JSON.stringify(json);
 		} finally {
 			this.saving = false;
 		}
@@ -1931,6 +1944,10 @@ class View {
 		value: unknown,
 		docIds: string[]
 	): Promise<BulkResult> {
+		if (field.id === TODO_SCHEDULED) {
+			for (const id of docIds) await plan.set(id, value ? String(value) : null);
+			return { touched: docIds.length, failed: 0, failures: [], source_unreachable: false };
+		}
 		return await invoke<BulkResult>('bulk_set_view_field', {
 			sourceId,
 			viewSlug: fieldKey(field),

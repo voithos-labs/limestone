@@ -15,6 +15,7 @@ import { history } from '#lib/views/FaceRows.svelte.js';
 import { mark, errorKind, toasts, undoHint } from '#lib/overlays.svelte.js';
 import { getSource, sourceName, type Source } from '#lib/models/Source.js';
 import { flushAll } from '#lib/services/platform.js';
+import { plan } from '#lib/services/plan.svelte.js';
 import { copyIntoShare, describeShareError, dropCopy, sendShareCopy } from '#lib/services/cloud.js';
 import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 
@@ -132,6 +133,7 @@ export function canMoveInto(targetId: string, p: MovePayload | null): boolean {
 	if (folderIdSource(p.id) !== folderIdSource(targetId)) return false;
 	const from = folderIdPath(p.id);
 	const to = folderIdPath(targetId);
+	if (!cloudStatus.canChangeFolder(folderIdSource(p.id), from)) return false;
 	const parent = from.includes('/') ? from.slice(0, from.lastIndexOf('/')) : '';
 	return to !== from && !to.startsWith(from + '/') && to !== parent;
 }
@@ -300,6 +302,7 @@ class ShareMoveController {
 				return false;
 			}
 			this.sent = true;
+			await plan.rename({ [doc.id]: copy.id });
 			this.onMoved?.(doc.id, copy);
 			await tick();
 			await flushAll();
@@ -385,6 +388,9 @@ export async function moveNote(
 			toasts.push("PDFs can't be moved into shared folders yet.");
 			return false;
 		}
+	} else if (dir !== dirOf(doc.relPath) && !cloudStatus.canDelete(target.id, doc.relPath)) {
+		toasts.push("You can't move that out of its folder.");
+		return false;
 	}
 	const go = (rel: string) =>
 		target.id === doc.source.id ? doc.moveToPath(rel) : doc.moveToSource(target, rel);

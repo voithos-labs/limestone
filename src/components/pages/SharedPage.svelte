@@ -211,6 +211,20 @@
 		];
 	}
 
+	function byMeMenu(item: Item): CtxEntry[] {
+		return [
+			{ label: 'Open', action: () => void openItem(item) },
+			...(item.root.document_id
+				? [
+						{ label: 'Open in new tab', action: () => void openItem(item, true) },
+						{ label: 'Open to the side', action: () => void openItem(item, 'side') }
+					]
+				: []),
+			{ divider: true },
+			{ label: 'Manage access', icon: UserPlus, action: () => manage(item) }
+		];
+	}
+
 	async function adopt(item: Item) {
 		if (busy) return;
 		busy = item.key;
@@ -382,7 +396,7 @@
 			{#if given.length}
 				<div class="label by">By you</div>
 				{#each given as item (item.key)}
-					<div class="row">
+					<div class="row" use:ctxMenu={() => byMeMenu(item)}>
 						<button class="main focus-line" type="button" onclick={() => openItem(item)}>
 							{@render icon(item)}
 							<span class="name">{nameOf(item)}</span>

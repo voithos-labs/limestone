@@ -15,14 +15,16 @@ const CHECK_MS = 500;
 
 let latest = 0;
 
-async function show(session: Session, kind: string, id: string): Promise<boolean> {
+async function show(session: Session, kind: string, id: string, side: boolean): Promise<boolean> {
 	if (kind === 'note') {
 		const [row] = await select<{ id: string }>(
 			`SELECT id FROM documents WHERE id = ?1 AND deleted_at IS NULL`,
 			[id]
 		);
-		if (row) session.active.openDoc(await Doc.load(id));
-		return !!row;
+		if (!row) return false;
+		const doc = await Doc.load(id);
+		(side ? session.active.beside() : session.active).openDoc(doc);
+		return true;
 	}
 	const saved = (await View.listSaved()).find((v) => v.id === id);
 	if (saved) {
@@ -39,11 +41,11 @@ async function show(session: Session, kind: string, id: string): Promise<boolean
 	return false;
 }
 
-async function open(session: Session, url: string): Promise<void> {
+export async function openLink(session: Session, url: string, side = false): Promise<void> {
 	const [, kind, id] = LINK.exec(url) ?? [];
 	if (!kind) return;
 	const turn = ++latest;
-	if (await show(session, kind, id)) return;
+	if (await show(session, kind, id, side)) return;
 
 	const account = await cloudAccount();
 	if (!account) {
@@ -61,7 +63,7 @@ async function open(session: Session, url: string): Promise<void> {
 		void syncSharesNow();
 		for (const until = Date.now() + ARRIVAL_MS; Date.now() < until;) {
 			await new Promise((done) => setTimeout(done, CHECK_MS));
-			if (turn !== latest || (await show(session, kind, id))) return;
+			if (turn !== latest || (await show(session, kind, id, side))) return;
 		}
 	} finally {
 		toasts.dismiss(looking);
@@ -76,7 +78,7 @@ async function open(session: Session, url: string): Promise<void> {
 export function openLinks(session: Session): () => void {
 	const take = () =>
 		invoke<string | null>('take_opened_link')
-			.then((url) => (url ? open(session, url) : undefined))
+			.then((url) => (url ? openLink(session, url) : undefined))
 			.catch((e) => reportError(e, "The link couldn't be opened."));
 	const unlisten = listen('link-opened', take);
 	void unlisten.then(take);

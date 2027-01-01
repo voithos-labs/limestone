@@ -60,9 +60,12 @@ import {
 	type Share,
 	type ShareRoot
 } from '#lib/services/cloudStatus.svelte.js';
+import { plan } from '#lib/services/plan.svelte.js';
+import { settleRepeats } from '#lib/views/repeating.js';
 import {
 	equal,
 	mergeKeys,
+	mergeProperties,
 	syncSource,
 	type Change,
 	type FolderRow,
@@ -111,6 +114,7 @@ interface At {
 type Saved = SyncState & Partial<At> & { refs?: string[] };
 
 const PAGE = '$page.';
+const PROPERTY_TRIES = 4;
 
 function pageKeys(id: string): Row['properties'] {
 	const page = Object.entries(pageStyles.of(id));
@@ -615,7 +619,10 @@ class SourceStore implements SyncStore {
 			id
 		});
 		const inBody = new Set(have.body.map(tagSlug));
-		const tags = want.filter((t) => !inBody.has(t));
+		const known = JSON.parse(r.tags) as string[];
+		const added = have.metadata.map(tagSlug).filter((t) => !known.includes(t));
+		const tags = [...new Set([...want, ...added])].filter((t) => !inBody.has(t));
+		r.tags = JSON.stringify([...new Set([...want, ...added])]);
 		if (sameSet(tags, have.metadata.map(tagSlug))) return;
 		const mtime = await invoke<number>('set_document_tags', {
 			id,
@@ -626,7 +633,7 @@ class SourceStore implements SyncStore {
 		noteSelfWrite(this.sourceId, r.rel_path, mtime);
 	}
 
-	async applyRow(row: Row): Promise<void> {
+	async applyRow(row: Row): Promise<Row | void> {
 		const cur = this.local.get(row.id);
 		const createdAt = ms(row.created_at);
 		if (row.purged_at) {
@@ -699,18 +706,12 @@ class SourceStore implements SyncStore {
 			cur.created_at = createdAt;
 		}
 		const { page, properties } = splitPage(row);
+		let landed = properties;
 		if (!equal(page, pageStyles.of(row.id))) {
 			await pageStyles.save(this.ref(row.id), cur.rel_path, page);
 		}
 		if (!equal(properties, JSON.parse(cur.properties))) {
-			const mtime = await invoke<number>('set_document_properties', {
-				id: row.id,
-				sourceId: this.sourceId,
-				relPath: cur.rel_path,
-				properties
-			});
-			noteSelfWrite(this.sourceId, cur.rel_path, mtime);
-			cur.properties = JSON.stringify(properties);
+			landed = await this.writeProperties(cur, properties);
 		}
 		const updatedAt = ms(row.updated_at);
 		if (updatedAt !== null && updatedAt > cur.updated_at) {
@@ -718,6 +719,36 @@ class SourceStore implements SyncStore {
 			cur.updated_at = updatedAt;
 		}
 		this.pendingTags.set(row.id, row.tags);
+		if (landed !== properties) return { ...row, properties: { ...landed, ...pageKeys(row.id) } };
+	}
+
+	private async writeProperties(
+		cur: LocalRow,
+		properties: Row['properties']
+	): Promise<Row['properties']> {
+		const base: Row['properties'] = JSON.parse(cur.properties);
+		let expected = base;
+		let next = properties;
+		for (let tries = 0; tries < PROPERTY_TRIES; tries++) {
+			const { mtime, current } = await invoke<{
+				mtime: number;
+				current: Row['properties'] | null;
+			}>('set_document_properties', {
+				id: cur.id,
+				sourceId: this.sourceId,
+				relPath: cur.rel_path,
+				properties: next,
+				expected
+			});
+			if (!current) {
+				noteSelfWrite(this.sourceId, cur.rel_path, mtime);
+				cur.properties = JSON.stringify(next);
+				return next;
+			}
+			expected = current;
+			next = mergeProperties(current, base, properties);
+		}
+		throw new Error('this note kept changing while it synced');
 	}
 
 	async leave(id: string): Promise<void> {
@@ -1399,6 +1430,7 @@ async function requestAll(deep = true): Promise<void> {
 	}
 	for (const id of cloud?.sources ?? []) requestSync(id);
 	if (cloud) requestAccount(deep, true);
+	noticeListener?.();
 }
 
 /* ----------------------- Account: views and settings ---------------------- */
@@ -1412,6 +1444,7 @@ interface AccountRecord {
 	seen?: string[];
 	refused?: string[];
 	settings?: { rev: number; base: ViewConfig };
+	notices?: ViewConfig;
 }
 
 const LOCAL_SETTINGS = [
@@ -1419,11 +1452,13 @@ const LOCAL_SETTINGS = [
 	'sync',
 	'version',
 	'indexing',
+	'general.notification_toasts',
 	'appearance.mica',
 	'appearance.window_style',
 	'appearance.ui_scale_percent'
 ];
 
+const NOTICE_SETTINGS = 'notifications.';
 const WHOLE_SETTINGS = ['shortcuts'];
 const SEED_SETTINGS = [
 	'appearance.mode',
@@ -1464,6 +1499,42 @@ function flatSettings(value: object, prefix = '', out: ViewConfig = {}): ViewCon
 	return out;
 }
 
+function noticeSettings(from: ViewConfig): ViewConfig {
+	return Object.fromEntries(Object.entries(from).filter(([k]) => k.startsWith(NOTICE_SETTINGS)));
+}
+
+async function applySettings(mine: ViewConfig, merged: ViewConfig, held: string[] = []) {
+	const differing = [...new Set([...Object.keys(mine), ...Object.keys(merged)])].filter(
+		(key) => !held.includes(key) && !equal(mine[key], merged[key])
+	);
+	for (const key of differing) {
+		if (key in merged) await invoke('set_setting_global', { key, value: merged[key] });
+		else await invoke('reset_setting_global', { key });
+	}
+	if (differing.length) await appSettings?.load();
+}
+
+async function syncNoticeSettings(
+	cloud: CloudConfig,
+	record: AccountRecord,
+	keep: () => Promise<void>,
+	mine: ViewConfig,
+	full: boolean
+): Promise<void> {
+	if (!full && record.notices && equal(mine, record.notices)) return;
+	const res = await call(cloud, '/settings');
+	if (!res.ok) throw new Error(`settings failed with ${res.status}`);
+	const theirs = noticeSettings(((await res.json()) as { config: ViewConfig }).config);
+	const merged = record.notices ? mergeKeys(mine, record.notices, theirs) : { ...mine, ...theirs };
+	if (!equal(merged, theirs)) {
+		const put = await send(cloud, 'PUT', '/settings/notifications', { config: merged });
+		if (!put.ok) throw new Error(`notification settings push failed with ${put.status}`);
+	}
+	await applySettings(mine, merged);
+	record.notices = merged;
+	await keep();
+}
+
 async function syncSettings(
 	cloud: CloudConfig,
 	record: AccountRecord,
@@ -1471,16 +1542,19 @@ async function syncSettings(
 	full: boolean
 ): Promise<void> {
 	const raw = await invoke<{ sync?: { settings?: boolean } }>('get_all_settings');
-	if (raw.sync?.settings === false) return;
 	const all = flatSettings(raw);
 	const defaults = flatSettings(await invoke<object>('get_default_settings'));
 	const mine = Object.fromEntries(Object.entries(all).filter(([k, v]) => !equal(v, defaults[k])));
+	if (raw.sync?.settings === false) {
+		return syncNoticeSettings(cloud, record, keep, noticeSettings(mine), full);
+	}
 	if (!full && record.settings && equal(mine, record.settings.base)) return;
 	if (!full && record.settings) {
 		const put = await send(cloud, 'PUT', '/settings', { config: mine, rev: record.settings.rev });
 		if (!put.ok && put.status !== 409) throw new Error(`settings push failed with ${put.status}`);
 		if (put.ok) {
 			record.settings = { rev: (await put.json()).rev, base: mine };
+			record.notices = noticeSettings(mine);
 			return keep();
 		}
 	}
@@ -1511,23 +1585,37 @@ async function syncSettings(
 			if (!put.ok) throw new Error(`settings push failed with ${put.status}`);
 			rev = (await put.json()).rev;
 		}
-		const differing = [...new Set([...Object.keys(mine), ...Object.keys(merged)])].filter(
-			(key) => !held.includes(key) && !equal(mine[key], merged[key])
-		);
-		for (const key of differing) {
-			if (key in merged) await invoke('set_setting_global', { key, value: merged[key] });
-			else await invoke('reset_setting_global', { key });
-		}
-		if (differing.length) await appSettings?.load();
+		await applySettings(mine, merged, held);
 		const base = { ...merged };
 		for (const key of held) {
 			if (key in mine) base[key] = mine[key];
 			else delete base[key];
 		}
 		record.settings = { rev, base };
+		record.notices = noticeSettings(merged);
 		await keep();
 		return;
 	}
+}
+
+function syncPlan(cloud: CloudConfig, full: boolean): Promise<void> {
+	return plan.sync(
+		{
+			async read() {
+				const res = await call(cloud, '/schedule');
+				if (res.status === 404) return null;
+				if (!res.ok) throw new Error(`plan failed with ${res.status}`);
+				return res.json();
+			},
+			async write(config, rev) {
+				const res = await send(cloud, 'PUT', '/schedule', { config, rev });
+				if (res.status === 409) return null;
+				if (!res.ok) throw new Error(`plan push failed with ${res.status}`);
+				return (await res.json()).rev;
+			}
+		},
+		full
+	);
 }
 
 async function syncAccount(cloud: CloudConfig, full: boolean, join: boolean): Promise<void> {
@@ -1538,6 +1626,10 @@ async function syncAccount(cloud: CloudConfig, full: boolean, join: boolean): Pr
 	const keep = () => invoke<void>('account_sync_write', { text: JSON.stringify(kept) });
 	const failed = await syncViews(cloud, kept, keep, full).catch((e) => e);
 	if (failed instanceof SignedOut || failed instanceof Unconfirmed) throw failed;
+	await syncPlan(cloud, full).catch((e) => {
+		if (e instanceof SignedOut || e instanceof Unconfirmed) throw e;
+		console.error('plan sync failed', e);
+	});
 	await syncSettings(cloud, kept, keep, full);
 	if (join) await joinMissing(cloud, kept, keep);
 	if (failed) throw failed;
@@ -1799,6 +1891,7 @@ async function noteAccount(): Promise<void> {
 	const me = cloud?.id ?? null;
 	if (me !== cloudStatus.me) cloudStatus.name = '';
 	cloudStatus.me = me;
+	await plan.use(me).catch((e) => console.error('could not open the plan', e));
 	cloudStatus.email = cloud?.email ?? '';
 }
 
@@ -1812,6 +1905,7 @@ async function forget(expired = true): Promise<void> {
 	hangUp();
 	cloudStatus.expired = expired;
 	await noteAccount();
+	noticeListener?.();
 }
 
 export async function signOut(): Promise<void> {
@@ -2072,6 +2166,7 @@ export async function enableCloudSync(sourceId: string, separate = false): Promi
 	const ids = await invoke<Record<string, string>>('reroll_source', { id: sourceId });
 	try {
 		await rerollSaved(ids[sourceId], ids);
+		await plan.rename(ids);
 		await startSync(ids[sourceId]);
 		await reconcileSource(ids[sourceId]);
 	} finally {
@@ -2589,6 +2684,7 @@ async function listen(): Promise<void> {
 	ws.onmessage = (e) => {
 		const message = JSON.parse(e.data);
 		if (message.here || message.away) return liveListener?.hear(message);
+		if (message.notifications) return noticeListener?.();
 		const { ready, devices, source, assets, account, cursors, changes } = message;
 		if (ready) {
 			heard = true;
@@ -2620,6 +2716,56 @@ async function listen(): Promise<void> {
 	};
 }
 
+/* ------------------------------ Notifications ----------------------------- */
+
+export interface CloudNotice {
+	id: number;
+	kind: string;
+	actor: { id: string; name: string | null } | null;
+	source_id: string | null;
+	document_id: string | null;
+	folder_id: string | null;
+	title: string;
+	created_at: string;
+	read_at: string | null;
+}
+
+export interface NoticePage {
+	account: string;
+	notifications: CloudNotice[];
+	more: boolean;
+	unread: number;
+}
+
+let noticeListener: (() => void) | null = null;
+
+export function onNotices(listener: () => void): () => void {
+	noticeListener = listener;
+	return () => (noticeListener = null);
+}
+
+export async function fetchNotices(before?: number): Promise<NoticePage | 'signed-out' | null> {
+	const cloud = await cloudConfig();
+	if (!cloud) return 'signed-out';
+	try {
+		const res = await call(cloud, `/notifications${before ? `?before=${before}` : ''}`);
+		if (res.status === 404) return null;
+		if (!res.ok) throw new Error(`notifications failed with ${res.status}`);
+		return { account: cloud.account, ...(await res.json()) };
+	} catch (e) {
+		if (e instanceof Offline || e instanceof SignedOut || e instanceof Unconfirmed) return null;
+		throw e;
+	}
+}
+
+export async function sendNoticesRead(ids: number[] | 'all'): Promise<void> {
+	const cloud = await cloudConfig();
+	if (!cloud) return;
+	const body = ids === 'all' ? { all: true } : { ids };
+	const res = await send(cloud, 'POST', '/notifications/read', body);
+	if (!res.ok) throw new Error(`marking notifications read failed with ${res.status}`);
+}
+
 /* ---------------------------------- Start --------------------------------- */
 
 export function startCloudSync(): () => void {
@@ -2639,6 +2785,7 @@ export function startCloudSync(): () => void {
 	const offViews = onViewFileChange(changed);
 	const offAppViews = onAppViewChange(() => requestAccount(false));
 	const offSettings = onSettingChange(() => requestAccount(false));
+	const offPlan = plan.onChange(() => requestAccount(false));
 	let polls = 0;
 	const poll = setInterval(
 		() => void requestAll(!heard || ++polls % SYNC_DEEP_POLLS === 0),
@@ -2652,6 +2799,7 @@ export function startCloudSync(): () => void {
 			void noteAccount();
 			void requestAll();
 			void listen();
+			settleRepeats().catch((e) => console.error('could not settle repeats', e));
 		});
 	return () => {
 		offAppend();
@@ -2659,6 +2807,7 @@ export function startCloudSync(): () => void {
 		offViews();
 		offAppViews();
 		offSettings();
+		offPlan();
 		clearInterval(poll);
 		clearTimeout(accountTimer);
 		live = false;

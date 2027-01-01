@@ -17,7 +17,7 @@
 	import type Doc from '#lib/models/Doc.js';
 	import { rawStatefulValue, withStatefulValue } from '#lib/views/fieldValue.js';
 	import { repeatLabel } from '#lib/views/repeat.js';
-	import { planTurn, repeatStart, runTurn, skipDay } from '#lib/views/repeating.js';
+	import { planTurn, repeatStart, runTurn } from '#lib/views/repeating.js';
 	import { formatDateCompact } from '#lib/views/dateFormat.js';
 	import {
 		dueState,
@@ -37,6 +37,7 @@
 	import { readPerson } from '#lib/views/people.js';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import { repeatEntries } from '#lib/views/repeatMenu.svelte.js';
+	import { scheduleEntries } from '#lib/views/scheduleMenu.js';
 	import CellEditor from '../views/editors/CellEditor.svelte';
 	import { tagIcon } from '#lib/views/filterDisplay.js';
 
@@ -77,6 +78,9 @@
 	const who = $derived(row && whoField ? readPerson(rawStatefulValue(row, whoField)) : null);
 	const shared = $derived(
 		!!handle && !!cloudStatus.sharing(handle.source.id, handle.relPath, handle.id)
+	);
+	const locked = $derived(
+		!!handle && !cloudStatus.canEdit(handle.source.id, handle.relPath, handle.id)
 	);
 	const done = $derived(!!row && isTodoDone(row));
 
@@ -185,25 +189,21 @@
 	function menu(): CtxEntry[] {
 		const items: CtxEntry[] = [];
 		const today = startOfDay(new Date());
-		if (doneField)
+		if (doneField && !locked)
 			items.push({
 				label: done ? 'Mark not done' : 'Mark done',
 				icon: Check,
 				action: () => setDone(!done)
 			});
-		if (statusField && row)
+		if (statusField && row && !locked)
 			items.push({ label: 'Set status', icon: CircleDashed, children: statusItems() });
-		if (whoField && handle)
+		if (whoField && handle && !locked)
 			items.push({
 				label: 'Assign to…',
 				icon: UserRound,
-				action: () => {
-					editing = whoField;
-					editAnchor = chipEl;
-					editOpen = true;
-				}
+				panel: { draw: fieldPanel, id: whoField.id }
 			});
-		if (repeatField)
+		if (repeatField && !locked)
 			items.push({
 				label: 'Repeat',
 				icon: Repeat,
@@ -211,24 +211,24 @@
 					? repeatEntries(rawStatefulValue(row, repeatField), repeatDay(row), setRepeat)
 					: []
 			});
-		if (dueField || schedField) items.push({ divider: true });
+		if (!locked && (dueField || schedField)) items.push({ divider: true });
 		if (schedField && ![schedField, dueField].some(isToday))
 			items.push({
 				label: 'Add to today',
 				icon: Sun,
 				action: () => write(schedField, isoDay(today))
 			});
-		if (schedField && !dateOf(schedField))
+		if (schedField && row)
 			items.push({
 				label: 'Schedule',
 				icon: CalendarClock,
-				action: () => {
-					editing = schedField;
-					editAnchor = chipEl;
-					editOpen = true;
-				}
+				children: scheduleEntries(
+					rawStatefulValue(row, schedField),
+					{ draw: fieldPanel, id: schedField.id },
+					(v) => write(schedField, v)
+				)
 			});
-		if (dueField) {
+		if (dueField && !locked) {
 			items.push({
 				label: 'Due today',
 				icon: Calendar,
@@ -240,7 +240,7 @@
 				action: () => write(dueField, isoDay(addDays(today, 1)))
 			});
 		}
-		if ((schedField && dateOf(schedField)) || (dueField && dateOf(dueField)))
+		if ((schedField && dateOf(schedField)) || (!locked && dueField && dateOf(dueField)))
 			items.push({ divider: true });
 		if (schedField && dateOf(schedField))
 			items.push({
@@ -248,8 +248,9 @@
 				icon: CalendarX,
 				action: () => write(schedField, null)
 			});
-		if (dueField && dateOf(dueField))
+		if (dueField && !locked && dateOf(dueField))
 			items.push({ label: 'Clear due date', icon: CalendarX, action: () => write(dueField, null) });
+		if (locked) return items;
 		items.push({ divider: true });
 		items.push({ label: 'Remove from #todo', icon: SquareMinus, action: () => onRemove?.() });
 		return items;
@@ -258,7 +259,7 @@
 	async function toggleToday() {
 		if (!schedField) return;
 		if (!row) return;
-		await write(schedField, isToday(schedField) ? skipDay(row) : isoDay(new Date()));
+		await write(schedField, isToday(schedField) ? null : isoDay(new Date()));
 		todayHost?.onChange();
 	}
 
@@ -267,7 +268,6 @@
 		return { destroy: () => node.remove() };
 	}
 
-	let chipEl: HTMLElement | null = $state(null);
 	let editing: ViewField | null = $state(null);
 	let editAnchor: HTMLElement | null = $state(null);
 
@@ -279,7 +279,7 @@
 	}
 </script>
 
-{#if view && row && handle && todayHost && schedField && !done && !isToday(dueField) && cloudStatus.canEdit(handle.source.id, handle.relPath, handle.id)}
+{#if view && row && handle && todayHost && schedField && !done && !isToday(dueField)}
 	{@const on = isToday(schedField)}
 	{#key todayHost.el}
 		<button
@@ -299,7 +299,7 @@
 
 {#if view && row}
 	{@const TodoIcon = tagIcon(TODO)}
-	<div class="todo" class:done class:soft bind:this={chipEl} use:ctxMenu={menu}>
+	<div class="todo" class:done class:soft use:ctxMenu={menu}>
 		{#if handle && !soft}<span class="label">
 				<TodoIcon size={12} strokeWidth={1.75} />todo
 			</span>{/if}
@@ -327,6 +327,7 @@
 			type="button"
 			title="Due"
 			aria-label={dateOf(dueField) ? `Due ${dateOf(dueField)}` : 'Due'}
+			disabled={locked}
 			onclick={(e) => edit(e, dueField)}
 		>
 			<Calendar size={soft ? 14 : 12} strokeWidth={1.75} />
@@ -340,19 +341,21 @@
 				type="button"
 				title="Repeats"
 				aria-label="Repeats {repeats.toLowerCase()}"
+				disabled={locked}
 				onclick={(e) => edit(e, repeatField)}
 			>
 				<Repeat size={soft ? 14 : 12} strokeWidth={1.75} />
 				<span class="date-value">{repeats}</span>
 			</button>
 		{/if}
-		{#if whoField && (who || shared)}
+		{#if whoField && (who || (shared && !locked))}
 			{#if !soft}<span class="sep"></span>{/if}
 			<button
 				class="date"
 				class:set={!!who}
 				type="button"
 				title={who ? `Assigned to ${who.name}` : 'Assign to someone'}
+				disabled={locked}
 				onclick={(e) => edit(e, whoField)}
 			>
 				{#if who}
@@ -372,6 +375,7 @@
 				aria-checked={done}
 				aria-label={done ? 'Mark not done' : 'Mark done'}
 				title={done ? 'Todo: done' : 'Todo: not done'}
+				disabled={locked}
 				onclick={() => setDone(!done)}
 			>
 				<span class="box"><Check size={soft ? 10 : 8} strokeWidth={soft ? 3 : 3.5} /></span>
@@ -394,22 +398,41 @@
 		{/if}
 	</div>
 	{#if editing}
-		<CellEditor
-			bind:open={editOpen}
-			anchor={editAnchor}
-			field={editing}
-			value={rawStatefulValue(row, editing)}
-			sourceId={handle?.source.id}
-			relPath={handle?.relPath}
-			docId={handle?.id}
-			title={editing.id === schedField?.id ? 'Scheduled' : 'Due'}
-			day={repeatDay(row)}
-			repeat={repeatField && rawStatefulValue(row, repeatField)}
-			onRepeat={repeatField && editing !== whoField ? setRepeat : undefined}
-			onChange={(v) => editing && (editing === repeatField ? setRepeat(v) : write(editing, v))}
-		/>
+		{@render cell(row, editing, editAnchor, editOpen, (open) => (editOpen = open))}
 	{/if}
 {/if}
+
+{#snippet cell(
+	row: MemberRow,
+	field: ViewField,
+	anchor: HTMLElement | null,
+	open: boolean,
+	setOpen: (open: boolean) => void
+)}
+	<CellEditor
+		bind:open={() => open, setOpen}
+		{anchor}
+		{field}
+		value={rawStatefulValue(row, field)}
+		sourceId={handle?.source.id}
+		relPath={handle?.relPath}
+		docId={handle?.id}
+		title={field.id === schedField?.id ? 'Scheduled' : 'Due'}
+		day={repeatDay(row)}
+		repeat={repeatField && rawStatefulValue(row, repeatField)}
+		onRepeat={repeatField && !locked && field.id !== whoField?.id ? setRepeat : undefined}
+		onChange={(v) => (field.id === repeatField?.id ? setRepeat(v) : write(field, v))}
+	/>
+{/snippet}
+
+{#snippet fieldPanel(anchor: HTMLElement, id: string)}
+	{@const field = view?.fields.find((f) => f.id === id)}
+	{#if row && field}
+		{@render cell(row, field, anchor, true, (open) => {
+			if (!open) contextMenu.close();
+		})}
+	{/if}
+{/snippet}
 
 <style>
 	/* a chip of the meta row, its buttons flush to its edges */
@@ -477,7 +500,7 @@
 			color 100ms ease;
 	}
 
-	.check:hover .box {
+	.check:enabled:hover .box {
 		border-color: var(--color-text-secondary);
 	}
 
@@ -539,7 +562,7 @@
 		background: var(--error-bg);
 	}
 
-	.date:hover:not(.today):not(.overdue) {
+	.date:enabled:hover:not(.today):not(.overdue) {
 		background: var(--chip-bg-hover);
 		color: var(--color-text-primary);
 	}
@@ -563,7 +586,7 @@
 		color: var(--color-text-secondary);
 	}
 
-	.todo.soft .check:hover {
+	.todo.soft .check:enabled:hover {
 		background: var(--chip-bg-hover);
 	}
 

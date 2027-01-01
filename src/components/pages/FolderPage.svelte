@@ -81,6 +81,8 @@
 	const sourceId = $derived(folderIdSource(unitId));
 	const path = $derived(folderIdPath(unitId));
 	const isRoot = $derived(isSourceRoot(unitId));
+	const canChange = $derived(cloudStatus.canChangeFolder(sourceId, path));
+	const canNote = $derived(cloudStatus.canEdit(sourceId, `${path}/`));
 	const hideFolders = $derived(foldersHiddenSetting());
 
 	let source: Source | null = $state(null);
@@ -372,25 +374,29 @@
 	}
 
 	const menuItems = $derived([
-		...(hideFolders
+		...(hideFolders || !canNote
 			? []
 			: [
 					{ value: 'new-folder', label: 'New folder', icon: FolderPlus },
 					{ kind: 'divider' as const }
 				]),
-		isRoot
-			? { value: 'configure', label: 'Configure source', icon: Settings }
-			: { value: 'rename', label: 'Rename', icon: Pencil },
+		...(isRoot
+			? [{ value: 'configure', label: 'Configure source', icon: Settings }]
+			: canChange
+				? [{ value: 'rename', label: 'Rename', icon: Pencil }]
+				: []),
 		{ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink },
 		...(isRoot ||
 		cloudStatus.guest(sourceId) ||
 		settings.get('today.folder') === folderId(sourceId, path)
 			? []
 			: [{ value: 'today', label: 'Use for Today', icon: Sun }]),
-		{ kind: 'divider' as const },
+		...(canChange ? [{ kind: 'divider' as const }] : []),
 		...(isRoot
 			? sourceRemovalItems(sourceId)
-			: [{ value: 'delete', label: 'Delete folder', icon: Trash2, danger: true }])
+			: canChange
+				? [{ value: 'delete', label: 'Delete folder', icon: Trash2, danger: true }]
+				: [])
 	]);
 
 	let removal: ReturnType<typeof SourceRemoval> | undefined = $state();
@@ -468,7 +474,6 @@
 	let scrolled = $state(false);
 	let lifted = $state(false);
 
-	const canNote = $derived(cloudStatus.canEdit(sourceId, `${path}/`));
 	const noteScope = $derived<FilterNode | null>(
 		folderField ? { field_id: folderField.id, op: 'is', value: unitId } : null
 	);
@@ -494,12 +499,18 @@
 		return {
 			icon: isRoot ? FolderInput : FolderIcon,
 			trail: hideFolders ? all.slice(-1) : all,
-			action: {
-				label: 'Create project',
-				icon: Bookmark,
-				run: () =>
-					void openProjectSetup(editor, { id: unitId, name: crumbs.at(-1)?.slug ?? view.slug }, tab)
-			},
+			action: canNote
+				? {
+						label: 'Create project',
+						icon: Bookmark,
+						run: () =>
+							void openProjectSetup(
+								editor,
+								{ id: unitId, name: crumbs.at(-1)?.slug ?? view.slug },
+								tab
+							)
+					}
+				: undefined,
 			toggle: hideFolders
 				? undefined
 				: {
@@ -557,7 +568,7 @@
 				scrolled = (bodyEl?.scrollTop ?? 0) > 52;
 				lifted = (bodyEl?.scrollTop ?? 0) > 4;
 			}}
-			oncontextmenu={(e) => fabContextMenu(e, fabItems, onFabSelect, '.one, .one-note')}
+			oncontextmenu={(e) => canNote && fabContextMenu(e, fabItems, onFabSelect, '.one, .one-note')}
 			role="presentation"
 		>
 			<div class="inner" class:bare>

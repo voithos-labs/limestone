@@ -96,6 +96,8 @@
 	import ScrollThumb from '../ui/ScrollThumb.svelte';
 	import HistoryPanel from './HistoryPanel.svelte';
 	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
+	import { describeShareError, leaveShare } from '#lib/services/cloud.js';
+	import { askLeaveNote } from '#lib/views/confirm.svelte.js';
 
 	/* -------------------------------------------------------------------------- */
 	/*                         Props, types and constants                         */
@@ -264,9 +266,16 @@
 	let restoring = $state(false);
 	let restoreFailed = $state(false);
 
+	const mayRestore = $derived(
+		!handle ||
+			(unavailable?.kind === 'not_found'
+				? cloudStatus.canDelete(handle.source.id, handle.relPath)
+				: cloudStatus.canEdit(handle.source.id, handle.relPath, handle.id))
+	);
 	const canRestore = $derived(
 		!!unavailable &&
 			canRestoreKind(unavailable.kind) &&
+			mayRestore &&
 			(unavailable.held !== null || unavailable.fromHistory)
 	);
 
@@ -364,7 +373,8 @@
 		if (unavailable && unavailable.kind !== 'not_found')
 			out.push({ label: 'Try again', run: () => handle && retry(handle) });
 		if (editor) out.push({ label: 'Close', run: () => editor.closeTab(tab.id, false) });
-		if (handle?.deletedAt) out.push({ label: 'Delete forever', run: purgeDoc, danger: true });
+		if (handle?.deletedAt && !cloudStatus.guest(handle.source.id))
+			out.push({ label: 'Delete forever', run: purgeDoc, danger: true });
 		return out;
 	});
 
@@ -384,6 +394,11 @@
 					detail: 'Check that the folder lets Limestone read it, then try again.'
 				};
 			case 'not_found':
+				if (!mayRestore)
+					return {
+						headline: 'this note was deleted',
+						detail: 'Someone who can edit its folder can bring it back.'
+					};
 				if (handle?.deletedAt)
 					return {
 						headline: 'this note was deleted',
@@ -1428,15 +1443,40 @@
 		deleted = true;
 		try {
 			const kept = await h.delete(body);
-			if (onDeleted) onDeleted();
-			else if (go) {
-				go.go();
-				tab.forward.length = 0;
-			} else ed?.closeTab(tab.id, false);
+			closeGone(ed, go);
 			if (kept) undoHint.show('Deleted', () => undoDelete(h, ed, body, reopen));
 		} catch (e) {
 			deleted = false;
 			reportProblem(e, "This note couldn't be deleted.", deleteDoc);
+		}
+	}
+
+	function closeGone(ed: EditorStateModel | undefined, go: typeof back) {
+		if (onDeleted) onDeleted();
+		else if (go) {
+			go.go();
+			tab.forward.length = 0;
+		} else ed?.closeTab(tab.id, false);
+	}
+
+	function askLeave() {
+		if (handle) askLeaveNote(handle.source.id, handle.title, leaveNote);
+	}
+
+	async function leaveNote() {
+		const h = handle;
+		const root = h && cloudStatus.noteRoot(h.source.id, h.relPath, h.id);
+		if (!h || !root) return;
+		const ed = editor;
+		const go = back;
+		try {
+			await (flushSave() ?? saving);
+			deleted = true;
+			await leaveShare(h.source.id, root);
+			closeGone(ed, go);
+		} catch (e) {
+			deleted = false;
+			reportProblem(e, `This note couldn't be removed. ${describeShareError(e)}`, leaveNote);
 		}
 	}
 
@@ -1523,6 +1563,7 @@
 			bind:this={hero}
 			{handle}
 			onDelete={deleteDoc}
+			onLeave={askLeave}
 			onDuplicated={(d) => editor?.openDoc(d)}
 			{loaded}
 			{frontmatterError}
@@ -1582,6 +1623,7 @@
 			bind:this={hero}
 			{handle}
 			onDelete={deleteDoc}
+			onLeave={askLeave}
 			onDuplicated={(d) => editor?.openDoc(d)}
 			{loaded}
 			{frontmatterError}

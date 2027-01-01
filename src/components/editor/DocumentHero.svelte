@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { barKey, enterBar } from '#lib/focus.js';
-	import { highlightTitle } from '#lib/util/dom.js';
+	import { highlightTitle, portal } from '#lib/util/dom.js';
 	import { invoke } from '@tauri-apps/api/core';
 	import { reportError, type ReportError } from '#lib/overlays.svelte.js';
 	import { moveNote } from '#lib/views/move.svelte.js';
@@ -67,6 +67,7 @@
 	let {
 		handle,
 		onDelete,
+		onLeave,
 		onDuplicated,
 		loaded = true,
 		frontmatterError = null,
@@ -94,6 +95,7 @@
 	}: {
 		handle: AnyDoc;
 		onDelete?: () => void;
+		onLeave?: () => void;
 		onDuplicated?: (copy: MarkdownHandle) => void;
 		loaded?: boolean;
 		frontmatterError?: string | null;
@@ -525,6 +527,7 @@
 
 	let shareOpen = $state(false);
 	const guest = $derived(!!cloudStatus.guest(source.id));
+	const canMove = $derived(cloudStatus.canDelete(source.id, relPath));
 	const locked = $derived(!cloudStatus.canEdit(source.id, relPath, handle.id));
 	const denied = $derived(cloudStatus.denied(source.id, relPath, handle.id));
 
@@ -598,19 +601,21 @@
 			place.push({ value: 'parent', label: `Go to ${locPlace.kind}`, icon: FolderOpen });
 		}
 		place.push({ value: 'reveal', label: 'Reveal in file manager', icon: ExternalLink });
-		if (!guest) place.push({ value: 'move', label: 'Move to…', icon: FolderInput });
+		if (canMove) place.push({ value: 'move', label: 'Move to…', icon: FolderInput });
 		if (isNote && cloudStatus.canPlace(source.id, folderDir(relPath))) {
 			place.push({ value: 'duplicate', label: 'Duplicate document', icon: Copy });
 		}
 		if (isNote && guest) {
 			place.push({ value: 'copy-out', label: 'Copy to your notes…', icon: FolderInput });
 		}
-		if (!guest) {
+		if (canMove) {
 			remove.push(
 				confirmingDelete
 					? { value: 'confirm-delete', label: 'Confirm delete', icon: Trash2, danger: true }
 					: { value: 'delete', label: 'Delete document', icon: Trash2, keepOpen: true }
 			);
+		} else if (onLeave && cloudStatus.noteRoot(source.id, relPath, handle.id)) {
+			remove.push({ value: 'leave', label: 'Remove from shared', icon: X });
 		}
 		return [share, look, place, remove]
 			.filter((section) => section.length)
@@ -674,6 +679,7 @@
 		if (value === 'copy-out') copyOpen = true;
 		if (value === 'reveal') revealDoc();
 		if (value === 'confirm-delete') onDelete?.();
+		if (value === 'leave') onLeave?.();
 	}
 
 	onMount(() => {
@@ -759,7 +765,7 @@
 									: undefined}
 							bind:this={titleInput}
 							bind:value={title}
-							readonly={locked}
+							readonly={locked || (guest && !isNote)}
 							use:nameGuard
 							onblur={commitTitle}
 							onkeydown={onTitleKeydown}
@@ -847,10 +853,10 @@
 					bind:this={pickAnchor}
 					title={opensPlace
 						? `Open ${fullPath}`
-						: guest
-							? fullPath
-							: `Move document from ${fullPath}`}
-					disabled={guest && !opensPlace}
+						: canMove
+							? `Move document from ${fullPath}`
+							: fullPath}
+					disabled={!canMove && !opensPlace}
 					onclick={(e) => {
 						if (opensPlace) onOpenFolder?.(locPlace.id, locPlace.name, !!openHow(e));
 						else folderOpen = !folderOpen;
@@ -960,70 +966,78 @@
 	</div>
 </div>
 
-<Menu
-	bind:open={menuOpen}
-	anchor={menuAnchor}
-	items={menuItems}
-	onSelect={onMenuSelect}
-	minWidth={140}
-	header={syncInMenu ? syncHeader : undefined}
-/>
-
-<Menu bind:open={fmMenuOpen} anchor={fmAnchor} items={fmItems} onSelect={onFmSelect} minWidth={220}>
-	{#snippet header()}
-		<div class="fm-error-head">
-			<span class="fm-error-title">Frontmatter couldn't be parsed</span>
-			<span class="fm-error-msg">{frontmatterError}</span>
-			<span class="fm-error-msg">
-				Fix it in place, keep it as text under new frontmatter, or rebuild from what the app has
-				(tags and properties in the block are not recovered).
-			</span>
-		</div>
-	{/snippet}
-</Menu>
-<Menu
-	bind:open={deniedMenuOpen}
-	anchor={deniedAnchor}
-	items={deniedItems}
-	onSelect={onDeniedSelect}
-	minWidth={220}
->
-	{#snippet header()}
-		<div class="fm-error-head">
-			<span class="fm-error-title">You can view this note but not change it</span>
-			<span class="fm-error-msg">
-				Your edits are only on this device. Restoring replaces them with the shared version.
-			</span>
-		</div>
-	{/snippet}
-</Menu>
-{#if isNote}
-	<ShareDialog
-		bind:open={shareOpen}
-		name={handle.title}
-		sourceId={source.id}
-		path={relPath}
-		docId={handle.id}
+<div use:portal={metaHost?.closest<HTMLElement>('.content-area')}>
+	<Menu
+		bind:open={menuOpen}
+		anchor={menuAnchor}
+		items={menuItems}
+		onSelect={onMenuSelect}
+		minWidth={140}
+		header={syncInMenu ? syncHeader : undefined}
 	/>
-{/if}
 
-<MoveDialog bind:open={copyOpen} value={currentFolderId} name={title} copy onMove={copyOut} />
-<MoveDialog
-	bind:open={folderOpen}
-	value={currentFolderId}
-	name={title}
-	onMove={(id) => onPickFolder(id)}
-/>
-<TagMenu
-	bind:open={tagMenuOpen}
-	anchor={tagAnchor}
-	selectedIds={[...tagList.map((t) => t.id), ...textTagPlaces.keys()]}
-	inText={textTagPlaces}
-	onToggle={askToggle}
-	onCreate={createTag}
-	onMutated={tagsMutated}
-	builtinAddOnly
-/>
+	<Menu
+		bind:open={fmMenuOpen}
+		anchor={fmAnchor}
+		items={fmItems}
+		onSelect={onFmSelect}
+		minWidth={220}
+	>
+		{#snippet header()}
+			<div class="fm-error-head">
+				<span class="fm-error-title">Frontmatter couldn't be parsed</span>
+				<span class="fm-error-msg">{frontmatterError}</span>
+				<span class="fm-error-msg">
+					Fix it in place, keep it as text under new frontmatter, or rebuild from what the app has
+					(tags and properties in the block are not recovered).
+				</span>
+			</div>
+		{/snippet}
+	</Menu>
+	<Menu
+		bind:open={deniedMenuOpen}
+		anchor={deniedAnchor}
+		items={deniedItems}
+		onSelect={onDeniedSelect}
+		minWidth={220}
+	>
+		{#snippet header()}
+			<div class="fm-error-head">
+				<span class="fm-error-title">You can view this note but not change it</span>
+				<span class="fm-error-msg">
+					Your edits are only on this device. Restoring replaces them with the shared version.
+				</span>
+			</div>
+		{/snippet}
+	</Menu>
+	{#if isNote}
+		<ShareDialog
+			bind:open={shareOpen}
+			name={handle.title}
+			sourceId={source.id}
+			path={relPath}
+			docId={handle.id}
+		/>
+	{/if}
+
+	<MoveDialog bind:open={copyOpen} value={currentFolderId} name={title} copy onMove={copyOut} />
+	<MoveDialog
+		bind:open={folderOpen}
+		value={currentFolderId}
+		name={title}
+		onMove={(id) => onPickFolder(id)}
+	/>
+	<TagMenu
+		bind:open={tagMenuOpen}
+		anchor={tagAnchor}
+		selectedIds={[...tagList.map((t) => t.id), ...textTagPlaces.keys()]}
+		inText={textTagPlaces}
+		onToggle={askToggle}
+		onCreate={createTag}
+		onMutated={tagsMutated}
+		builtinAddOnly
+	/>
+</div>
 
 <style>
 	.doc-hero {

@@ -432,6 +432,7 @@
 	let renameRange: [number, number] | null = null;
 
 	function beginRename(row: MemberRow, span: HTMLElement) {
+		if (!rows.canRename(row)) return;
 		renameRange = selectionIn(span, row.title);
 		window.getSelection()?.removeAllRanges();
 		renamingId = row.id;
@@ -439,7 +440,7 @@
 	}
 
 	function startRename(e: MouseEvent, row: MemberRow) {
-		if (!editMode || openHow(e)) return;
+		if (!editMode || openHow(e) || !rows.canRename(row)) return;
 		e.stopPropagation();
 		beginRename(row, e.currentTarget as HTMLElement);
 	}
@@ -615,7 +616,7 @@
 			row: p.row,
 			el: p.el,
 			group: p.el.dataset.group ?? '',
-			cross: crossGroup && rows.memberOf(p.row, groupField!),
+			cross: crossGroup && rows.memberOf(p.row, groupField!) && !rows.locked(p.row, groupField!),
 			slots,
 			home,
 			gap: home,
@@ -1087,7 +1088,7 @@
 						>
 							{#snippet heading()}{@render groupTitle(g)}{/snippet}
 							{#snippet lead()}
-								{#if selectGroups && reorderable}
+								{#if selectGroups && reorderable && !view.locked}
 									<span
 										class="grip"
 										role="presentation"
@@ -1116,7 +1117,7 @@
 							data-group={g.key}
 							data-leaving={rows.leaving.has(row.id) ? '' : undefined}
 							tabindex="-1"
-							draggable={moveable && renamingId !== row.id}
+							draggable={moveable && rows.canMove(row) && renamingId !== row.id}
 							out:leave={{ mode: 'row' }}
 							ondragstart={(e) =>
 								startMove(e, { kind: 'doc', id: row.id }, row.title || 'untitled')}
@@ -1146,6 +1147,7 @@
 									tabindex="-1"
 									aria-label="Change status"
 									title={sv}
+									disabled={rows.locked(row, checkField)}
 									onclick={(e) => {
 										e.stopPropagation();
 										editors.edit(row, checkField, e.currentTarget as HTMLElement);
@@ -1166,6 +1168,7 @@
 									role="checkbox"
 									aria-checked={done}
 									aria-label={done ? 'Mark not done' : 'Mark done'}
+									disabled={rows.locked(row, checkField)}
 									onclick={(e) => {
 										e.stopPropagation();
 										rows.toggle(row, checkField);
@@ -1206,7 +1209,7 @@
 							{:else}
 								<span
 									class="name"
-									class:editable={editMode}
+									class:editable={editMode && rows.canRename(row)}
 									role="presentation"
 									onclick={(e) => startRename(e, row)}
 								>
@@ -1633,7 +1636,7 @@
 			color 100ms ease;
 	}
 
-	.check:hover .box {
+	.check:enabled:hover .box {
 		border-color: var(--color-text-secondary);
 	}
 

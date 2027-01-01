@@ -28,6 +28,7 @@
 		tagClass
 	} from '#lib/views/fieldValue.js';
 	import RowChips from '../RowChips.svelte';
+	import RowEditors from '../editors/RowEditors.svelte';
 	import Doc, { type AnyDoc } from '#lib/models/Doc.js';
 	import { onMount, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -81,6 +82,7 @@
 		() => shown
 	);
 	const places = new RowPlaces(() => view, rows);
+	let editors: RowEditors = $state()!;
 
 	const GAP = 12;
 	const returning = untrack(() => left.get(rows.signature()));
@@ -393,11 +395,11 @@
 					done={doneField && rows.memberOf(row, doneField) ? checkDone(row, doneField) : null}
 					{slim}
 					onBody={(blank) => row.bodyless !== blank && rows.setBodyless(row.id, blank)}
-					onToggle={() => doneField && rows.toggle(row, doneField)}
+					onToggle={rows.canEdit(row) ? () => doneField && rows.toggle(row, doneField) : undefined}
 					warm={warmFor(row.id, i)}
 					{estimate}
 					{zoom}
-					{moveable}
+					moveable={moveable && rows.canMove(row)}
 					{editor}
 					{settings}
 					active={activeId === row.id}
@@ -406,6 +408,7 @@
 					onChanged={() => rows.load(true)}
 					onSettled={() => settle(row.id)}
 					onOpen={onOpenRow}
+					onMenu={(e) => editors.menu(e, row.id)}
 				>
 					{#snippet values()}
 						<RowChips {row} {rows} fields={lineFields} skipTag="todo" />
@@ -434,6 +437,8 @@
 		{/key}
 	{/if}
 </div>
+
+<RowEditors bind:this={editors} {view} {rows} onOpen={onOpenRow} />
 
 <style>
 	.feed-face {

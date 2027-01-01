@@ -6,6 +6,7 @@
 	import type Session from '#lib/models/Session.svelte.js';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
 	import WindowControls from './WindowControls.svelte';
+	import NotificationBell from './NotificationBell.svelte';
 	import PdfIcon from '../ui/PdfIcon.svelte';
 	import { hostWindowStyle, resolveWindowStyle } from '#lib/services/platform.js';
 
@@ -308,7 +309,7 @@
 		<div
 			class="strip"
 			class:inactive={session.editors.length > 1 && session.active !== ed}
-			data-arrows=".tab, .new-tab-btn"
+			data-arrows=".tab, .new-tab-btn, .bell"
 		>
 			{#if s === 0}
 				<!-- Leading: traffic lights on macOS, the logo drag handle elsewhere -->
@@ -386,6 +387,7 @@
 			</div>
 
 			{#if s === session.editors.length - 1}
+				<NotificationBell {session} />
 				<!-- Trailing: the logo is right-justified on macOS, controls elsewhere -->
 				{#if isMac}
 					{@render grip()}

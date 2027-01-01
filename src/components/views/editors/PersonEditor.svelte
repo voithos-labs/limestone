@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { returnFocus } from '#lib/focus.js';
+	import { besideMenu } from '#lib/util/flyout.js';
 	import { untrack } from 'svelte';
 	import { Check, Plus, X } from '@lucide/svelte';
 	import { seenOptionValues, type ViewField } from '#lib/models/View.svelte.js';
@@ -73,6 +74,11 @@
 		if (!anchor || !popEl) return;
 		const a = anchor.getBoundingClientRect();
 		const m = popEl.getBoundingClientRect();
+		const fly = besideMenu(anchor, m);
+		if (fly) {
+			pos = fly;
+			return;
+		}
 		let top = a.bottom + 4;
 		let left = a.left;
 		if (top + m.height > window.innerHeight - 8) top = Math.max(8, a.top - m.height - 4);

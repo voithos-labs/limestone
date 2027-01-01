@@ -22,6 +22,7 @@
 	import CellEditor from '../views/editors/CellEditor.svelte';
 	import CellTextEditor from '../views/editors/CellTextEditor.svelte';
 	import { registerFlush } from '#lib/services/platform.js';
+	import { cloudStatus } from '#lib/services/cloudStatus.svelte.js';
 	import { Box, Check, Eraser } from '@lucide/svelte';
 	import { onMount, onDestroy, untrack } from 'svelte';
 
@@ -48,6 +49,7 @@
 	let entries: Entry[] = $state([]);
 	let row: MemberRow | null = $state(null);
 
+	const locked = $derived(!cloudStatus.canEdit(handle.source.id, handle.relPath, handle.id));
 	const fieldCount = $derived(entries.reduce((n, e) => n + e.fields.length, 0));
 
 	$effect(() => {
@@ -138,7 +140,7 @@
 	}
 
 	function propMenu(view: View, field: ViewField): CtxEntry[] {
-		if (!row || isReadOnlyField(field)) return [];
+		if (!row || locked || isReadOnlyField(field)) return [];
 		const raw = rawStatefulValue(row, field);
 		const filled =
 			raw != null && raw !== '' && raw !== false && !(Array.isArray(raw) && !raw.length);
@@ -197,6 +199,7 @@
 						class:check={inline && field.type === 'boolean'}
 						type="button"
 						title={fieldLabel(field)}
+						disabled={locked}
 						use:ctxMenu={() => propMenu(entry.view, field)}
 						onclick={(e) => onCellClick(e, entry.view, field)}
 					>
@@ -407,7 +410,7 @@
 		color: var(--color-ui-dulled);
 	}
 
-	.prop:hover {
+	.prop:enabled:hover {
 		background: var(--chip-bg-hover);
 		color: var(--color-text-primary);
 	}

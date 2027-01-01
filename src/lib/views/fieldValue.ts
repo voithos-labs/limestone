@@ -17,6 +17,7 @@ import {
 	type StatusOption
 } from '#lib/models/View.svelte.js';
 import { sourceName as sourceFolderName, type Source } from '#lib/models/Source.js';
+import { plan } from '#lib/services/plan.svelte.js';
 import { ME, readPerson } from '#lib/views/people.js';
 import { parseRepeat, repeatLabel, type Repeat } from '#lib/views/repeat.js';
 import { isoDay } from '#lib/views/journalDays.svelte.js';
@@ -25,6 +26,7 @@ import { formatDateFriendly, formatDateISO, formatViewDate } from '#lib/views/da
 // reads a stateful field value (views.<unit key>.<field>) off a row's props
 export function rawStatefulValue(row: MemberRow, field: ViewField): unknown {
 	if (field.unit && !rowInUnit(row, field.unit)) return null;
+	if (field.id === TODO_SCHEDULED && row.id) return plan.day(row.id);
 	try {
 		const props = JSON.parse(row.properties || '{}');
 		return props?.views?.[fieldKey(field)]?.[field.name] ?? null;
@@ -285,7 +287,7 @@ export function repeatOf(row: MemberRow): Repeat | null {
 }
 
 export function repeatDay(row: MemberRow): string {
-	return todoDay(row, TODO_SCHEDULED) || todoDay(row, TODO_DUE);
+	return todoDay(row, TODO_DUE);
 }
 
 export function finishedToday(row: MemberRow): boolean {
@@ -304,8 +306,9 @@ export function todoDay(row: MemberRow, id: string): string {
 }
 
 export function isOnToday(row: MemberRow, iso: string): boolean {
-	if (![TODO_SCHEDULED, TODO_DUE].some((id) => todoDay(row, id) === iso)) return false;
 	if (rawStatefulValue(row, DONE_FIELD) === true) return false;
+	if (todoDay(row, TODO_SCHEDULED) === iso) return true;
+	if (todoDay(row, TODO_DUE) !== iso) return false;
 	const assigned = readPerson(todoValue(row, TODO_ASSIGNED));
 	return !assigned || assigned.key === readPerson(ME)?.key;
 }

@@ -40,6 +40,7 @@
 		ArrowUpAZ,
 		ChevronRight,
 		CircleDashed,
+		Columns2,
 		EyeOff,
 		FolderPlus,
 		Funnel,
@@ -47,6 +48,7 @@
 		Pencil,
 		Plus,
 		SlidersHorizontal,
+		SquareArrowOutUpRight,
 		SquareCheck,
 		Tag,
 		X
@@ -455,18 +457,47 @@
 			own.push({ label: 'New folder', icon: FolderPlus, action: onNewFolder });
 		if (s.id === 'todo')
 			own.push(
-				{
-					label: 'Mark with',
-					icon: leadId === TODO_STATUS ? CircleDashed : SquareCheck,
-					children: leadEntries()
-				},
-				{ label: 'Show', icon: Tag, children: chipEntries() },
+				...(view.locked
+					? []
+					: [
+							{
+								label: 'Mark with',
+								icon: leadId === TODO_STATUS ? CircleDashed : SquareCheck,
+								children: leadEntries()
+							},
+							{ label: 'Show', icon: Tag, children: chipEntries() }
+						]),
 				...(onFilter ? [{ label: 'Filter', icon: Funnel, action: onFilter }] : []),
 				{ label: 'Sort by', icon: ArrowDownUp, children: sortEntries() },
-				{ label: 'Arrange fields', icon: LayoutArrowDown, action: () => (arrangeOpen = true) }
+				...(view.locked
+					? []
+					: [
+							{
+								label: 'Arrange fields',
+								icon: LayoutArrowDown,
+								action: () => (arrangeOpen = true)
+							}
+						])
 			);
 		if (s.id === 'about')
-			own.push({ label: 'Edit', icon: Pencil, action: () => about && onOpenRow?.(about.id) });
+			own.push(
+				{
+					label: view.locked ? 'Open' : 'Edit',
+					icon: view.locked ? ChevronRight : Pencil,
+					action: () => about && onOpenRow?.(about.id)
+				},
+				{
+					label: 'Open in new tab',
+					icon: SquareArrowOutUpRight,
+					action: () => about && onOpenRow?.(about.id, true)
+				},
+				{
+					label: 'Open to the side',
+					icon: Columns2,
+					action: () => about && onOpenRow?.(about.id, 'side')
+				}
+			);
+		if (view.locked) return own;
 		return [
 			...own,
 			...(own.length ? [{ divider: true } as CtxEntry] : []),
@@ -570,7 +601,7 @@
 								<ChevronRight size={12} strokeWidth={2} />
 							</button>
 						{/if}
-					{:else if sec.id === 'about' && about}
+					{:else if sec.id === 'about' && about && !view.locked}
 						<button
 							class="icon quiet"
 							type="button"
