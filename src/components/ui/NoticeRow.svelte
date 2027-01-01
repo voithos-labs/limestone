@@ -66,7 +66,7 @@
 	}
 
 	.error .tile {
-		background: color-mix(in srgb, var(--error-fg) 14%, transparent);
+		background: var(--error-bg);
 		color: var(--error-fg);
 	}
 
